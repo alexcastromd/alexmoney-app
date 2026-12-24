@@ -9,7 +9,7 @@ public struct Invalid: Error, Equatable, Sendable {
 extension Budget {
     /// Confere um lançamento antes de gravar.
     public func validate(_ t: Tx, today: String) throws {
-        if t.v == 0 || (t.kind != .start && t.kind != .adjust && t.v < 0) { throw Invalid("Informe um valor maior que zero.") }
+        if (t.v == 0 && t.kind != .start) || (t.kind != .start && t.kind != .adjust && t.v < 0) { throw Invalid("Informe um valor maior que zero.") }
         if !Dates.isDate(t.date) { throw Invalid("Informe a data.") }
         if accounts[t.acc] == nil { throw Invalid("Escolha a conta.") }
         if t.kind == .transfer && (t.to == nil || t.to == t.acc) { throw Invalid("Escolha duas contas diferentes.") }

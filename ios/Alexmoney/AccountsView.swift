@@ -100,6 +100,7 @@ private struct AccountFields: View {
     @State private var close: Int?
     @State private var due: Int?
     @State private var balance = 0
+    @State private var from = Dates.from(.now)
     @State private var negative = false
     @State private var closed = 0
     @State private var open = 0
@@ -130,10 +131,14 @@ private struct AccountFields: View {
                         AmountField(title: "Fatura fechada a pagar", value: $closed)
                         AmountField(title: "Fatura aberta até agora", value: $open)
                     } else {
-                        AmountField(title: "Saldo de hoje", value: $balance)
+                        DateRow(title: "Começar em", date: $from)
+                        AmountField(title: "Saldo nesse dia", value: $balance)
                         Toggle("Está no cheque especial", isOn: $negative)
                     }
-                } footer: { if isCard { Text("Se for lançar depois as compras parceladas em andamento, não inclua aqui a parcela delas.") } }
+                } footer: {
+                    Text(isCard ? "Informe só o total e as compras anteriores a hoje não entram de novo ao importar. Se quiser ver compra por compra, deixe os dois em branco e importe as faturas. Lançando à mão uma compra parcelada em andamento, não inclua a parcela dela aqui."
+                        : "Começando no meio do mês, use hoje e o saldo de agora. Se quiser ver o mês inteiro, use o dia 1, com o saldo do começo daquele dia, e importe o extrato desde então.")
+                }
             }
             if let old {
                 Section { Button(old.archived ? "Reabrir" : "Encerrar", role: old.archived ? nil : .destructive) { archive(old) } } footer: { if let archiveError { Hint(archiveError, alert: true) } }
@@ -151,6 +156,7 @@ private struct AccountFields: View {
             if close == due { throw Invalid("Fechamento e vencimento não podem ser no mesmo dia.") }
             a.close = close; a.due = due
         }
+        if old == nil && !isCard && from > today { throw Invalid("Comece hoje ou em um dia que já passou.") }
         model.change("Conta salva") { b in
             b.accounts[a.id] = a
             if old != nil { return }
@@ -158,7 +164,7 @@ private struct AccountFields: View {
                 let inv = Engine.invoiceOf(a, today)
                 if closed > 0 { b.put(Tx(kind: .start, acc: a.id, v: closed, date: today, desc: "Fatura fechada que já existia", inv: Dates.add(inv, -1))) }
                 if open > 0 { b.put(Tx(kind: .start, acc: a.id, v: open, date: today, desc: "Fatura aberta que já existia", inv: inv)) }
-            } else if balance != 0 { b.put(Tx(kind: .start, acc: a.id, v: negative ? -balance : balance, date: today, desc: "Saldo inicial")) }
+            } else { b.put(Tx(kind: .start, acc: a.id, v: negative ? -balance : balance, date: from, desc: "Saldo inicial")) }   // mesmo zerado: a data vale para a importação
         }
     }
 
