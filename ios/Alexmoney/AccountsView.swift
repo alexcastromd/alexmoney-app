@@ -214,7 +214,7 @@ private struct LoanFields: View {
                 IntField(title: "Dia do vencimento", value: $day, prompt: "1 a 31")
                 PercentField(title: "Juros ao mês, em %", value: $rate)
             } footer: {
-                Text((old != nil ? "Cada gasto neste pote conta como uma parcela paga. " : "Vou criar um pote com a parcela como meta mensal. ") + "O saldo é estimado pela tabela Price; o valor do contrato pode variar.")
+                Text((old != nil ? "O que sai deste pote em cada mês é dividido pelo valor da parcela para contar as pagas. " : "Vou criar um pote com a parcela como meta mensal. ") + "O saldo é estimado pela tabela Price; o valor do contrato pode variar.")
             }
             if let old { Button("Remover", role: .destructive) { model.change("Removido; o pote continua") { $0.removeLoan(old.id) }; dismiss() } }
         }

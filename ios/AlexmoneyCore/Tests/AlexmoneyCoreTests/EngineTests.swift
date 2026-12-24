@@ -303,3 +303,76 @@ func actions() throws {
     #expect(throws: Invalid.self) { try b.validate(income(100, "2026-02-01"), today: "2026-01-15") }
     #expect(throws: Invalid.self) { try b.validate(buy("nu", "mer", 0, "2026-01-10"), today: "2026-01-15") }
 }
+
+@Test("cartão: fatura coberta ainda mostra a dívida sem dinheiro separado")
+func bareDebt() {
+    var old = start(100_000, "nu", "2026-01-04")
+    old.inv = "2026-02"
+    let b = mk([start(300_000), old, buy("nu", "mer", 100_000, "2026-02-05")], ["2026-02": ["mer": 100_000]])
+    let s = Engine.cardStatus(b, Engine.compute(b, until: "2026-02"), "nu", today: "2026-02-06")!
+    #expect(([s.toPay, s.set, s.missing, s.bare] as [Int]) == [100_000, 100_000, 0, 100_000])
+    #expect(map(Engine.autoAssign(b, "2026-02", today: "2026-02-06")) == ["card:nu": 100_000])
+}
+
+@Test("data futura: entra uma vez, com parcelas e divisão, e sai da lista")
+func once() throws {
+    var b = mk([start(100_000)]), t = buy("nu", nil, 20_000, "2026-01-20", n: 2)
+    t.split = [SplitPart(cat: "mer", v: 12_000), SplitPart(cat: "laz", v: 8_000)]
+    #expect(throws: Invalid.self) { try b.validate(t, today: "2026-01-10") }
+    try b.schedule(t, .once, today: "2026-01-10")
+    #expect(b.tx.count == 1 && b.recs.count == 1)
+    #expect(Engine.upcoming(b, "2026-01", today: "2026-01-10") == ["mer": 6_000, "laz": 4_000])
+    #expect(Engine.upcoming(b, "2026-02", today: "2026-01-10") == ["mer": 6_000, "laz": 4_000])
+    #expect(try Backup.load(Backup.encode(b, today: "2026-01-10")) == b)
+    let posted = Engine.postDue(&b, today: "2026-03-01")
+    #expect(posted == 1 && b.recs.isEmpty)
+    #expect(b.tx.values.contains { $0.n == 2 && $0.split?.count == 2 && $0.date == "2026-01-20" })
+}
+
+@Test("estorno de compra parcelada não mexe no dinheiro livre")
+func refundInstallments() {
+    var b = mk([start(300_000), buy("nu", "laz", 120_000, "2026-01-05", n: 12)], ["2026-01": ["laz": 10_000], "2026-02": ["laz": 10_000]])
+    let r = Engine.refund(of: b.tx["t1001"]!, accounts, today: "2026-02-05")
+    #expect(([r.v, r.n, r.first] as [Int]) == [120_000, 12, 2])
+    b.put(r)
+    for m in ["2026-02", "2026-03", "2026-12"] {
+        let x = at(b, m)
+        #expect(([x.cats["laz"]!.avail, x.cats["card:nu"]!.avail, x.rta] as [Int]) == [20_000, 0, 280_000])
+    }
+    let i = Engine.invoices(b, "nu", today: "2026-02-06")
+    #expect(i.list.map(\.open).reduce(0, +) - i.credit == 0)
+    #expect(i.list.first { $0.total < 0 }?.items.count == 2)
+    var t = buy("nu", nil, 100_000, "2026-01-10", n: 10, first: 8)
+    t.split = [SplitPart(cat: "mer", v: 60_000), SplitPart(cat: "laz", v: 40_000)]
+    let p = Engine.refund(of: t, accounts, today: "2026-02-10")
+    #expect(([p.v, p.n, p.first] as [Int]) == [30_000, 3, 2])
+    #expect(p.split == [SplitPart(cat: "mer", v: 18_000), SplitPart(cat: "laz", v: 12_000)])
+    #expect(t.lacksPot == false && buy("cc", nil, 1, "2026-01-01", kind: .refund).lacksPot && !start(1).lacksPot)
+}
+
+@Test("empréstimo: conta pelo valor pago, inclusive em compra dividida")
+func loanByValue() {
+    let l = Loan(cat: "fin", parcel: 50_000, left: 12, since: "2026-01-01")
+    func left(_ t: Tx...) -> Int { Engine.loanStatus(mk(t), l).left }
+    #expect(left(buy("cc", "fin", 1_000, "2026-01-10")) == 12)
+    #expect(left(buy("cc", "fin", 48_000, "2026-01-10"), buy("cc", "fin", 51_000, "2026-02-10")) == 10)
+    #expect(left(buy("cc", "fin", 25_000, "2026-01-10"), buy("cc", "fin", 25_000, "2026-01-20")) == 11)
+    var s = buy("cc", nil, 60_000, "2026-01-10")
+    s.split = [SplitPart(cat: "fin", v: 50_000), SplitPart(cat: "mer", v: 10_000)]
+    #expect(left(s) == 11)
+    #expect(left(buy("cc", "fin", 150_000, "2026-01-10")) == 9)
+}
+
+@Test("meta com data, falta do mês seguinte e ordem das contas")
+func goalShortfallMath() {
+    let b = mk([start(1_000_000), buy("cc", "laz", 60_000, "2026-02-05")], ["2026-01": ["laz": 60_000]]), calc = Engine.compute(b, until: "2026-06")
+    func need(_ bal: Bool) -> Need { Engine.targetNeed(Pot(id: "laz", name: "", target: Goal(t: .by, v: 120_000, by: "2026-06", since: "2026-01", bal: bal)), calc, "2026-03") }
+    #expect(need(false).need == 15_000 && need(false).used == 60_000)
+    #expect(need(true).need == 30_000 && need(true).used == 0)
+    let tx = [start(100_000), buy("cc", "mer", 30_000, "2026-01-05")]
+    func hole(_ v: Int, _ t: [Tx]) -> Int { Engine.shortfall(Engine.compute(mk(t, ["2026-02": ["laz": v]]), until: "2026-04"), "2026-01") }
+    #expect(hole(100_000, tx) == 30_000)
+    #expect(hole(50_000, tx) == 0)
+    #expect(hole(100_000, [tx[0]]) == 0)
+    #expect(["100+50*2", "+50*2", "200-100/4", "2*3*4"].map { Engine.mathAmount($0, current: 1000) } == [20_000, 11_000, 17_500, 2_400])
+}

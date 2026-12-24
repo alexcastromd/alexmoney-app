@@ -44,7 +44,10 @@ public struct Calc: Sendable {
     public func envelope(_ m: String, _ key: String) -> Envelope { months[m]?.cats[key] ?? Envelope() }
 }
 
-public struct Need: Sendable { public var need: Int; public var due: String?; public var ask: Int }
+public struct Need: Sendable { public var need: Int; public var due: String?; public var ask: Int
+    /// Quanto já saiu do pote no período de uma meta com data (pode ter sido para outra coisa).
+    public var used = 0
+}
 
 public enum InvoiceStatus: Sendable { case open, closed, late, past, future }
 
@@ -65,7 +68,7 @@ public struct CardStatus: Identifiable, Sendable {
     public var card: Account
     public var list: [Invoice]
     public var next: Invoice
-    public var rolled: Int, toPay: Int, set: Int, missing: Int, owed: Int, future: Int, spare: Int
+    public var rolled: Int, toPay: Int, set: Int, missing: Int, bare: Int, owed: Int, future: Int, spare: Int
     public var id: String { card.id }
 }
 
@@ -101,7 +104,19 @@ public enum Engine {
         let n = card == nil ? 1 : max(1, tx.n), first = min(max(1, tx.first), n)
         let m0 = Dates.month(tx.date), inv0 = card.map { tx.inv ?? invoiceOf($0, tx.date) }
         // Compra dividida: cada parte tem a sua categoria e as suas parcelas.
-        let parts = tx.isSplit ? tx.split! : [SplitPart(cat: tx.cat, v: tx.v)]
+        let parts = tx.parts
+        // Estorno de compra parcelada: `first` = parcelas que já caíram. Elas voltam agora; as outras anulam, mês a mês,
+        // as parcelas que ainda viriam. O crédito entra inteiro em uma fatura só.
+        if sign < 0 && n > 1 {
+            return parts.enumerated().flatMap { p, part in
+                let all = parcels(part.v, n), back = [all.prefix(first).reduce(0, +)] + all.dropFirst(first)
+                return back.enumerated().map { i, v in
+                    let m = Dates.add(m0, i)
+                    return Line(tx: tx, cat: part.cat ?? noCategory, isCard: true, out: -v, month: m,
+                                date: i == 0 ? tx.date : Dates.dayIn(m, Dates.day(tx.date)), inv: inv0, k: first + i, n: n, part: p)
+                }
+            }
+        }
         return parts.enumerated().flatMap { p, part in
             parcels(part.v, n).dropFirst(first - 1).enumerated().map { i, v in
                 let m = Dates.add(m0, i)
@@ -109,6 +124,14 @@ public enum Engine {
                             date: i == 0 ? tx.date : Dates.dayIn(m, Dates.day(tx.date)), inv: inv0.map { Dates.add($0, i) }, k: first + i, n: n, part: p)
             }
         }
+    }
+
+    /// Rascunho do estorno total de uma compra, já com as parcelas que caíram até hoje.
+    public static func refund(of t: Tx, _ accounts: [String: Account], today: String) -> Tx {
+        let lines = expand(t, accounts), n = lines.first.map { $0.n - $0.k + 1 } ?? 1
+        let sizes = t.parts.indices.map { p in lines.reduce(0) { $0 + ($1.part == p ? $1.out : 0) } }
+        return Tx(kind: .refund, acc: t.acc, cat: t.cat, v: sizes.reduce(0, +), date: today, desc: t.desc.isEmpty ? "Estorno" : "Estorno \(t.desc)", n: n,
+                  first: min(n, max(1, Dates.diff(Dates.month(t.date), Dates.month(today)) + 1)), split: t.isSplit ? t.parts.enumerated().map { SplitPart(cat: $1.cat, v: sizes[$0]) } : nil)
     }
 
     // ---------- orçamento ----------
@@ -208,6 +231,18 @@ public enum Engine {
         return here.rta - worst
     }
 
+    /// Quanto faltará no mês seguinte por causa dos estouros de `m`, mesmo que hoje o livre pareça bastar.
+    public static func shortfall(_ calc: Calc, _ m: String) -> Int {
+        guard let here = calc.months[m], here.overCash > 0 else { return 0 }
+        var run = here.overCash, worst = 0, k = Dates.add(m, 1)
+        while k <= calc.until {
+            if let x = calc.months[k] { run += x.assigned - x.income }
+            worst = max(worst, run)
+            k = Dates.add(k, 1)
+        }
+        return max(0, worst - here.rta) - max(0, -free(calc, m))
+    }
+
     // ---------- metas ----------
     /// need = quanto ainda falta distribuir neste mês.
     /// Em mês futuro (depois de `current`), a sobra de agora não conta: ela ainda pode ser gasta.
@@ -215,7 +250,7 @@ public enum Engine {
     public static func targetNeed(_ cat: Pot, _ calc: Calc, _ m: String, current: String? = nil, coming: Int = 0) -> Need {
         let current = current ?? m, row = calc.envelope(m, cat.id), over = max(0, coming - row.avail)
         guard let t = cat.target, cat.snooze != m, m >= (t.since ?? m) else { return Need(need: over, due: nil, ask: 0) }
-        var need = 0, due: String?, ask = t.v
+        var need = 0, due: String?, ask = t.v, used = 0
         switch t.t {
         case .month: need = t.v - row.assigned
         case .refill: need = t.v - (m > current ? 0 : row.carry) - row.assigned
@@ -228,12 +263,15 @@ public enum Engine {
                 let since = t.since ?? m, begin = t.rep.map { max(since, Dates.add(d, 1 - $0)) } ?? since
                 var got = begin > current ? 0 : calc.envelope(begin, cat.id).carry, k = begin
                 while k < m { got += calc.envelope(k, cat.id).assigned; k = Dates.add(k, 1) }
+                k = begin
+                while k <= m { used += calc.envelope(k, cat.id).spent; k = Dates.add(k, 1) }
+                if t.bal && begin <= current { got = row.carry }      // olha o saldo: o que saiu volta a ser pedido
                 let left = Dates.diff(m, d) + 1
                 ask = (max(0, t.v - got) + left - 1) / left
                 need = ask - row.assigned
             }
         }
-        return Need(need: max(0, need, over), due: due, ask: ask)
+        return Need(need: max(0, need, over), due: due, ask: ask, used: t.bal ? 0 : max(0, used))
     }
 
     // ---------- faturas ----------
@@ -246,7 +284,12 @@ public enum Engine {
             map[inv] = i
         }
         for t in b.txList {
-            if t.acc == cardId && t.isPurchase {
+            if t.acc == cardId && t.kind == .refund {        // uma linha por parte, com o crédito inteiro
+                for (p, x) in t.parts.enumerated() {
+                    let inv = t.inv ?? invoiceOf(card, t.date)
+                    add(inv, Line(tx: t, cat: x.cat ?? noCategory, isCard: true, out: -x.v, month: Dates.month(t.date), date: t.date, inv: inv, k: 1, n: 1, part: p))
+                }
+            } else if t.acc == cardId && t.isPurchase {
                 for l in expand(t, b.accounts) { add(l.inv ?? invoiceOf(card, l.date), l) }
             } else if t.acc == cardId && (t.kind == .start || t.kind == .adjust) {
                 let inv = t.inv ?? invoiceOf(card, t.date)
@@ -280,9 +323,16 @@ public enum Engine {
         let owed = r.list.filter { $0.inv <= limit }.reduce(0) { $0 + $1.open } - r.credit
         let future = r.list.filter { $0.inv > limit }.reduce(0) { $0 + $1.open }
         // Sobra: reserva maior que tudo o que já entrou no orçamento até este mês (ex.: depois de um estorno).
-        let booked = r.list.flatMap(\.items).reduce(0) { $0 + ($1.month <= month ? $1.out : 0) }
-            - b.tx.values.reduce(0) { $0 + ($1.kind == .transfer && $1.to == id ? $1.v : 0) }
-        return CardStatus(card: card, list: r.list, next: next, rolled: r.rolled, toPay: toPay, set: set, missing: max(0, toPay - set),
+        var booked = 0
+        for t in b.tx.values {
+            if t.kind == .transfer { if t.to == id { booked -= t.v } }
+            else if t.acc != id { continue }
+            else if t.isPurchase { for l in expand(t, b.accounts) where l.month <= month { booked += l.out } }
+            else if Dates.month(t.date) <= month { booked += t.v }
+        }
+        // missing: falta para a próxima fatura. bare: falta para toda a dívida que já entrou no orçamento.
+        let missing = max(0, toPay - set)
+        return CardStatus(card: card, list: r.list, next: next, rolled: r.rolled, toPay: toPay, set: set, missing: missing, bare: max(missing, booked - set),
                           owed: owed, future: future, spare: max(0, set - max(0, booked)))
     }
 
@@ -296,12 +346,19 @@ public enum Engine {
     }
 
     // ---------- empréstimos ----------
-    public static func loanPayments(_ b: Budget, _ loan: Loan) -> Int {
-        b.tx.values.filter { $0.kind == .expense && $0.cat == loan.cat && $0.date >= loan.since }.count
+    /// Parcelas pagas: soma o que saiu do pote em cada mês e divide pelo valor da parcela, arredondando.
+    /// Assim, um pagamento pequeno não vale uma parcela, e juros ou desconto de poucos reais não atrapalham.
+    public static func loanPaid(_ b: Budget, _ loan: Loan) -> Int {
+        if loan.parcel <= 0 { return 0 }
+        var by: [String: Int] = [:]
+        for t in b.tx.values where t.isPurchase && t.date >= loan.since {
+            for p in t.parts where p.cat == loan.cat { by[Dates.month(t.date), default: 0] += t.kind == .refund ? -p.v : p.v }
+        }
+        return by.values.reduce(0) { $0 + (2 * max(0, $1) + loan.parcel) / (2 * loan.parcel) }
     }
     /// Saldo devedor estimado pelas parcelas que faltam (tabela Price).
     public static func loanStatus(_ b: Budget, _ loan: Loan) -> (left: Int, balance: Int) {
-        let left = max(0, loan.left - loanPayments(b, loan)), r = loan.rate / 100, p = Double(loan.parcel)
+        let left = max(0, loan.left - loanPaid(b, loan)), r = loan.rate / 100, p = Double(loan.parcel)
         return (left, Int((r > 0 ? p * (1 - pow(1 + r, Double(-left))) / r : p * Double(left)).rounded()))
     }
 
@@ -335,6 +392,7 @@ public enum Engine {
             (c: c, rank: loans.contains(c.id) ? 0 : c.target?.t == .by ? 1 : 2, due: targetNeed(c, calc, m, current: now).due ?? "9", i: i)
         }.sorted { ($0.rank, $0.due, $0.i) < ($1.rank, $1.due, $1.i) }
         for x in ranked { give(x.c.id, targetNeed(x.c, calc, m, current: now, coming: soon[x.c.id] ?? 0).need) }
+        if m == now { for a in b.accountList where a.isCard && !a.archived { give(cardKey(a.id), cardStatus(s, calc, a.id, today: today)?.bare ?? 0) } }   // 4. resto da dívida
         return plan
     }
 
@@ -358,7 +416,9 @@ public enum Engine {
     }
 
     // ---------- agendados ----------
-    public static func nextDate(_ freq: Frequency, day: Int? = nil, after date: String) -> String {
+    /// `.once` é um lançamento com data futura: entra uma vez e sai da lista.
+    public static func nextDate(_ freq: Frequency, day: Int? = nil, after date: String) -> String? {
+        if freq == .once { return nil }
         if freq == .week { return Dates.add(days: 7, to: date) }
         return Dates.dayIn(Dates.add(Dates.month(date), freq == .year ? 12 : 1), day ?? Dates.day(date))
     }
@@ -367,14 +427,14 @@ public enum Engine {
     public static func postDue(_ b: inout Budget, today: String) -> Int {
         var count = 0
         for r in b.recList where r.next <= today {
-            var d = r.next, k = 0
-            while d <= today && k < 60 {
+            var date: String? = r.next, k = 0
+            while let d = date, d <= today, k < 60 {
                 var t = r.tx
                 t.id = "r-\(r.id)-\(d)"; t.date = d
                 b.put(t)
-                d = nextDate(r.freq, day: r.day, after: d); k += 1
+                date = nextDate(r.freq, day: r.day, after: d); k += 1
             }
-            b.recs[r.id]?.next = d
+            if let date { b.recs[r.id]?.next = date } else { b.recs[r.id] = nil }
             count += k
         }
         return count
@@ -382,11 +442,12 @@ public enum Engine {
     public static func upcoming(_ b: Budget, _ m: String, today: String) -> [String: Int] {
         var out: [String: Int] = [:]
         for r in b.recs.values where r.tx.kind == .expense {
-            guard let cat = r.tx.cat else { continue }
-            var d = r.next, i = 0
-            while Dates.month(d) <= m && i < 400 {
-                if Dates.month(d) == m && d > today { out[cat, default: 0] += r.tx.v }
-                d = nextDate(r.freq, day: r.day, after: d); i += 1
+            var date: String? = r.next, i = 0
+            while let d = date, Dates.month(d) <= m, i < 400 {
+                var t = r.tx
+                t.date = d
+                if d > today { for l in expand(t, b.accounts) where l.month == m && l.cat != noCategory { out[l.cat, default: 0] += l.out } }
+                date = nextDate(r.freq, day: r.day, after: d); i += 1
             }
         }
         return out
@@ -435,17 +496,18 @@ public enum Engine {
         let parts = Rx.math.part.all(s).map(\.text)
         if parts.isEmpty || parts.joined() != s { return nil }
         let rel = s.hasPrefix("+") || (s.hasPrefix("-") && current >= 0)
-        var v = rel ? Double(current) : 0
+        var v = rel ? Double(current) : 0, term = 0.0      // × e ÷ vêm antes de + e −
         for p in parts {
             let op = "+-*/".contains(p.first!) ? p.first! : "+"
             guard let n = Importer.money("+-*/".contains(p.first!) ? String(p.dropFirst()) : p).map(Double.init), !(op == "/" && n == 0) else { return nil }
             switch op {
-            case "+": v += n
-            case "-": v -= n
-            case "*": v = v * n / 100
-            default: v = v * 100 / n
+            case "+": v += term; term = n
+            case "-": v += term; term = -n
+            case "*": term = term * n / 100
+            default: term = term * 100 / n
             }
         }
+        v += term
         return abs(v) <= Double(maxAmount) ? Int((v + 0.5).rounded(.down)) : nil
     }
 }

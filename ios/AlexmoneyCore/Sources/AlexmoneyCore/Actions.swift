@@ -15,24 +15,24 @@ extension Budget {
         if t.kind == .transfer && (t.to == nil || t.to == t.acc) { throw Invalid("Escolha duas contas diferentes.") }
         if (t.kind == .transfer || t.kind == .income) && isCard(t.acc) { throw Invalid("Escolha uma conta, não um cartão.") }
         if let s = t.split, s.reduce(0, { $0 + $1.v }) != t.v { throw Invalid("As partes precisam somar o valor total.") }
-        if (t.kind == .income || t.kind == .transfer) && t.date > today { throw Invalid("Só lance dinheiro que já entrou ou saiu. Use a data de hoje ou anterior.") }
+        if !(t.kind == .start || t.kind == .adjust) && t.date > today { throw Invalid("Esta data ainda não chegou. Agende o lançamento.") }
         if !(1...48).contains(t.n) { throw Invalid("Use de 1 a 48 parcelas.") }
         if !(1...t.n).contains(t.first) { throw Invalid("A parcela inicial precisa estar dentro do total.") }
         if t.tax < 0 || t.tax > t.v && t.kind == .income { throw Invalid("O imposto não pode passar do valor recebido.") }
     }
 
-    /// Guarda o modelo de um lançamento que se repete; se a data já chegou, o primeiro entra na hora.
+    /// Guarda o modelo de um lançamento agendado; se a data já chegou, o primeiro entra na hora.
     public mutating func schedule(_ t: Tx, _ freq: Frequency, id: String? = nil, today: String) throws {
         if t.v <= 0 { throw Invalid("Informe um valor maior que zero.") }
-        if !Dates.isDate(t.date) { throw Invalid("Informe a data.") }
-        if accounts[t.acc] == nil { throw Invalid("Escolha a conta.") }
-        if t.kind == .transfer && (t.to == nil || t.to == t.acc) { throw Invalid("Escolha duas contas diferentes.") }
-        if t.n > 1 { throw Invalid("Compra parcelada não pode repetir.") }
-        if t.isSplit { throw Invalid("Compra dividida não pode repetir.") }
-        if id != nil && t.date <= today { throw Invalid("A próxima vez precisa ser uma data futura.") }
+        try validate(t, today: max(today, t.date))
+        let once = freq == .once
+        if !once && t.n > 1 { throw Invalid("Compra parcelada não pode repetir.") }
+        if !once && t.isSplit { throw Invalid("Compra dividida não pode repetir.") }
+        if !once && id != nil && t.date <= today { throw Invalid("A próxima vez precisa ser uma data futura.") }
         let key = id ?? Self.newId()
         var model = t
-        model.id = ""; model.date = ""; model.inv = nil; model.ref = nil; model.split = nil; model.first = 1; model.clr = false
+        model.id = ""; model.date = ""; model.ref = nil; model.clr = false
+        if !once { model.inv = nil; model.split = nil; model.first = 1 }
         recs[key] = Recurring(id: key, tx: model, freq: freq, next: t.date)
         Engine.postDue(&self, today: today)
     }
@@ -51,9 +51,9 @@ extension Budget {
         if rate < 0 || rate > 30 { throw Invalid("Confira os juros: use a taxa ao mês.") }
         let old = id.flatMap { loans[$0] }, key = id ?? Self.newId(), cat = old?.cat ?? Self.newId(), group = "Dívidas", month = Dates.month(today)
         // Pagamentos já lançados não descontam de novo.
-        var total = left
-        if let old { total = Engine.loanStatus(self, old).left == left ? old.left : left + Engine.loanPayments(self, old) }
-        loans[key] = Loan(id: key, name: name, cat: cat, parcel: parcel, left: total, rate: rate, day: day, since: old?.since ?? today)
+        var loan = Loan(id: key, name: name, cat: cat, parcel: parcel, left: left, rate: rate, day: day, since: old?.since ?? today)
+        if old != nil { loan.left += Engine.loanPaid(self, loan) }
+        loans[key] = loan
         var c = cats[cat] ?? Pot(id: cat, name: name, group: group, words: Importer.plain(name), ord: 60)
         c.name = name
         c.target = Goal(t: .month, v: parcel, since: c.target?.since ?? month)

@@ -50,17 +50,17 @@ extension Account: Codable {
 }
 
 extension Goal: Codable {
-    enum CodingKeys: String, CodingKey { case t, v, by, rep, since }
+    enum CodingKeys: String, CodingKey { case t, v, by, rep, since, bal }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(t: try c.decode(GoalKind.self, forKey: .t), v: try amount(c.decode(Int.self, forKey: .v)), by: try c.opt(.by), rep: try c.opt(.rep), since: try c.opt(.since))
+        self.init(t: try c.decode(GoalKind.self, forKey: .t), v: try amount(c.decode(Int.self, forKey: .v)), by: try c.opt(.by), rep: try c.opt(.rep), since: try c.opt(.since), bal: try c.get(.bal, false))
         if let by { try check(Dates.isMonth(by)) }
         if let since { try check(Dates.isMonth(since)) }
         if let rep { try check(rep > 0 && rep <= 120) }
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(t, forKey: .t); try c.encode(v, forKey: .v); try c.encode(by, forKey: .by); try c.encode(rep, forKey: .rep); try c.encode(since, forKey: .since)
+        try c.encode(t, forKey: .t); try c.encode(v, forKey: .v); try c.encode(by, forKey: .by); try c.encode(rep, forKey: .rep); try c.encode(since, forKey: .since); try c.encode(bal, forKey: .bal)
     }
 }
 

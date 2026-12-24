@@ -225,3 +225,65 @@ test('contas no campo, saldo conferido, idade do dinheiro e relatório', () => {
   const r = E.report(E.compute(s, '2026-01'), ['2026-01']);
   assert.deepEqual([r.cats, r.flow[0].in, r.flow[0].out], [{ mer: 3000 }, 7000, 3000]);
 });
+
+test('cartão: fatura coberta ainda mostra a dívida sem dinheiro separado', () => {
+  const s = mk([start(300000), { kind: 'start', acc: 'nu', date: '2026-01-04', v: 100000, inv: '2026-02' }, buy('nu', 'mer', 100000, '2026-02-05')], { '2026-02': { mer: 100000 } });
+  const st = E.cardStatus(s, E.compute(s, '2026-02'), 'nu', '2026-02-06');
+  assert.deepEqual([st.toPay, st.set, st.missing, st.bare], [100000, 100000, 0, 100000]);
+  assert.deepEqual(E.autoAssign(s, '2026-02', '2026-02-06'), { 'card:nu': 100000 });
+});
+
+test('data futura: entra uma vez, com parcelas e divisão, e sai da lista', () => {
+  const r = { kind: 'expense', acc: 'nu', cat: null, v: 20000, n: 2, split: [{ cat: 'mer', v: 12000 }, { cat: 'laz', v: 8000 }], freq: 'once', next: '2026-01-20' };
+  const s = mk([start(100000)], {}, {}, { recs: { a: r } });
+  assert.deepEqual(E.dueRecs(s, '2026-01-19'), []);
+  assert.deepEqual(E.upcoming(s, '2026-01', '2026-01-10'), { mer: 6000, laz: 4000 });
+  assert.deepEqual(E.upcoming(s, '2026-02', '2026-01-10'), { mer: 6000, laz: 4000 });
+  const [d] = E.dueRecs(s, '2026-03-01');
+  assert.deepEqual([d.dates.length, d.next], [1, null]);
+});
+
+test('estorno de compra parcelada não mexe no dinheiro livre', () => {
+  const s = mk([start(300000), buy('nu', 'laz', 120000, '2026-01-05', { n: 12 })], { '2026-01': { laz: 10000 }, '2026-02': { laz: 10000 } });
+  s.tx.z = E.refundOf({ ...s.tx.t0001, id: 't0001' }, accounts, '2026-02-05');
+  assert.deepEqual([s.tx.z.v, s.tx.z.n, s.tx.z.first], [120000, 12, 2]);
+  for (const m of ['2026-02', '2026-03', '2026-12']) assert.deepEqual([at(s, m).cats.laz.avail, at(s, m).cats['card:nu'].avail, at(s, m).rta], [20000, 0, 280000], m);
+  const i = E.invoices(s, 'nu', '2026-02-06');
+  assert.equal(i.list.reduce((a, x) => a + x.open, 0) - i.credit, 0);
+  assert.equal(i.list.find((x) => x.total < 0).items.length, 1 + 1);   // a parcela do mês e o crédito inteiro
+  // compra que entrou no app já na parcela 8 de 10: só o que foi lançado volta
+  const t = E.refundOf({ ...buy('nu', null, 100000, '2026-01-10', { n: 10, first: 8, split: [{ cat: 'mer', v: 60000 }, { cat: 'laz', v: 40000 }] }), id: 'x' }, accounts, '2026-02-10');
+  assert.deepEqual([t.v, t.n, t.first, t.split], [30000, 3, 2, [{ cat: 'mer', v: 18000 }, { cat: 'laz', v: 12000 }]]);
+});
+
+test('lançamento sem pote é achado também em compra dividida e em estorno', () => {
+  assert.deepEqual([buy('cc', null, 1), buy('cc', 'mer', 1), { ...buy('cc', null, 1), kind: 'refund' }, buy('cc', null, 2, '', { split: [{ cat: 'mer', v: 1 }, { cat: null, v: 1 }] }), start(1)].map(E.noPot), [true, false, true, true, false]);
+});
+
+test('empréstimo: conta pelo valor pago, inclusive em compra dividida', () => {
+  const l = { cat: 'fin', parcel: 50000, left: 12, since: '2026-01-01' }, left = (...t) => E.loanStatus(mk(t), l).left;
+  assert.equal(left(buy('cc', 'fin', 1000, '2026-01-10')), 12);
+  assert.equal(left(buy('cc', 'fin', 48000, '2026-01-10'), buy('cc', 'fin', 51000, '2026-02-10')), 10);
+  assert.equal(left(buy('cc', 'fin', 25000, '2026-01-10'), buy('cc', 'fin', 25000, '2026-01-20')), 11);
+  assert.equal(left(buy('cc', null, 60000, '2026-01-10', { split: [{ cat: 'fin', v: 50000 }, { cat: 'mer', v: 10000 }] })), 11);
+  assert.equal(left(buy('cc', 'fin', 150000, '2026-01-10')), 9);
+});
+
+test('meta com data: avisa o que saiu e, se pedido, junta de novo', () => {
+  const s = mk([start(1000000), buy('cc', 'laz', 60000, '2026-02-05')], { '2026-01': { laz: 60000 } }), calc = E.compute(s, '2026-06');
+  const need = (bal) => E.targetNeed({ id: 'laz', target: { t: 'by', v: 120000, by: '2026-06', since: '2026-01', bal } }, calc, '2026-03');
+  assert.deepEqual([need(false).need, need(false).used], [15000, 60000]);
+  assert.deepEqual([need(true).need, need(true).used], [30000, 0]);
+});
+
+test('estouro de hoje aparece como falta do mês seguinte', () => {
+  const tx = [start(100000), buy('cc', 'mer', 30000, '2026-01-05')], hole = (a, t = tx) => E.shortfall(E.compute(mk(t, a), '2026-04'), '2026-01');
+  assert.equal(hole({ '2026-02': { laz: 100000 } }), 30000);
+  assert.equal(hole({ '2026-02': { laz: 50000 } }), 0);
+  assert.equal(hole({ '2026-02': { laz: 100000 } }, [tx[0]]), 0);
+});
+
+test('conta no campo: × e ÷ antes de + e −', () => {
+  const read = (x) => Math.round(parseFloat(x) * 100);
+  assert.deepEqual(['100+50*2', '+50*2', '200-100/4', '2*3*4'].map((t) => E.mathAmount(t, 1000, read)), [20000, 11000, 17500, 2400]);
+});

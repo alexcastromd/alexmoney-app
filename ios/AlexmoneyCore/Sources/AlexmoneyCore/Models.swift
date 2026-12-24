@@ -5,7 +5,7 @@ import Foundation
 public enum TxKind: String, Codable, Sendable { case expense, income, transfer, refund, start, adjust }
 public enum AccountType: String, Codable, Sendable { case cash, card }
 public enum GoalKind: String, Codable, Sendable { case month, refill, by }
-public enum Frequency: String, Codable, CaseIterable, Sendable { case week, month, year }
+public enum Frequency: String, Codable, CaseIterable, Sendable { case once, week, month, year }
 
 public struct SplitPart: Codable, Equatable, Sendable {
     public var cat: String?
@@ -47,6 +47,10 @@ public struct Tx: Equatable, Identifiable, Sendable {
 
     public var isPurchase: Bool { kind == .expense || kind == .refund }
     public var isSplit: Bool { !(split ?? []).isEmpty }
+    /// As partes de uma compra; sem divisão, uma só.
+    public var parts: [SplitPart] { isSplit ? split! : [SplitPart(cat: cat, v: v)] }
+    /// Gasto ou estorno com alguma parte ainda sem pote.
+    public var lacksPot: Bool { isPurchase && parts.contains { $0.cat == nil || $0.cat == noCategory } }
 }
 
 public struct Account: Equatable, Identifiable, Sendable {
@@ -70,7 +74,9 @@ public struct Goal: Equatable, Sendable {
     public var by: String?
     public var rep: Int?
     public var since: String?
-    public init(t: GoalKind, v: Int, by: String? = nil, rep: Int? = nil, since: String? = nil) { self.t = t; self.v = v; self.by = by; self.rep = rep; self.since = since }
+    /// Meta com data: olha o saldo do pote, então o que saiu antes da data volta a ser pedido.
+    public var bal: Bool
+    public init(t: GoalKind, v: Int, by: String? = nil, rep: Int? = nil, since: String? = nil, bal: Bool = false) { self.t = t; self.v = v; self.by = by; self.rep = rep; self.since = since; self.bal = bal }
 }
 
 public struct Pot: Equatable, Identifiable, Sendable {

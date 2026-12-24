@@ -184,6 +184,7 @@ public enum Importer {
         for t in b.txList where t.acc == accId || t.to == accId {
             if let r = t.ref { refs.insert(r) }
             if t.isPurchase {
+                if t.kind == .refund { known.append((Dates.number(t.date), t.v, 1)); continue }   // o banco credita de uma vez
                 for l in Engine.expand(t, b.accounts) { known.append((Dates.number(l.date), -l.out, l.n)) }
             } else { known.append((Dates.number(t.date), Engine.effect(t, on: accId), 1)) }
         }

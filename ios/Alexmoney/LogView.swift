@@ -55,7 +55,7 @@ struct LogView: View {
         return model.budget.txList.reversed().filter { t in
             switch model.logFilter {
             case .all: break
-            case .noPot: if !(t.isPurchase && (t.isSplit ? t.split!.contains { $0.cat == nil } : t.cat == nil)) { return false }
+            case .noPot: if !t.lacksPot { return false }
             case .account(let id): if t.acc != id && t.to != id { return false }
             }
             if q.isEmpty { return true }
@@ -95,11 +95,20 @@ struct LogView: View {
         }
     }
 
+    private func repeats(_ f: Frequency) -> String {
+        switch f {
+        case .once: "uma vez"
+        case .week: "toda semana"
+        case .month: "todo mês"
+        case .year: "todo ano"
+        }
+    }
+
     private var scheduled: some View {
         Section("Agendados") {
             ForEach(model.budget.recList) { r in
                 Button { sheet = .recurring(r.id) } label: {
-                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + (r.freq == .week ? "toda semana" : r.freq == .month ? "todo mês" : "todo ano"))
+                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + repeats(r.freq))
                 }
                 .buttonStyle(.plain)
             }

@@ -65,11 +65,16 @@ struct MonthView: View {
             }
             .padding(.horizontal, 20)
         }
-        let loose = model.envelope(noCategory).spent
+        let hole = model.month >= model.now ? Engine.shortfall(model.calc, model.month) : 0
+        if hole > 0 {
+            Label("Cubra os estouros: sem isso, faltam \(reais(hole)) em \(monthLong(Dates.add(model.month, 1)))", systemImage: "exclamationmark.triangle.fill")
+                .fontWeight(.semibold).foregroundStyle(Color.miss).padding(.horizontal, 36).padding(.top, 20)
+        }
+        let loose = model.budget.tx.values.filter(\.lacksPot).count
         if loose != 0 {
             Card {
                 Button { model.logFilter = .noPot; model.section = .log } label: {
-                    Label("\(reais(loose)) em gastos sem pote", systemImage: "exclamationmark.triangle.fill")
+                    Label(loose == 1 ? "1 lançamento sem pote" : "\(loose) lançamentos sem pote", systemImage: "exclamationmark.triangle.fill")
                         .fontWeight(.semibold).foregroundStyle(Color.miss).frame(maxWidth: .infinity, alignment: .leading).cardRow()
                 }
                 .buttonStyle(.plain)
@@ -111,7 +116,7 @@ struct MonthView: View {
         let m = model.month, inv = c.list.first { $0.inv == m }, current = m == model.now
         let owe = current ? c.toPay : max(0, inv?.total ?? 0), set = model.envelope(cardKey(c.id)).avail
         let note: String
-        if current { note = c.missing > 0 ? "Falta \(num(c.missing))" : "Coberta" }
+        if current { note = c.missing > 0 ? "Falta \(num(c.missing))" : c.bare > 0 ? "Falta \(num(c.bare)) da dívida" : "Coberta" }
         else if m > model.now { note = owe > 0 ? "Já comprometido" : "Nada ainda" }
         else if let open = inv?.open, open > 0 { note = "Em aberto: \(num(open))" }
         else { note = "Paga" }
@@ -212,6 +217,7 @@ private struct PotRow: View {
     private func note(_ env: Envelope) -> String {
         if env.avail < 0 { return "Gastou mais que o pote" }
         let n = model.need(pot)
+        if n.used > 0 && pot.target?.t == .by && pot.snooze != model.month { return (n.need > 0 ? "Falta \(num(n.need))" : "Meta cumprida") + ", já usou \(num(n.used))" }
         if n.need > 0 { return "Falta \(num(n.need))" + (n.due.map { ", para \(monthShort($0))" } ?? "") }
         if pot.target == nil { return env.avail > 0 ? "Sem meta" : "Vazio" }
         if pot.snooze == model.month { return "Meta adiada" }

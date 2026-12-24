@@ -41,7 +41,7 @@ struct InvoiceView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Vence \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")).font(.subheadline)
                     Money(value: isNext ? c.toPay : i.total)
-                    Text(isNext ? (c.missing > 0 ? "\(num(max(0, min(c.set, c.toPay)))) separados, falta \(num(c.missing))" : "Coberta") : title(i.status)).font(.subheadline).monospacedDigit()
+                    Text(isNext ? (c.missing > 0 ? "\(num(max(0, min(c.set, c.toPay)))) separados, falta \(num(c.missing))" : "Fatura coberta") : title(i.status)).font(.subheadline).monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
                 if isNext {
@@ -69,6 +69,7 @@ struct InvoiceView: View {
         Card {
             LabeledContent("Dívida até a fatura aberta", value: reais(c.owed)).cardRow()
             LabeledContent("Parcelas depois dela", value: reais(c.future)).cardRow()
+            if c.bare > 0 { LabeledContent("Dívida sem dinheiro separado") { Text(reais(c.bare)).foregroundStyle(Color.miss) }.cardRow() }
             if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
         }
         .padding(.top, 20)

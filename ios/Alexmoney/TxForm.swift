@@ -128,6 +128,7 @@ private struct TxEditor: View {
     @State private var first: Int?
     @State private var negative: Bool
     @State private var amount: Int
+    @State private var nested: Sheet?
     @FocusState private var naming: Bool
 
     init(initial: Tx, isNew: Bool = true, rec: Recurring? = nil) {
@@ -144,6 +145,8 @@ private struct TxEditor: View {
     }
 
     private var fixed: Bool { initial.kind == .start || initial.kind == .adjust }
+    /// Lançamento novo, ou agendado para entrar uma única vez.
+    private var once: Bool { rec == nil || rec?.freq == .once }
     private var card: Account? { model.budget.accounts[t.acc].flatMap { $0.isCard ? $0 : nil } }
     private var accounts: [Account] { model.budget.accountList.filter { !$0.archived || $0.id == initial.acc || $0.id == initial.to } }
     private var cash: [Account] { accounts.filter { !$0.isCard } }
@@ -152,8 +155,8 @@ private struct TxEditor: View {
     private var result: Tx {
         var x = t
         x.v = negative && fixed ? -amount : amount
-        x.n = card != nil && t.kind == .expense ? count ?? 1 : 1
-        x.first = card != nil && t.kind == .expense ? first ?? 1 : 1
+        x.n = card != nil && t.isPurchase ? count ?? 1 : 1
+        x.first = card != nil && t.isPurchase ? first ?? 1 : 1
         if !x.isPurchase { x.split = nil; x.cat = nil }
         if card == nil || (t.kind != .expense && t.kind != .refund && !fixed) { x.inv = nil }
         if x.kind != .transfer { x.to = nil }
@@ -180,17 +183,21 @@ private struct TxEditor: View {
             } else {
                 main
                 if t.isPurchase && t.split != nil { splitting }
-                if t.isPurchase && card != nil && rec == nil { invoice }
+                if t.isPurchase && card != nil && once { invoice }
                 if t.kind == .income && model.budget.settings.taxCat != nil { tax }
                 if t.kind != .refund && t.split == nil && (isNew || rec != nil) {
                     Picker("Repetir", selection: $freq) {
-                        if rec == nil { Text("Não repete").tag(Frequency?.none) }
+                        if rec == nil { Text("Não repete").tag(Frequency?.none) } else { Text("Uma vez").tag(Frequency?.some(.once)) }
                         Text("Toda semana").tag(Frequency?.some(.week)); Text("Todo mês").tag(Frequency?.some(.month)); Text("Todo ano").tag(Frequency?.some(.year))
                     }
                 }
             }
-            if !isNew { Button(rec != nil ? "Parar de repetir" : "Apagar lançamento", role: .destructive, action: delete) }
+            if !isNew && rec == nil && initial.kind == .expense {
+                Button("Estornar esta compra") { nested = .newTx(Sheet.Draft(tx: Engine.refund(of: initial, model.budget.accounts, today: model.today))) }
+            }
+            if !isNew { Button(rec != nil ? (rec?.freq == .once ? "Apagar agendamento" : "Parar de repetir") : "Apagar lançamento", role: .destructive, action: delete) }
         }
+        .sheets($nested)
         .onChange(of: amount) { if pj { suggestTax() } }
         .onChange(of: pj) { _, on in if on { suggestTax() } }
         .onChange(of: t.acc) { if !fixed { t.inv = nil } }
@@ -212,7 +219,7 @@ private struct TxEditor: View {
             } else {
                 AccountPicker(title: t.kind == .income ? "Entrou em" : "Conta ou cartão", accounts: t.kind == .income ? cash : accounts, selection: $t.acc)
             }
-            DateRow(title: rec != nil ? "Próxima vez" : "Data", date: $t.date)
+            DateRow(title: !once ? "Próxima vez" : "Data", date: $t.date)
             if t.kind == .expense && t.split == nil && rec == nil {
                 Button("Dividir em vários potes") { withAnimation { t.split = [SplitPart(cat: t.cat, v: amount), SplitPart()] } }
             }
@@ -240,14 +247,13 @@ private struct TxEditor: View {
         if let card {
             let auto = Engine.invoiceOf(card, t.date), options = Set([-1, 0, 1].map { Dates.add(auto, $0) } + [t.inv ?? auto]).sorted(), n = count ?? 1
             Section {
-                if t.kind == .expense {
-                    IntField(title: "Parcelas", value: $count, prompt: "1")
-                    if n > 1 { IntField(title: "Começar na parcela", value: $first, prompt: "1") }
-                }
+                IntField(title: t.kind == .expense ? "Parcelas" : "Parcelas da compra", value: $count, prompt: "1")
+                if n > 1 { IntField(title: t.kind == .expense ? "Começar na parcela" : "Quantas já caíram, com a deste mês", value: $first, prompt: "1") }
                 Picker("Fatura", selection: Binding { t.inv ?? auto } set: { t.inv = $0 == auto ? nil : $0 }) {
                     ForEach(options, id: \.self) { Text("Vence \(dayShort(Engine.dueDate(card, $0)))").tag($0) }
                 }
             } footer: {
+                if t.kind == .refund && n > 1 { Text("Informe o valor total da compra. O que já caiu volta agora para o pote; as parcelas que ainda viriam são anuladas mês a mês.") }
                 if t.kind == .expense && (2...48).contains(n) && amount > 0 { Text("\(n) parcelas de \(reais(Engine.parcels(amount, n)[1])). Cada mês do orçamento recebe só a sua.") }
             }
         }
@@ -272,8 +278,12 @@ private struct TxEditor: View {
 
     private func save() throws {
         let x = result
-        if let f = freq {
-            try model.change("Agendado") { try $0.schedule(x, f, id: rec?.id, today: model.today) }
+        let later = x.date > model.today && !fixed          // data futura: só entra quando chegar
+        if let f = freq ?? (later ? Frequency.once : nil) {
+            try model.change(f == .once && later ? "Agendado para \(dayShort(x.date))" : "Agendado") {
+                try $0.schedule(x, f, id: rec?.id, today: model.today)
+                if !isNew && rec == nil { $0.tx[initial.id] = nil }      // o lançamento virou agendado
+            }
             return
         }
         try model.budget.validate(x, today: model.today)
@@ -281,7 +291,7 @@ private struct TxEditor: View {
     }
 
     private func delete() {
-        if let rec { model.change("Não repete mais") { $0.recs[rec.id] = nil } } else { model.change("Apagado") { $0.tx[initial.id] = nil } }
+        if let rec { model.change(rec.freq == .once ? "Agendamento apagado" : "Não repete mais") { $0.recs[rec.id] = nil } } else { model.change("Apagado") { $0.tx[initial.id] = nil } }
         dismiss()
     }
 }

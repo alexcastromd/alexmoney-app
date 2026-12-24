@@ -110,7 +110,8 @@ export function propose(state, accId, rows, flip) {
   for (const t of txList(state)) {
     if (t.ref && (t.acc === accId || t.to === accId)) refs.add(t.ref);
     if (t.kind === 'expense' || t.kind === 'refund') {
-      if (t.acc === accId) for (const l of expand(t, state.accounts)) known.push({ date: l.date, v: -l.out, n: l.n, t });
+      if (t.acc === accId && t.kind === 'refund') known.push({ date: t.date, v: t.v, n: 1, t });   // o banco credita de uma vez
+      else if (t.acc === accId) for (const l of expand(t, state.accounts)) known.push({ date: l.date, v: -l.out, n: l.n, t });
     } else {
       if (t.acc === accId) known.push({ date: t.date, v: t.kind === 'transfer' ? -t.v : t.v, n: 1, t });
       if (t.to === accId) known.push({ date: t.date, v: t.v, n: 1, t });
