@@ -1,5 +1,5 @@
-// Leitura de extratos (OFX, CSV), duplicados e lançamento por texto. Funções puras.
-import { expand, txList, monthOf, addM } from './engine.js';
+// Leitura de extratos (OFX, CSV, JSON), duplicados e lançamento por texto. Funções puras.
+import { expand, parcels, txList, monthOf, addM, diffM, dayIn, daysIn, invoiceOf } from './engine.js';
 
 export function money(text) {
   let s = String(text ?? '').replace(/[R$\s\u00a0]/g, '').replace(/[−–]/g, '-');
@@ -23,7 +23,7 @@ function toDate(s) {
   s = String(s || '').trim();
   let m = s.match(/^(\d{4})-?(\d{2})-?(\d{2})/);
   if (!m) { const b = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/); if (b) m = [0, b[3].length === 2 ? '20' + b[3] : b[3], b[2].padStart(2, '0'), b[1].padStart(2, '0')]; }
-  return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= daysIn(`${m[1]}-${m[2]}`) ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
 
 export function parseOFX(text) {
@@ -73,7 +73,30 @@ export function parseCSV(text) {
   return [];
 }
 
-export const parseFile = (text) => (/<OFX>|<STMTTRN>/i.test(text) ? parseOFX(text) : parseCSV(text));
+// JSON: uma lista de lançamentos, ou um objeto com a lista dentro. O formato está em docs/IMPORTAR.md.
+// Item sem data ou valor que dê para ler volta como { bad: true }, para a tela contar.
+const jsonRe = /^\ufeff?\s*(?:```\w*\s*)?(?=[[{])/;
+const KINDS = { gasto: 'expense', despesa: 'expense', compra: 'expense', expense: 'expense', renda: 'income', receita: 'income', entrada: 'income', income: 'income', estorno: 'refund', refund: 'refund', transferencia: 'transfer', transfer: 'transfer' };
+export function parseJSON(text) {
+  let d;
+  try { d = JSON.parse(text.replace(jsonRe, '').replace(/```\s*$/, '')); } catch { return []; }
+  const list = Array.isArray(d) ? d : d && typeof d === 'object' ? Object.values(d).find(Array.isArray) || [d] : [];
+  return list.map((raw) => {
+    const o = Object.fromEntries(Object.entries(raw && typeof raw === 'object' ? raw : {}).map(([k, x]) => [plain(k), x]));
+    const get = (...keys) => { const x = keys.map((k) => o[k]).find((y) => y !== undefined && y !== null && y !== ''); return typeof x === 'string' ? x.trim() : typeof x === 'number' ? x : null; };
+    const str = (...keys) => { const x = get(...keys); return x === null ? null : String(x); };
+    const amount = get('valor', 'value', 'amount'), date = toDate(get('data', 'date')), kind = KINDS[plain(get('tipo', 'type', 'kind'))] || null;
+    let v = typeof amount === 'number' ? Math.round(amount * 100) : money(amount), desc = str('descricao', 'desc', 'title', 'description', 'nome') || '';
+    if (kind) v = Math.abs(v) * (kind === 'expense' || kind === 'transfer' ? -1 : 1);
+    const nth = str('parcela'), of = nth && parcelOf(nth), n = get('parcelas') === null ? null : +get('parcelas'), first = n && nth && !of ? +nth : 1, inv = str('fatura');
+    if (of && n === null) desc += ` (${of.k}/${of.n})`;
+    const whole = (x, max) => Number.isInteger(x) && x >= 1 && x <= max;
+    if (!date || !v || Math.abs(v) > 1e12 || (n !== null && (!whole(n, 48) || !whole(of ? of.k : first, n))) || (inv && !/^\d{4}-(0[1-9]|1[0-2])$/.test(inv))) return { bad: true };
+    return { json: true, date, v, desc, ref: str('id'), kind, acc: str('conta', 'cartao', 'account'), to: str('para', 'to'), cat: str('pote', 'categoria', 'category'), n, first: of ? of.k : first, inv };
+  });
+}
+
+export const parseFile = (text) => (jsonRe.test(text) ? parseJSON(text) : /<OFX>|<STMTTRN>/i.test(text) ? parseOFX(text) : parseCSV(text));
 
 const parcelRe = /(?:parcela|parc\.?)?\s*\(?\b(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\b\)?/i;
 export function parcelOf(desc) {
@@ -103,35 +126,72 @@ export function guessCat(state, desc) {
 const gap = (a, b) => Math.abs(new Date(a) - new Date(b)) / 864e5;
 
 // Transforma linhas do arquivo em lançamentos propostos, marcando os que já existem.
-// flip: a fatura traz compras como valores positivos (CSV do Nubank).
-export function propose(state, accId, rows, flip) {
-  const acc = state.accounts[accId], card = acc.type === 'card';
-  const refs = new Set(), known = [];
-  for (const t of txList(state)) {
-    if (t.ref && (t.acc === accId || t.to === accId)) refs.add(t.ref);
-    if (t.kind === 'expense' || t.kind === 'refund') {
-      if (t.acc === accId) for (const l of expand(t, state.accounts)) known.push({ date: l.date, v: -l.out, n: l.n, t });
-    } else {
-      if (t.acc === accId) known.push({ date: t.date, v: t.kind === 'transfer' ? -t.v : t.v, n: 1, t });
-      if (t.to === accId) known.push({ date: t.date, v: t.v, n: 1, t });
+// flip: gastos vêm como valores positivos (CSV do Nubank). Não vale para linhas de JSON com "tipo".
+// Cada linha volta com skip (por que não entra), warn (entra, mas convém olhar) e block (não pode entrar).
+export function propose(state, accId, rows, flip, today = '9999-12-31') {
+  const open = Object.entries(state.accounts).filter(([, a]) => a && !a.archived), cards = open.filter(([, a]) => a.type === 'card');
+  const named = (list, name) => list.find(([id, x]) => x && !x.hidden && (id === name || plain(x.name) === plain(name)))?.[0] || null;
+  const txs = txList(state), cache = {};
+  const about = (id) => (cache[id] ||= look(id));
+  function look(id) {
+    const a = state.accounts[id], refs = new Set(), known = [], start = { date: '', inv: '' };
+    for (const t of txs) {
+      if (t.ref && (t.acc === id || t.to === id)) refs.add(t.ref);
+      if (t.kind === 'expense' || t.kind === 'refund') {
+        if (t.acc === id) for (const l of expand(t, state.accounts)) known.push({ date: l.date, v: -l.out, n: l.n });
+      } else {
+        if (t.acc === id) known.push({ date: t.date, v: t.kind === 'transfer' ? -t.v : t.v, n: 1 });
+        if (t.to === id) known.push({ date: t.date, v: t.v, n: 1 });
+      }
+      if (t.kind === 'start' && t.acc === id) {   // o que veio antes deste dia já está no valor informado
+        if (t.date > start.date) start.date = t.date;
+        const inv = a.type === 'card' ? t.inv || invoiceOf(a, t.date) : '';
+        if (inv > start.inv) start.inv = inv;
+      }
     }
+    return { refs, known, start };
   }
-  const cards = Object.entries(state.accounts).filter(([, a]) => a && a.type === 'card' && !a.archived);
   return rows.map((r) => {
-    const v = flip ? -r.v : r.v, name = plain(r.desc), par = card ? parcelOf(r.desc) : null;
-    const hit = known.findIndex((k) => (Math.abs(k.v - v) <= (par && k.n > 1 ? 2 : 0)) && gap(k.date, r.date) <= (par && k.n > 1 ? 35 : 3));
-    const dup = (r.ref && refs.has(r.ref)) || hit >= 0;
-    if (hit >= 0) known.splice(hit, 1);          // cada lançamento existente só "consome" uma linha
-    const tx = { kind: v < 0 ? 'expense' : card ? 'refund' : 'income', acc: accId, date: r.date, v: Math.abs(v), desc: r.desc, ref: r.ref };
-    let skip = dup ? 'já lançado' : null;
-    if (card && v > 0 && /pagamento|pagto|pgto/.test(name)) { tx.kind = 'cardpay'; skip ||= 'pagamento: lance pela conta'; }
-    if (!card && v < 0 && /fatura|cartao de credito|pagto cartao|pgto cartao/.test(name) && cards.length) {
-      tx.kind = 'transfer';
-      tx.to = (cards.find(([, a]) => name.includes(plain(a.name).split(' ')[0])) || cards[0])[0];
+    const own = r.acc ? named(open, r.acc) : accId, acc = own || accId, a = state.accounts[acc], card = a.type === 'card', { refs, known, start } = about(acc);
+    const v = flip && !r.kind ? -r.v : r.v, name = plain(r.desc), cat = r.cat ? named(Object.entries(state.cats || {}), r.cat) : null;
+    const tx = { kind: r.kind || (v < 0 ? 'expense' : card ? 'refund' : 'income'), acc, date: r.date, v: Math.abs(v), desc: r.desc, ref: r.ref, clr: !r.json };
+    let skip = null, warn = null, block = false;
+    if (card && tx.kind === 'expense') {
+      const par = r.n ? null : parcelOf(r.desc);   // "3/10" na descrição: o valor é o da parcela
+      if (par) Object.assign(tx, { n: par.n, first: par.k, v: tx.v * par.n }); else if (r.n) Object.assign(tx, { n: r.n, first: r.first });
     }
-    if (tx.kind === 'expense' || tx.kind === 'refund') tx.cat = guessCat(state, r.desc);
-    if (par && tx.kind === 'expense') Object.assign(tx, { n: par.n, first: par.k, v: tx.v * par.n });
-    return { tx, skip, on: !skip };
+    if (card && r.inv) tx.inv = r.inv;
+    if (card && !r.kind && v > 0 && /pagamento|pagto|pgto/.test(name)) { tx.kind = 'cardpay'; block = true; skip = 'pagamento: lance pela conta'; }
+    if (!card && tx.kind === 'expense' && !cat && /fatura|cartao de credito|pagto cartao|pgto cartao/.test(name) && cards.length) {
+      tx.kind = 'transfer';
+      tx.to = (cards.find(([, c]) => name.includes(plain(c.name).split(' ')[0])) || cards[0])[0];
+    }
+    if (r.kind === 'transfer') tx.to = r.to ? named(open, r.to) : null;
+    // Começo no meio do mês: a dívida do cartão e o saldo da conta já incluem o que veio antes.
+    if (start.date && r.date < start.date) {
+      if (!card) skip = 'antes do saldo inicial';
+      else {
+        const inv = tx.inv || invoiceOf(a, r.date), gone = diffM(inv, start.inv) + 1;
+        if (gone > 0 && tx.n > 1 && tx.first + gone <= tx.n) {   // só as parcelas que ainda vão cair
+          tx.first += gone; tx.date = dayIn(addM(monthOf(r.date), gone), +r.date.slice(8));
+          if (tx.inv) tx.inv = addM(tx.inv, gone);
+          warn = 'as anteriores já estão no valor inicial do cartão';
+        } else if (gone > 0) skip ||= 'já está no valor inicial do cartão';
+      }
+    } else if (start.date && r.date === start.date) warn = 'mesmo dia do saldo inicial';
+    if (tx.kind === 'transfer' && state.accounts[tx.to]?.type === 'card' && r.date < about(tx.to).start.date) {
+      tx.kind = 'expense'; tx.to = null; warn = 'fatura de antes do começo no app';   // não abate a dívida informada depois
+    }
+    const many = tx.n > 1, one = many ? parcels(tx.v, tx.n)[tx.first - 1] : tx.v, sum = v < 0 || tx.kind === 'expense' || tx.kind === 'transfer' ? -one : one;
+    const hit = known.findIndex((k) => { const loose = many && k.n > 1; return Math.abs(k.v - sum) <= (loose ? 2 : 0) && gap(k.date, tx.date) <= (loose ? 35 : 3); });
+    if (hit >= 0) known.splice(hit, 1);          // cada lançamento existente só "consome" uma linha
+    if (hit >= 0 || (r.ref && refs.has(r.ref))) skip = 'já lançado';
+    if (tx.kind === 'transfer' && (card || !tx.to || tx.to === acc)) { block = true; skip = card ? 'transferência precisa sair de uma conta' : 'conta de destino não encontrada'; }
+    if (tx.kind === 'income' && card) { block = true; skip = 'renda não entra em cartão'; }
+    if ((tx.kind === 'income' || tx.kind === 'transfer') && r.date > today) { block = true; skip = 'data futura'; }
+    if (!own) skip = `não achei a conta "${r.acc}"`;
+    if (tx.kind === 'expense' || tx.kind === 'refund') tx.cat = cat || guessCat(state, r.desc);
+    return { tx, skip, warn: skip ? null : warn, block, on: !skip };
   });
 }
 

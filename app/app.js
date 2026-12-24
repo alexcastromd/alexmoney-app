@@ -317,8 +317,8 @@ ${box(field('cwords', 'Palavras', c.words || '', 'placeholder="padaria, feira"')
     cur.type = type;
     return `<form data-submit="acc">${head(old ? old.name : isCard ? 'Novo cartão' : 'Nova conta')}
 ${box(field('aname', 'Nome', a.name, `placeholder="${isCard ? 'Nubank' : 'Nubank conta'}"`), isCard ? field('aclose', 'Dia do fechamento', a.close, 'inputmode="numeric" placeholder="1 a 31"') + field('adue', 'Dia do vencimento', a.due, 'inputmode="numeric" placeholder="1 a 31"') : '')}
-${old ? '' : isCard ? `${box(cash$('aprev', 'Fatura fechada a pagar', 0), cash$('aopen', 'Fatura aberta até agora', 0))}${note('Se for lançar depois as compras parceladas em andamento, não inclua aqui a parcela delas.')}`
-    : box(cash$('abal', 'Saldo de hoje', 0), sw('aneg', 'Está no cheque especial'))}
+${old ? '' : isCard ? `${box(cash$('aprev', 'Fatura fechada a pagar', 0), cash$('aopen', 'Fatura aberta até agora', 0))}${note('Informe só o total e as compras anteriores a hoje não entram de novo ao importar. Se quiser ver compra por compra, deixe os dois em branco e importe as faturas. Lançando à mão uma compra parcelada em andamento, não inclua a parcela dela aqui.')}`
+    : box(field('adate', 'Começar em', today(), `type="date" max="${today()}"`), cash$('abal', 'Saldo nesse dia', 0), sw('aneg', 'Está no cheque especial'))}${note('Começando no meio do mês, use hoje e o saldo de agora. Se quiser ver o mês inteiro, use o dia 1, com o saldo do começo daquele dia, e importe o extrato desde então.')}
 ${err}${del(old && ['arch', old.archived ? 'Reabrir' : 'Encerrar'])}${save$()}</form>`;
   },
   rec(arg) {
@@ -342,7 +342,9 @@ ${note(`${id ? 'Cada gasto neste pote conta como uma parcela paga. ' : 'Vou cria
   pj: () => `<form data-submit="pj">${head('Imposto da PJ')}${box(field('pct', 'Separar de cada recebimento, em %', String(S.settings.taxPct ?? 0).replace('.', ','), 'inputmode="decimal"'))}${note('Inclua imposto e contador. Confirme a porcentagem com seu contador: depende do regime da empresa. Só vale para os próximos recebimentos.')}${err}${save$()}</form>`,
   import() {
     if (!E.accList(S).length) return `<form>${head('Importar')}${note('Cadastre primeiro a conta ou o cartão.')}</form>`;
-    return `<form data-submit="import">${head('Importar')}${box(pick('iacc', 'Conta ou cartão', options(accs(), cur.acc)))}<label class="file">${icon('down')}<span id="fname">Escolher arquivo OFX ou CSV</span><input type="file" id="ifile" accept=".ofx,.csv,.txt,text/csv"></label><div id="irows"></div>${err}${save$('Importar', 'id="igo" disabled')}</form>`;
+    return `<form data-submit="import">${head('Importar')}${box(pick('iacc', 'Conta ou cartão', options(accs(), cur.acc)))}<label class="file">${icon('down')}<span id="fname">Escolher arquivo OFX, CSV ou JSON</span><input type="file" id="ifile" accept=".ofx,.csv,.txt,.json,text/csv,application/json"></label>
+<details class="paste"><summary>Colar JSON</summary><textarea id="ipaste" aria-label="JSON com os lançamentos" rows="5" spellcheck="false" autocapitalize="off" placeholder="Cole aqui"></textarea><button type="button" class="ghost" data-do="paste">Ler</button>
+${note('Só data e valor são obrigatórios. "conta" e "pote" usam os nomes do app; sem "conta", vale a escolhida acima. Em "parcelas", o valor é o total da compra.')}<pre>${esc(JSON.stringify([{ data: today(), valor: 85.9, descricao: 'Padaria', conta: accs()[0].name, pote: cats()[0]?.name }, { data: today(), valor: 600, descricao: 'Tênis', conta: (accs('card')[0] || accs()[0]).name, parcelas: 6 }], null, 1))}</pre></details><div id="irows"></div>${err}${save$('Importar', 'id="igo" disabled')}</form>`;
   },
   restore: () => `<form data-submit="restore">${head('Restaurar cópia')}<label class="file">${icon('doc')}<span id="fname">Escolher a cópia</span><input type="file" id="rfile" accept=".json,application/json"></label>${note('Os itens da cópia substituem os atuais. O que você criou depois dela continua.')}${err}${save$()}</form>`,
   auto(kind) {
@@ -454,7 +456,7 @@ const submit = {
   },
   tx() {
     const t = readTx(), old = S.tx[cur.arg], id = old ? cur.arg : newId(), card = S.accounts[t.acc]?.type === 'card';
-    if (!t.v) return fail('Informe um valor maior que zero.');
+    if (!t.v && t.kind !== 'start') return fail('Informe um valor maior que zero.');
     if (!/^\d{4}-\d\d-\d\d$/.test(t.date || '') || t.date < '2000') return fail('Informe a data.');
     if (!t.acc) return fail('Escolha a conta.');
     if (t.kind === 'transfer' && (!t.to || t.to === t.acc)) return fail('Escolha duas contas diferentes.');
@@ -485,7 +487,7 @@ const submit = {
     if (!name) return fail('Dê um nome.');
     const a = { name, type: cur.type, ord: old?.ord ?? E.accList(S).length, archived: old?.archived || false };
     const patch = { base: { accounts: { [id]: a } } }, d = today();
-    const add = (t) => { const p = txPatch(newId(), { ...t, acc: id, date: d }); for (const [k, x] of Object.entries(p)) patch[k] = { tx: { ...patch[k]?.tx, ...x.tx } }; };
+    const add = (t) => { const p = txPatch(newId(), { date: d, ...t, acc: id }); for (const [k, x] of Object.entries(p)) patch[k] = { tx: { ...patch[k]?.tx, ...x.tx } }; };
     if (isCard) {
       if (old) a.checked = null;
       a.close = parseInt(val('aclose')); a.due = parseInt(val('adue'));
@@ -496,7 +498,12 @@ const submit = {
       if (amt('aopen') > 0) add({ kind: 'start', v: amt('aopen'), inv: open, desc: 'Fatura aberta que já existia' });
     } else if (old) {
       a.checked = old.checked || null;
-    } else if (amt('abal')) add({ kind: 'start', v: Math.abs(amt('abal')) * ($('aneg').checked ? -1 : 1), desc: 'Saldo inicial' });
+    } else {
+      // Mesmo com saldo zero: é a data daqui que diz o que o extrato já traz contado.
+      const from = val('adate');
+      if (!/^\d{4}-\d\d-\d\d$/.test(from) || from < '2000' || from > d) return fail('Comece hoje ou em um dia que já passou.');
+      add({ kind: 'start', date: from, v: Math.abs(amt('abal') || 0) * ($('aneg').checked ? -1 : 1), desc: 'Saldo inicial' });
+    }
     save(patch, 'Conta salva'); closeSheet();
   },
   loan() {
@@ -531,7 +538,7 @@ const submit = {
   auto() { if (!Object.keys(cur.plan).length) return; save(assignPatch(ui.month, cur.plan), 'Dinheiro distribuído'); closeSheet(); },
   import() {
     const patch = {}; let n = 0;
-    for (const r of cur.rows || []) if (r.on && r.tx.kind !== 'cardpay') { const [[k, x]] = Object.entries(txPatch(newId() + n++, { ...r.tx, clr: true })); (patch[k] ||= { tx: {} }); Object.assign(patch[k].tx, x.tx); }
+    for (const r of cur.rows || []) if (r.on && !r.block) { const [[k, x]] = Object.entries(txPatch(newId() + n++, r.tx)); (patch[k] ||= { tx: {} }); Object.assign(patch[k].tx, x.tx); }
     if (!n) return fail('Nenhum lançamento selecionado.');
     save(patch, `${n} lançamentos importados`); closeSheet();
   },
@@ -544,16 +551,24 @@ const submit = {
   },
 };
 
+function readImport(text) {
+  const all = I.parseFile(text);
+  cur.raw = all.filter((r) => !r.bad); cur.bad = all.length - cur.raw.length; delete cur.flipSet; $('err').textContent = '';
+  if (cur.raw.length) return importRows();
+  cur.raw = cur.rows = null; $('irows').innerHTML = ''; $('igo').disabled = true; $('igo').textContent = 'Importar';
+  fail(/"app"\s*:\s*"alexmoney"/.test(text) ? 'Isto é uma cópia do Alexmoney. Use "Restaurar cópia".' : cur.bad ? 'Nenhum item tem data e valor que eu consiga ler.' : 'Não encontrei lançamentos. Use um extrato em OFX ou CSV, ou um JSON válido; PDF ainda não funciona.');
+}
 function importRows() {
   if (!cur?.raw) return;
   const acc = val('iacc'), card = S.accounts[acc].type === 'card';
-  cur.flip = card && (cur.flipSet ?? cur.raw.filter((r) => r.v > 0).length > cur.raw.length / 2);
-  cur.rows = I.propose(S, acc, cur.raw, cur.flip); cur.acc = acc;
+  const loose = cur.raw.filter((r) => !r.kind), canFlip = loose.length && (card || loose[0].json);
+  cur.flip = canFlip && (cur.flipSet ?? loose.filter((r) => r.v > 0).length > loose.length / 2);
+  cur.rows = I.propose(S, acc, cur.raw, cur.flip, today()); cur.acc = acc;
   const sum = () => cur.rows.filter((r) => r.on).length;
-  $('irows').innerHTML = `${card ? box(sw('iflip', 'Compra é valor positivo', cur.flip)) : ''}<p class="foot">${cur.rows.length} linhas, ${cur.rows.filter((r) => r.skip).length} já lançadas ou ignoradas.</p><ul class="lines">${cur.rows.map((r, i) => {
-    const t = r.tx, k = t.kind, par = t.n > 1 ? E.parcels(t.v, t.n)[1] : t.v;
+  $('irows').innerHTML = `${canFlip ? box(sw('iflip', 'Gasto é valor positivo', cur.flip)) : ''}<p class="foot">${cur.rows.length} linhas, ${cur.rows.filter((r) => r.skip).length} já lançadas ou ignoradas.${cur.bad ? ` Mais ${cur.bad} sem data ou valor válido.` : ''}</p><ul class="lines">${cur.rows.map((r, i) => {
+    const t = r.tx, k = t.kind, par = t.n > 1 ? E.parcels(t.v, t.n)[t.first - 1] : t.v;
     const sel = k === 'income' ? `<option value="">Renda</option><option value="pj">Renda da PJ</option>` : k === 'transfer' ? `<option>Pagamento: ${esc(S.accounts[t.to]?.name)}</option>` : catOptions(t.cat);
-    return `<li class="imp"><input type="checkbox" data-imp="${i}" aria-label="Importar" ${r.on ? 'checked' : ''} ${k === 'cardpay' ? 'disabled' : ''}><span class="name">${esc(t.desc)}<small>${dShort(t.date)}${t.n > 1 ? `, parcela ${t.first} de ${t.n}` : ''}${r.skip ? `, ${r.skip}` : ''}</small></span><span>${fmt(k === 'expense' || k === 'transfer' ? -par : par)}</span>${k === 'cardpay' ? '' : `<select data-impcat="${i}" aria-label="Pote">${sel}</select>`}</li>`;
+    return `<li class="imp"><input type="checkbox" data-imp="${i}" aria-label="Importar" ${r.on ? 'checked' : ''} ${r.block ? 'disabled' : ''}><span class="name">${esc(t.desc)}<small>${dShort(t.date)}${t.n > 1 ? `, parcela ${t.first} de ${t.n}` : ''}${t.acc !== acc ? `, ${esc(S.accounts[t.acc].name)}` : ''}${r.skip || r.warn ? `, ${esc(r.skip || r.warn)}` : ''}</small></span><span>${fmt(k === 'expense' || k === 'transfer' ? -par : par)}</span>${r.block ? '' : `<select data-impcat="${i}" aria-label="Pote">${sel}</select>`}</li>`;
   }).join('')}</ul>`;
   $('igo').disabled = !sum(); $('igo').textContent = `Importar ${sum()}`;
 }
@@ -583,6 +598,7 @@ const act = {
   env: (v) => { if (ui.tab !== 'mes') { ui.month = now(); recalc(); coming = E.upcoming(S, ui.month, today()); } openSheet('env', v); },
   nocat: () => { ui.tab = 'log'; ui.acc = '_'; ui.q = ''; render(); scrollTo(0, 0); },
   close: closeSheet,
+  paste: () => { if (!val('ipaste')) return fail('Cole o JSON primeiro.'); $('ifile').value = ''; $('fname').textContent = 'Escolher arquivo OFX, CSV ou JSON'; readImport(val('ipaste')); if (cur.raw) document.querySelector('.paste').open = false; },
   icon: (v) => { cur.icon = v; for (const b of document.querySelectorAll('.icons button')) b.setAttribute('aria-pressed', b.dataset.v === v); },
   undo: () => { if (undoPatch) store.commit(undoPatch); undoPatch = null; $('toast').hidden = true; },
   retry: () => store.retry(),
@@ -644,10 +660,7 @@ document.addEventListener('change', async (e) => {
   if (el.type === 'file' && el.files[0]) $('fname').textContent = el.files[0].name;
   if (id === 'iacc') { delete cur.flipSet; importRows(); }
   if (id === 'iflip') { cur.flipSet = el.checked; importRows(); }
-  if (id === 'ifile' && el.files[0]) {
-    cur.raw = I.parseFile(I.decode(await el.files[0].arrayBuffer())); delete cur.flipSet; $('err').textContent = '';
-    if (!cur.raw.length) { cur.raw = null; $('irows').innerHTML = ''; $('igo').disabled = true; fail('Não encontrei lançamentos neste arquivo. Baixe o extrato em OFX ou CSV; PDF ainda não funciona.'); } else importRows();
-  }
+  if (id === 'ifile' && el.files[0]) readImport(I.decode(await el.files[0].arrayBuffer()));
   if (el.dataset.imp) { cur.rows[el.dataset.imp].on = el.checked; const n = cur.rows.filter((r) => r.on).length; $('igo').disabled = !n; $('igo').textContent = `Importar ${n}`; }
   if (el.dataset.impcat) { const t = cur.rows[el.dataset.impcat].tx; if (t.kind === 'income') { t.tax = el.value === 'pj' ? Math.round((t.v * (S.settings.taxPct || 0)) / 100) : 0; t.taxCat = t.tax ? S.settings.taxCat : null; } else if (t.kind !== 'transfer') t.cat = el.value || null; }
 });

@@ -109,6 +109,22 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   }
   assert.match(await a.locator('.money').innerText(), /3\.754,10/);
 
+  // JSON colado: o que é de antes do saldo inicial não entra; cada item vai para a sua conta
+  const back = await a.evaluate(() => { const x = new Date(); x.setDate(x.getDate() - 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; });
+  const iso = d.split('/').reverse().join('-');
+  await tap(a, 'Importar extrato'); await a.locator('.paste summary').click(); await shot(a, 'json');
+  await a.fill('#ipaste', '{"app":"alexmoney","docs":{}}'); await tap(a, 'Ler'); assert.match(await a.innerText('#err'), /Restaurar/);
+  await a.fill('#ipaste', JSON.stringify([{ data: back, valor: 10, descricao: 'Antigo' }, { data: iso, valor: 12, descricao: 'Livro <i>x</i>', pote: 'Cursos e livros' }, { data: iso, valor: 120, descricao: 'Curso', conta: 'Nubank', parcelas: 3 }, { valor: 3 }]));
+  await tap(a, 'Ler'); assert.equal(await a.innerText('#igo'), 'Importar 2'); assert.match(await a.innerText('#irows'), /antes do saldo inicial/); assert.match(await a.innerText('#irows'), /Mais 1 sem data/);
+  await wide(a, 'importar json'); await a.locator('#irows').scrollIntoViewIfNeeded(); await shot(a, 'json-linhas'); await submit(a); await a.waitForTimeout(150);
+  assert.match(await a.locator('.money').innerText(), /3\.742,10/);
+  assert.equal(Object.values(db).flatMap((x) => Object.values(x.tx || {})).find((t) => t?.desc === 'Curso').n, 3);
+  await tap(a, 'Desfazer'); await a.waitForTimeout(200); assert.match(await a.locator('.money').innerText(), /3\.754,10/);
+
+  // conta que começa no dia 1, com saldo zero, guarda a data
+  await a.getByRole('button', { name: 'Conta', exact: true }).click(); await a.fill('#aname', 'Inter'); await a.fill('#adate', back); await shot(a, 'conta'); await submit(a); await a.waitForTimeout(150);
+  assert.ok(Object.values(db).flatMap((x) => Object.values(x.tx || {})).some((t) => t?.kind === 'start' && t.v === 0 && t.date === back)); await tap(a, 'Desfazer'); await a.waitForTimeout(150);
+
   // conferir a conta com o banco
   await a.locator('.item', { hasText: 'Nubank conta' }).click(); assert.equal(await a.locator('#rows time + ul b').count(), 0);
   assert.match(await a.innerText('.bal'), /Conferido\s*R\$\s2\.754,10/);

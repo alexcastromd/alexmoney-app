@@ -62,6 +62,13 @@ Cada cartão tem um pote de pagamento.
 - **Conferência:** o saldo conferido soma só o que foi marcado como visto no banco. Se houver diferença, o app cria um ajuste.
 - **Idade do dinheiro:** média das 10 últimas saídas das contas, usando primeiro o dinheiro que entrou primeiro.
 
+### Começar no meio do mês
+
+- O saldo inicial de uma conta tem data. O que é de antes dela já está no valor informado, então a importação deixa desmarcado. No mesmo dia, entra com aviso.
+- No cartão, vale para as faturas informadas ao cadastrar e as anteriores. De uma compra parcelada em andamento, entram só as parcelas seguintes.
+- Pagamento de fatura feito antes do começo do cartão entra como gasto, sem abater a dívida informada depois.
+- Para ver o mês inteiro: conta com a data e o saldo do dia 1, cartão sem valor inicial, e importar extrato e faturas.
+
 ## 7. Diferenças em relação ao YNAB
 
 - Cartão com crédito a favor (você pagou a mais): o YNAB soma esse crédito ao dinheiro livre e trata o cartão como conta comum até o crédito acabar. Aqui o crédito abate as próximas faturas e não vira dinheiro livre; a reserva que sobrar aparece como "separados a mais", e você decide quando tirar.

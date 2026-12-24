@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as I from '../app/import.js';
+import { expand } from '../app/engine.js';
 
 const state = {
   accounts: { nuc: { name: 'Nubank conta', type: 'cash' }, nu: { name: 'Nubank', type: 'card', close: 3, due: 10 }, bb: { name: 'Banco do Brasil', type: 'cash' } },
@@ -40,6 +41,59 @@ test('duplicados: por identificador, por valor e data, e parcela já projetada',
 test('extrato: pagamento de fatura vira transferência para o cartão', () => {
   const p = I.propose(state, 'nuc', [{ date: '2026-01-10', v: -9000, desc: 'Pagamento de fatura Nubank' }], false)[0].tx;
   assert.deepEqual([p.kind, p.to, p.v], ['transfer', 'nu', 9000]);
+});
+
+const json = (x) => I.parseFile(JSON.stringify(x));
+
+test('JSON: formatos aceitos e itens inválidos', () => {
+  const r = json({ gastos: [{ data: '10/01/2026', valor: 85.9, 'Descrição': 'Padaria' }, { date: '2026-01-11', amount: '1.234,56', tipo: 'renda', id: 7 }] });
+  assert.deepEqual(r.map((x) => [x.date, x.v, x.desc, x.kind, x.ref]), [['2026-01-10', 8590, 'Padaria', null, null], ['2026-01-11', 123456, '', 'income', '7']]);
+  assert.equal(I.parseFile('```json\n[{"data":"2026-01-10","valor":5}]\n```')[0].v, 500);
+  assert.equal(json({ data: '2026-01-10', valor: 5 }).length, 1);
+  const bad = [{ valor: 5 }, { data: '2026-02-31', valor: 5 }, { data: '2026-01-10' }, { data: '2026-01-10', valor: 5, parcelas: 60 }, { data: '2026-01-10', valor: 5, parcelas: 3, parcela: 4 }, { data: '2026-01-10', valor: 5, fatura: 'janeiro' }, null, 3];
+  assert.ok(json(bad).every((x) => x.bad));
+  assert.deepEqual(I.parseFile('{quebrado'), []);
+});
+
+test('JSON: conta, pote, parcelas, fatura e tipo de cada item', () => {
+  const p = I.propose(state, 'bb', json([
+    { data: '2026-01-10', valor: 600, descricao: 'Presente', conta: 'nubank', pote: 'ROUPAS', parcelas: 6, fatura: '2026-03' },
+    { data: '2026-01-10', valor: 50, descricao: 'Padaria' }, { data: '2026-01-10', valor: 90, tipo: 'renda' },
+    { data: '2026-01-10', valor: 70, tipo: 'transferencia', para: 'Nubank' }, { data: '2026-01-10', valor: 70, tipo: 'transferencia', para: 'Inter' },
+    { data: '2026-01-10', valor: 20, conta: 'Inter' }, { data: '2026-01-20', valor: 90, tipo: 'renda' }, { data: '2026-01-10', valor: 90, tipo: 'renda', conta: 'Nubank' }]), true, '2026-01-15');
+  assert.deepEqual([p[0].tx.acc, p[0].tx.cat, p[0].tx.v, p[0].tx.n, p[0].tx.inv, p[0].tx.clr], ['nu', 'rou', 60000, 6, '2026-03', false]);
+  assert.deepEqual([p[1].tx.acc, p[1].tx.kind, p[1].tx.cat], ['bb', 'expense', 'mer']);
+  assert.deepEqual([p[2].tx.kind, p[3].tx.kind, p[3].tx.to], ['income', 'transfer', 'nu']);
+  assert.deepEqual(p.map((x) => x.on), [true, true, true, true, false, false, false, false]);
+  assert.deepEqual(p.map((x) => x.block), [false, false, false, false, true, false, true, true]);
+});
+
+test('JSON: importar de novo não duplica, nem compra parcelada', () => {
+  const rows = json([{ data: '2026-01-10', valor: 600, conta: 'Nubank', parcelas: 6 }, { data: '2026-01-10', valor: 50 }]);
+  const tx = Object.fromEntries(I.propose(state, 'bb', rows, true).map((x, i) => ['t' + i, x.tx]));
+  assert.deepEqual(I.propose({ ...state, tx }, 'bb', rows, true).map((x) => x.skip), ['já lançado', 'já lançado']);
+});
+
+test('começo no meio do mês: não conta de novo o que já estava no saldo', () => {
+  const s = { ...state, tx: {
+    a: { kind: 'start', acc: 'nuc', v: 100000, date: '2026-01-15' },
+    b: { kind: 'start', acc: 'nu', v: 80000, date: '2026-01-15', inv: '2026-02' } } };
+  const conta = I.propose(s, 'nuc', [{ date: '2026-01-05', v: 400000, desc: 'Salário' }, { date: '2026-01-15', v: -1000, desc: 'Café' }, { date: '2026-01-16', v: -2000, desc: 'Almoço' }], false);
+  assert.deepEqual(conta.map((x) => [x.on, x.skip || x.warn]), [[false, 'antes do saldo inicial'], [true, 'mesmo dia do saldo inicial'], [true, null]]);
+  const rows = [{ date: '2025-12-20', v: 5000, desc: 'Mercado' }, { date: '2026-01-10', v: 3000, desc: 'Geladeira 3/10' }, { date: '2025-12-10', v: 3000, desc: 'Sofá 2/10' }, { date: '2026-01-10', v: 3000, desc: 'Fogão 10/10' }, { date: '2026-01-20', v: 4000, desc: 'Mercado' }];
+  const fat = I.propose(s, 'nu', rows, true);
+  assert.deepEqual(fat.map((x) => x.on), [false, true, true, false, true]);
+  // Só as parcelas depois da fatura informada: a primeira nova vence em março.
+  const lines = [1, 2].map((i) => expand({ ...fat[i].tx, id: 'x' }, state.accounts));
+  assert.deepEqual(lines.map((l) => [l[0].k, l[0].inv, l.length]), [[4, '2026-03', 7], [4, '2026-03', 7]]);
+  const tx = { ...s.tx, x1: fat[1].tx, x2: fat[2].tx, x4: fat[4].tx };
+  assert.deepEqual(I.propose({ ...s, tx }, 'nu', rows, true).map((x) => x.on), [false, false, false, false, false]);
+});
+
+test('começo no meio do mês: fatura paga antes não abate a dívida informada depois', () => {
+  const s = { ...state, tx: { a: { kind: 'start', acc: 'nuc', v: 0, date: '2026-01-01' }, b: { kind: 'start', acc: 'nu', v: 80000, date: '2026-01-15', inv: '2026-02' } } };
+  const p = I.propose(s, 'nuc', [{ date: '2026-01-10', v: -9000, desc: 'Pagamento de fatura' }, { date: '2026-01-20', v: -9000, desc: 'Pagamento de fatura' }], false);
+  assert.deepEqual(p.map((x) => [x.tx.kind, x.tx.to]), [['expense', null], ['transfer', 'nu']]);
 });
 
 test('lançamento por texto', () => {
