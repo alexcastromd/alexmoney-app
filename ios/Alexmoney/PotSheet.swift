@@ -1,7 +1,7 @@
 import AlexmoneyCore
 import SwiftUI
 
-/// O pote grande: arrastar o nível muda o valor distribuído.
+/// O pote por dentro: quanto tem, a meta, o que foi gasto e quanto distribuir.
 struct PotSheet: View {
     @Environment(AppModel.self) private var model
     var key: String
@@ -29,26 +29,37 @@ private struct PotEditor: View {
         let base = env.carry + (card != nil ? env.funded : env.inflow), spent = max(0, env.spent)
         let goal = card != nil ? status.map { $0.toPay + spent } ?? 0 : pot?.target?.v ?? 0
         let need = card != nil ? status?.missing ?? 0 : pot.map { model.need($0).need } ?? 0
-        let lack = max(0, -env.avail), avail = base + assigned - env.spent, free = model.free - (assigned - saved)
+        let lack = max(0, -env.avail), avail = base + assigned - env.spent, free = model.free - (assigned - saved), left = need - (assigned - saved)
         let source = lack > 0 && card == nil ? Engine.coverSource(model.budget, model.calc, m, key) : nil
 
-        FormSheet(title: model.potName(key), dirty: assigned != saved) {
-            model.change("Pote atualizado") { $0.assign(m, key, assigned) }
+        FormSheet(title: model.potName(key), enabled: assigned != saved, dirty: assigned != saved) {
+            model.change("\(model.potName(key)): \(reais(assigned))") { $0.assign(m, key, assigned) }
         } content: {
             Section {
-                AmountField(title: "Distribuído em \(monthLong(m))", value: $assigned, large: true)
-                HStack(alignment: .top, spacing: 18) {
-                    Vessel(assigned: $assigned, base: base, spent: spent, goal: goal, top: Int(Double(max(goal, base + saved, spent, base + 10_000)) * 1.2), color: model.color(key))
-                    VStack(spacing: 12) {
-                        LabeledContent("Veio de antes", value: num(base))
-                        LabeledContent(card != nil ? "Pago" : "Gasto", value: num(env.spent))
-                        LabeledContent("Disponível") { Text(num(avail)).fontWeight(.bold).foregroundStyle(avail < 0 ? AnyShapeStyle(Color.miss) : AnyShapeStyle(.primary)) }
-                        LabeledContent("Livre no mês") { Text(num(free)).foregroundStyle(free < 0 ? AnyShapeStyle(Color.miss) : AnyShapeStyle(.secondary)) }
+                HStack(alignment: .bottom, spacing: 24) {
+                    Jar(level: Double(avail) / Double(max(goal, base + assigned, 1)), color: model.color(key), over: avail < 0, width: 112, moving: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(avail < 0 ? "Gastou a mais" : card != nil ? "Separado" : "Disponível", systemImage: model.symbol(key)).foregroundStyle(Color.soft)
+                        Text(reais(abs(avail))).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
+                            .foregroundStyle(avail < 0 ? Color.miss : Color.primary).contentTransition(.numericText(value: Double(avail)))
+                        Group {
+                            Text(goal > 0 ? "\(card != nil ? "Fatura" : "Meta"): \(reais(goal))" : "Sem meta")
+                            Text("\(card != nil ? "Pago" : "Gasto no mês"): \(num(env.spent))")
+                            if base != 0 { Text("Veio de antes: \(num(base))") }
+                        }
+                        .font(.subheadline).foregroundStyle(Color.soft)
                     }
-                    .monospacedDigit().font(.subheadline)
+                    .monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, 6)
-                if need > 0 { Button("Completar com \(reais(need))") { withAnimation { assigned += need } } }
+            }
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+            Section {
+                HStack(spacing: 12) {
+                    AmountField(title: "Distribuído", value: $assigned)
+                    Stepper("Distribuído, de 10 em 10 reais", value: $assigned, step: 1_000).labelsHidden()
+                }
+                level(top: max(goal, saved + need, saved) + 50_000)
+                if left > 0 { Button("Completar \(card != nil ? "a fatura" : "a meta") com \(num(left))") { withAnimation { assigned = saved + need } } }
                 if let source, model.free < lack {
                     let v = min(lack, model.envelope(source.id).avail)
                     Button("Cobrir com \(source.name) (\(reais(v)))") {
@@ -57,7 +68,10 @@ private struct PotEditor: View {
                     }
                 }
             } footer: {
-                Text("Arraste o nível ou digite." + (spent > 0 ? " A parte listrada já saiu." : "") + (goal > 0 ? " O traço é a \(card != nil ? "fatura" : "meta"): \(reais(goal))." : ""))
+                VStack(alignment: .leading, spacing: 6) {
+                    if free < 0 { Hint("Passa do dinheiro livre em \(reais(-free)).", alert: true) } else { Hint("Continuam livres \(reais(free)) em \(monthName(m)).") }
+                    if avail < 0 && card == nil { Hint(env.overCash > 0 ? "Se não cobrir, sai do dinheiro do mês que vem." : "Se não cobrir, vai faltar para pagar a fatura.", alert: true) }
+                }
             }
 
             if env.avail > 0 {
@@ -105,44 +119,16 @@ private struct PotEditor: View {
         .sheets($nested)
         .onChange(of: model.budget.cats[key] == nil && card == nil) { _, gone in if gone { dismiss() } }
     }
-}
 
-private struct Vessel: View {
-    @Binding var assigned: Int
-    var base: Int, spent: Int, goal: Int, top: Int
-    var color: Color
-    private var pot: Int { base + assigned }
-    private var step: Int { top > 200_000 ? 5_000 : top > 50_000 ? 1_000 : 500 }
-    private let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 34, bottomTrailingRadius: 34, topTrailingRadius: 18)
-
-    var body: some View {
-        GeometryReader { g in
-            let h = g.size.height
-            ZStack(alignment: .bottom) {
-                Water(level: Double(pot) / Double(top), color: color)
-                Stripes().stroke(.white.opacity(0.5), lineWidth: 3).frame(height: h * min(1, Double(spent) / Double(top))).clipped()
-                if goal > 0 { Rectangle().fill(.primary).frame(height: 2).offset(y: -h * min(1, Double(goal) / Double(top))) }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .background(color.opacity(0.13)).clipShape(shape).contentShape(shape)
-            .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { d in
-                let level = max(0, min(1, 1 - d.location.y / h)) * Double(top)
-                assigned = Int(((level - Double(base)) / Double(step)).rounded()) * step
-            })
-        }
-        .frame(width: 112, height: 190)
-        .sensoryFeedback(.selection, trigger: assigned)
-        .accessibilityElement()
-        .accessibilityLabel("Nível do pote").accessibilityValue(reais(pot))
-        .accessibilityAdjustableAction { assigned += $0 == .increment ? step : -step }
-    }
-}
-
-private struct Stripes: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        for x in stride(from: -r.height, to: r.width, by: 11) { p.move(to: CGPoint(x: x, y: r.maxY)); p.addLine(to: CGPoint(x: x + r.height, y: r.minY)) }
-        return p
+    /// Arrastar anda de 10 em 10 reais; o valor exato se digita no campo.
+    private func level(top: Int) -> some View {
+        let low = min(0, saved, assigned), high = max(top, assigned)
+        return Slider(value: Binding { Double(assigned) } set: { assigned = min(high, max(low, Int(($0 / 1_000).rounded()) * 1_000)) }, in: Double(low)...Double(high)) {
+            Text("Distribuído")
+        } minimumValueLabel: { Text(num(low)) } maximumValueLabel: { Text(num(high)) }
+            .font(.footnote).foregroundStyle(Color.soft).monospacedDigit()
+            .accessibilityValue(reais(assigned))
+            .sensoryFeedback(.selection, trigger: assigned)
     }
 }
 
@@ -281,18 +267,25 @@ struct DistributeSheet: View {
             model.change("Dinheiro distribuído") { $0.add(plan, in: model.month) }
         } content: {
             Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(sum < 0 ? "Volta para o livre" : "Vai para os potes").foregroundStyle(Color.soft)
+                    Money(value: abs(sum))
+                    Text(model.free - sum < 0 ? "Passa do livre em \(reais(sum - model.free))" : "Continuam livres \(reais(model.free - sum))").monospacedDigit().foregroundStyle(model.free - sum < 0 ? Color.miss : Color.soft)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+            Section {
                 Picker("Como", selection: $mode) { ForEach(AssignMode.allCases, id: \.self) { Text(names[$0]!) } }
-                LabeledContent("Livre no mês", value: reais(model.free))
-                if !plan.isEmpty { LabeledContent(sum < 0 ? "Volta para o livre" : "Vai para os potes") { Text(reais(abs(sum))).fontWeight(.bold) } }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(help[mode]!)
-                    if sum > 0 && over > 0 { Hint("Passa do dinheiro livre em \(reais(over)). Você vai precisar tirar de algum pote.", alert: true) }
+                    if sum > 0 && over > 0 { Hint("Você vai precisar tirar \(reais(over)) de algum pote.", alert: true) }
                 }
             }
             Section {
-                ForEach(plan) { a in Row(title: model.potName(a.key), value: (a.value > 0 ? "+" : "") + num(a.value)) { PotSeal(key: a.key) } }
-                if plan.isEmpty { Text("Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.").foregroundStyle(.secondary) }
+                ForEach(plan) { a in Row(title: model.potName(a.key), value: (a.value > 0 ? "+" : "") + num(a.value)) { Dot(color: model.color(a.key)) } }
+                if plan.isEmpty { Text("Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.").foregroundStyle(Color.soft) }
             }
         }
         .onAppear(perform: rebuild)

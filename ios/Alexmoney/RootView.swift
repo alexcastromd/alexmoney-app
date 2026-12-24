@@ -20,7 +20,6 @@ struct RootView: View {
                     Tab("Análise", systemImage: "chart.bar.fill", value: .analysis) { AnalysisView() }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
-                .tabViewBottomAccessory(isEnabled: !model.activeAccounts.isEmpty) { QuickBar(sheet: $sheet) }
             }
         }
         .overlay(alignment: .bottom) { ToastView() }
@@ -41,28 +40,11 @@ struct RootView: View {
         case "analise": model.section = .analysis
         case "pote": sheet = .pot("mer")
         case "distribuir": sheet = .distribute
-        case "lancar": sheet = .newTx(nil)
+        case "lancar": sheet = .say
         default: break
         }
     }
     #endif
-}
-
-/// Fica acima da barra de abas: uma frase vira lançamento.
-private struct QuickBar: View {
-    @Binding var sheet: Sheet?
-    var body: some View {
-        HStack(spacing: 0) {
-            Button { sheet = .say } label: {
-                Label("O que aconteceu?", systemImage: "text.bubble").frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(.leading, 18).contentShape(.rect)
-            }
-            Button { sheet = .newTx(nil) } label: {
-                Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(.tint).frame(minWidth: 52, maxHeight: .infinity).contentShape(.rect)
-            }
-            .accessibilityLabel("Novo lançamento")
-        }
-        .buttonStyle(.plain)
-    }
 }
 
 private struct NoticeBar: View {
@@ -92,7 +74,7 @@ private struct ToastView: View {
                 }
                 .font(.subheadline).padding(.horizontal, 18).frame(minHeight: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .padding(.bottom, 130)
+                .padding(.bottom, 72)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: t.id) {
                     AccessibilityNotification.Announcement(t.text).post()
@@ -114,13 +96,12 @@ private struct WelcomeView: View {
         ScrollView {
             VStack(spacing: 18) {
                 HStack(alignment: .bottom, spacing: 14) {
-                    ForEach([(0.62, Color.orange), (0.88, Color.mint), (0.35, Color.pink)], id: \.0) { level, color in
-                        Water(level: level, color: color).background(color.opacity(0.15)).frame(width: 74, height: 104)
-                            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 28, bottomTrailingRadius: 28, topTrailingRadius: 16))
+                    ForEach([(0.62, Color.potOrange), (0.88, Color.potMint), (0.35, Color.potPink)], id: \.0) { level, color in
+                        Jar(level: level, color: color, width: 74, moving: true)
                     }
                 }
                 .padding(.top, 60)
-                Text("Cada real no seu pote").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                Text("Cada real no seu pote").font(.largeTitle.weight(.bold))
                 Text("Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.").foregroundStyle(.secondary)
                 Button { model.begin() } label: { Text("Começar").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
                 Button { picking = true } label: { Text("Trazer minha cópia da versão web").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
@@ -129,6 +110,7 @@ private struct WelcomeView: View {
             }
             .multilineTextAlignment(.center).padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
         }
+        .background(Color.page)
         .restoring(isPresented: $picking, failed: $failed)
     }
 }

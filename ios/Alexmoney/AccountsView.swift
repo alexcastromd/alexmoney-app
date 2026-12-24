@@ -10,57 +10,12 @@ struct AccountsView: View {
     @State private var exporting = false
 
     var body: some View {
-        let b = model.budget
         NavigationStack {
             List {
-                Section {
-                    Hero(level: 0.22) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Nas suas contas").font(.subheadline)
-                            Money(value: model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(b, $1.id) })
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                Section("Contas") {
-                    ForEach(model.cashAccounts) { a in
-                        let v = Engine.accountBalance(b, a.id), wait = v - Engine.clearedBalance(b, a.id)
-                        Button { model.logFilter = .account(a.id); model.section = .log } label: {
-                            Row(title: a.name, detail: wait != 0 ? "\(num(wait)) a conferir" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "", value: num(v)) { Seal(symbol: "building.columns.fill", color: .mint) }
-                        }
-                        .buttonStyle(.plain).swipeActions { edit(a) }.contextMenu { edit(a) }
-                    }
-                    Button("Conta", systemImage: "plus") { sheet = .newAccount(.cash) }
-                }
-                Section {
-                    ForEach(model.activeCards) { c in
-                        NavigationLink(value: c.id) {
-                            Row(title: c.card.name, detail: "Fecha dia \(c.card.close), vence dia \(c.card.due)", value: num(-(c.owed + c.future))) { PotSeal(key: cardKey(c.id)) }
-                        }
-                        .swipeActions { edit(c.card) }.contextMenu { edit(c.card) }
-                    }
-                    Button("Cartão", systemImage: "plus") { sheet = .newAccount(.card) }
-                } header: { Text("Cartões") } footer: { if !model.activeCards.isEmpty { Text("Toda a dívida, com as parcelas futuras.") } }
-                Section {
-                    ForEach(b.loanList) { l in
-                        let s = Engine.loanStatus(b, l)
-                        Button { sheet = .loan(l.id) } label: { Row(title: l.name, detail: "\(s.left) parcelas de \(num(l.parcel))", value: num(-s.balance)) { PotSeal(key: l.cat) } }.buttonStyle(.plain)
-                    }
-                    Button("Empréstimo", systemImage: "plus") { sheet = .loan(nil) }
-                } header: { Text("Empréstimos") } footer: { if !b.loans.isEmpty { Text("O saldo é uma estimativa.") } }
-                Section {
-                    Button("Importar extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }.disabled(model.activeAccounts.isEmpty)
-                    Button("Imposto da PJ: \(percentText(b.settings.taxPct))%", systemImage: "building.columns") { sheet = .taxes }
-                    Button("Salvar cópia", systemImage: "square.and.arrow.up") { copy = (try? model.backup()).map { BackupDocument(data: $0) }; exporting = copy != nil }
-                    Button("Restaurar cópia", systemImage: "arrow.counterclockwise") { restoring = true }
-                } header: { Text("Ajustes") } footer: { Text("A cópia serve também na versão web. Ao restaurar, os itens dela substituem os atuais; o que você criou depois continua.") }
-                let old = b.accountList.filter(\.archived)
-                if !old.isEmpty {
-                    Section("Encerradas") { ForEach(old) { a in Button { sheet = .account(a.id) } label: { Row(title: a.name) { Seal(symbol: "archivebox.fill", color: .gray) } }.buttonStyle(.plain) } }
-                }
+                Group { cash; cards; loans; settings; closed }.listRowBackground(Color.card).listRowSeparator(.hidden)
             }
+            .pageBackground()
             .navigationTitle("Contas")
-            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { InvoiceView(id: $0) }
         }
         .sheets($sheet)
@@ -70,6 +25,59 @@ struct AccountsView: View {
             case .success: model.toast = .init(text: "Cópia salva")
             case .failure: model.toast = .init(text: "A cópia não foi salva")
             }
+        }
+    }
+
+    private var cash: some View {
+        Section {
+            ForEach(model.cashAccounts) { a in
+                let v = Engine.accountBalance(model.budget, a.id), wait = v - Engine.clearedBalance(model.budget, a.id)
+                Button { model.logFilter = .account(a.id); model.section = .log } label: {
+                    Row(title: a.name, detail: wait != 0 ? "\(num(wait)) a conferir" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "", value: num(v)) { EmptyView() }
+                }
+                .buttonStyle(.plain).swipeActions { edit(a) }.contextMenu { edit(a) }
+            }
+            Button("Adicionar conta", systemImage: "plus") { sheet = .newAccount(.cash) }
+        } header: { GroupTitle(title: "Dinheiro", total: reais(model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(model.budget, $1.id) })) }
+    }
+
+    private var cards: some View {
+        Section {
+            ForEach(model.activeCards) { c in
+                NavigationLink(value: c.id) {
+                    Row(title: c.card.name, detail: "Fecha dia \(c.card.close), vence dia \(c.card.due)", value: num(-(c.owed + c.future))) { EmptyView() }
+                }
+                .swipeActions { edit(c.card) }.contextMenu { edit(c.card) }
+            }
+            Button("Adicionar cartão", systemImage: "plus") { sheet = .newAccount(.card) }
+        } header: { GroupTitle(title: "Cartões", total: reais(-model.activeCards.reduce(0) { $0 + $1.owed + $1.future })) } footer: {
+            if !model.activeCards.isEmpty { Text("Toda a dívida, com as parcelas futuras.") }
+        }
+    }
+
+    private var loans: some View {
+        let list = model.budget.loanList.map { (loan: $0, status: Engine.loanStatus(model.budget, $0)) }
+        return Section {
+            ForEach(list, id: \.loan.id) { l in
+                Button { sheet = .loan(l.loan.id) } label: { Row(title: l.loan.name, detail: "\(l.status.left) parcelas de \(num(l.loan.parcel))", value: num(-l.status.balance)) { EmptyView() } }.buttonStyle(.plain)
+            }
+            Button("Adicionar empréstimo", systemImage: "plus") { sheet = .loan(nil) }
+        } header: { GroupTitle(title: "Empréstimos", total: reais(-list.reduce(0) { $0 + $1.status.balance })) } footer: { if !list.isEmpty { Text("O saldo é uma estimativa.") } }
+    }
+
+    private var settings: some View {
+        Section {
+            Button("Importar extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }.disabled(model.activeAccounts.isEmpty)
+            Button("Imposto da PJ: \(percentText(model.budget.settings.taxPct))%", systemImage: "building.columns") { sheet = .taxes }
+            Button("Salvar cópia", systemImage: "square.and.arrow.up") { copy = (try? model.backup()).map { BackupDocument(data: $0) }; exporting = copy != nil }
+            Button("Restaurar cópia", systemImage: "arrow.counterclockwise") { restoring = true }
+        } header: { GroupTitle(title: "Ajustes") } footer: { Text("A cópia serve também na versão web. Ao restaurar, os itens dela substituem os atuais; o que você criou depois continua.") }
+    }
+
+    @ViewBuilder private var closed: some View {
+        let old = model.budget.accountList.filter(\.archived)
+        if !old.isEmpty {
+            Section { ForEach(old) { a in Button { sheet = .account(a.id) } label: { Row(title: a.name) { EmptyView() } }.buttonStyle(.plain) } } header: { GroupTitle(title: "Encerradas") }
         }
     }
 

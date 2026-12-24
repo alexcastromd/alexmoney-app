@@ -1,36 +1,95 @@
 import AlexmoneyCore
 import SwiftUI
 
-/// Uma frase vira lançamento: a pessoa vê o que foi entendido antes de confirmar.
+/// Novo gasto: a frase preenche valor, pote e conta, e cada um pode ser trocado à mão.
 struct SaySheet: View {
     @Environment(AppModel.self) private var model
     var open: (Sheet) -> Void
     @State private var text = ""
+    @State private var t = Tx()
+    // O que a pessoa escolheu no toque não é trocado pela frase.
+    @State private var pickedPot = false
+    @State private var pickedAccount = false
     @FocusState private var focused: Bool
 
     var body: some View {
-        let t = text.isEmpty ? nil : Importer.parseText(model.budget, text, today: model.today)
-        FormSheet(title: "O que aconteceu?", confirm: "Lançar", enabled: (t?.v ?? 0) > 0) {
-            guard let t else { return }
+        let expense = t.kind == .expense
+        FormSheet(title: expense ? "Novo gasto" : "Nova renda", confirm: "Lançar", enabled: t.v > 0, dirty: t.v > 0 || !text.isEmpty) {
             try model.budget.validate(t, today: model.today)
-            model.change("Lançado") { $0.put(t) }
+            model.change("\(expense ? model.potName(t.cat) : "Renda"): \(reais(t.v))") { $0.put(t) }
         } content: {
             Section {
-                TextField("tênis 600 em 6x nubank", text: $text, axis: .vertical).font(.title3).focused($focused).accessibilityLabel("Descreva o lançamento")
-            } footer: { if t == nil { Text("Escreva como falaria: o valor, as parcelas, a conta e o dia.") } }
-            if let t {
-                Section("Entendi assim") {
-                    LabeledContent(TxRow.title(t.kind), value: t.desc.isEmpty ? "Sem descrição" : t.desc)
-                    LabeledContent("Valor") { if t.v > 0 { Text(reais(t.v)) } else { Hint("Qual valor?", alert: true) } }
-                    if t.n > 1 && t.v > 0 { LabeledContent("Parcelas", value: "\(t.n)x de \(reais(Engine.parcels(t.v, t.n)[1]))") }
-                    LabeledContent("Conta", value: model.accountName(t.acc))
-                    if t.kind == .expense { LabeledContent("Pote") { if t.cat == nil { Hint("Sem pote", alert: true) } else { Text(model.potName(t.cat)) } } }
-                    LabeledContent("Dia", value: t.date == model.today ? "Hoje" : dayShort(t.date))
+                TextField("mercado 45,90 no itaú", text: $text, axis: .vertical).focused($focused).accessibilityLabel("O que aconteceu?")
+            } header: { Text("O que aconteceu?") } footer: { Text(understood) }
+            Section { AmountField(title: "Valor", value: $t.v, large: true) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            if expense {
+                Section { Chips(items: model.pots.map { ($0.id, $0.name) }, selection: t.cat) { t.cat = t.cat == $0 ? nil : $0; pickedPot = true } } header: { Text("Pote") } footer: {
+                    if t.v > 0 && t.cat == nil { Hint("Sem pote por enquanto. Você pode escolher depois.", alert: true) }
                 }
             }
-            Section { Button("Preencher campo a campo") { open(.newTx(t.map { Sheet.Draft(tx: $0) })) } }
+            Section {
+                Chips(items: (expense ? model.activeAccounts : model.cashAccounts).map { ($0.id, $0.name) }, selection: t.acc) {
+                    t.acc = $0; pickedAccount = true
+                    if !model.budget.isCard($0) { t.n = 1 }
+                }
+            } header: { Text(expense ? "Conta ou cartão" : "Entrou em") }
+            Section { Button("Mais opções", systemImage: "slider.horizontal.3") { open(.newTx(Sheet.Draft(tx: t))) } } footer: { Text("Data, parcelas, renda, transferência, estorno e repetição.") }
         }
-        .onAppear { focused = true }
+        .onAppear {
+            if t.acc.isEmpty { t = Tx(acc: model.activeCards.first?.id ?? model.activeAccounts.first?.id ?? "", date: model.today) }
+            focused = true
+        }
+        .onChange(of: text) { understand() }
+    }
+
+    private func understand() {
+        var x = Importer.parseText(model.budget, text, today: model.today)
+        if x.v == 0 { x.v = t.v }
+        if x.kind == .expense {
+            if pickedPot { x.cat = t.cat } else if let c = x.cat, model.budget.cats[c]?.hidden != false { x.cat = nil }
+        }
+        if pickedAccount, x.kind == .expense || !model.budget.isCard(t.acc) {
+            x.acc = t.acc
+            if !model.budget.isCard(x.acc) { x.n = 1 }
+        }
+        t = x
+    }
+
+    /// O que a frase trouxe além de valor, pote e conta.
+    private var understood: String {
+        if text.isEmpty { return "Escreva como falaria: \u{201C}tênis 600 em 6x nubank\u{201D}." }
+        var p: [String] = []
+        if !t.desc.isEmpty { p.append(t.desc) }
+        if t.n > 1 && t.v > 0 { p.append("\(t.n)x de \(reais(Engine.parcels(t.v, t.n)[1]))") }
+        p.append(t.date == model.today ? "hoje" : dayShort(t.date))
+        return p.joined(separator: ", ")
+    }
+}
+
+/// Opções em uma linha que rola; a escolhida fica à vista.
+private struct Chips: View {
+    var items: [(id: String, name: String)]
+    var selection: String?
+    var pick: (String) -> Void
+    var body: some View {
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(items, id: \.id) { item in
+                        let on = item.id == selection
+                        Button { pick(item.id) } label: {
+                            Text(item.name).font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44)
+                                .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
+                        }
+                        .buttonStyle(.plain).id(item.id).accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+            .scrollIndicators(.hidden).contentMargins(.horizontal, 16, for: .scrollContent)
+            .onChange(of: selection) { _, id in if let id { withAnimation { scroll.scrollTo(id, anchor: .center) } } }
+        }
+        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        .sensoryFeedback(.selection, trigger: selection)
     }
 }
 

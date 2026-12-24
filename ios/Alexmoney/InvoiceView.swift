@@ -9,12 +9,16 @@ struct InvoiceView: View {
     @State private var sheet: Sheet?
 
     var body: some View {
-        List {
-            if let c = model.card(id) { content(c) } else { Text("Cartão removido") }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let c = model.card(id) { content(c) } else { Text("Cartão removido").padding(20) }
+            }
+            .padding(.bottom, 24)
         }
-        .listSectionSpacing(12)
+        .background(Color.page)
         .navigationTitle(model.accountName(id))
         .navigationBarTitleDisplayMode(.inline)
+        .bandBar(CardColor.of(model.accountName(id)).1)
         .toolbar {
             ToolbarItem(placement: .topBarPinnedTrailing) {
                 Menu("Mais ações", systemImage: "ellipsis") {
@@ -31,45 +35,43 @@ struct InvoiceView: View {
     @ViewBuilder private func content(_ c: CardStatus) -> some View {
         let inv = selected ?? c.next.inv, isNext = inv == c.next.inv, colors = CardColor.of(c.card.name)
         let i = c.list.first { $0.inv == inv } ?? Invoice(inv: inv, close: Engine.closeDate(c.card, inv), due: Engine.dueDate(c.card, inv))
-        Section {
-            Hero(level: isNext ? (c.toPay > 0 ? min(1, max(0, Double(c.set) / Double(c.toPay))) * 0.8 : 0.8) : 0.08, band: colors.1, water: colors.0) {
-                VStack(alignment: .leading, spacing: 12) {
-                    MonthStrip(selection: inv, lists: [c.list]) { m in withAnimation { selected = m } }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(isNext ? (c.missing > 0 ? "Falta separar" : "Fatura coberta") : title(i.status)).font(.subheadline)
-                        Money(value: isNext ? (c.missing > 0 ? c.missing : c.toPay) : i.total)
-                        if isNext { Text("\(reais(max(0, min(c.set, c.toPay)))) separados de \(reais(c.toPay))").font(.footnote) }
-                        Text("Vence \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")).font(.footnote)
-                    }
-                    .accessibilityElement(children: .combine)
-                    if isNext {
-                        HStack {
-                            HeroButton(title: "Pagar") { sheet = .pay(id) }
-                            HeroButton(title: "Separar", filled: false) { model.month = model.now; sheet = .pot(cardKey(id)) }
-                        }
+        Band(level: isNext ? (c.toPay > 0 ? min(1, max(0, Double(c.set) / Double(c.toPay))) * 0.8 : 0.8) : 0.08, color: colors.1, water: colors.0) {
+            VStack(alignment: .leading, spacing: 20) {
+                MonthStrip(selection: inv, lists: [c.list]) { m in withAnimation { selected = m } }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Vence \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")).font(.subheadline)
+                    Money(value: isNext ? c.toPay : i.total)
+                    Text(isNext ? (c.missing > 0 ? "\(num(max(0, min(c.set, c.toPay)))) separados, falta \(num(c.missing))" : "Coberta") : title(i.status)).font(.subheadline).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+                if isNext {
+                    HStack(spacing: 12) {
+                        HeroButton(title: "Pagar") { sheet = .pay(id) }
+                        HeroButton(title: "Separar", filled: false) { model.month = model.now; sheet = .pot(cardKey(id)) }
                     }
                 }
             }
         }
         if isNext && c.rolled > 0 {
             Label("Inclui \(reais(c.rolled)) de fatura vencida em aberto", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss)
+                .padding(.horizontal, 20).padding(.top, 20)
         }
-        Section {
+        GroupTitle(title: "Compras", total: reais(i.total)).padding(.horizontal, 36).padding(.top, 28).padding(.bottom, 8)
+        Card {
             ForEach(i.items.reversed()) { l in
                 Button { sheet = .tx(l.tx.id) } label: {
-                    TxRow(tx: l.tx, line: l, detail: dayShort(l.date) + (l.n > 1 ? ", parcela \(l.k) de \(l.n)" : ""), value: l.out)
+                    TxRow(tx: l.tx, line: l, detail: dayShort(l.date) + (l.n > 1 ? ", parcela \(l.k) de \(l.n)" : ""), value: l.out).cardRow()
                 }
                 .buttonStyle(.plain)
             }
-            if i.items.isEmpty { Text("Nada lançado").foregroundStyle(.secondary) }
-        } header: {
-            HStack { Text("Fatura de \(monthLong(i.inv))"); Spacer(); Text(reais(i.total)).monospacedDigit() }.textCase(nil)
+            if i.items.isEmpty { Text("Nada lançado").foregroundStyle(Color.soft).cardRow() }
         }
-        Section {
-            LabeledContent("Dívida até a fatura aberta", value: reais(c.owed))
-            LabeledContent("Parcelas depois dela", value: reais(c.future))
-            if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)) }
+        Card {
+            LabeledContent("Dívida até a fatura aberta", value: reais(c.owed)).cardRow()
+            LabeledContent("Parcelas depois dela", value: reais(c.future)).cardRow()
+            if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
         }
+        .padding(.top, 20)
     }
 
     private func title(_ s: InvoiceStatus) -> String {

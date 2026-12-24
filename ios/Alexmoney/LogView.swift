@@ -10,17 +10,13 @@ struct LogView: View {
         @Bindable var model = model
         let days = Dictionary(grouping: rows, by: \.date).sorted { $0.key > $1.key }
         NavigationStack {
-            List {
-                if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
-                if model.logFilter == .all && query.isEmpty && !model.budget.recs.isEmpty { scheduled }
-                ForEach(days, id: \.key) { day, txs in
-                    Section(dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))")) { ForEach(txs) { row($0) } }
-                }
-            }
+            List { content(days).listRowBackground(Color.card).listRowSeparator(.hidden) }
+            .pageBackground()
             .overlay { if days.isEmpty { if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) } } }
             .searchable(text: $query, prompt: "Nome, pote ou valor")
             .navigationTitle(title)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Novo gasto", systemImage: "plus") { sheet = .say }.disabled(model.activeAccounts.isEmpty) }
                 ToolbarItem(placement: .topBarPinnedTrailing) {
                     Menu("Filtrar", systemImage: model.logFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
                         Picker("Mostrar", selection: $model.logFilter) {
@@ -34,6 +30,17 @@ struct LogView: View {
         }
         .sheets($sheet)
     }
+
+    @ViewBuilder private func content(_ days: [(key: String, value: [Tx])]) -> some View {
+        if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
+        if model.logFilter == .all && query.isEmpty && !model.budget.recs.isEmpty { scheduled }
+        ForEach(days, id: \.key) { day, txs in
+            Section(dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))")) { ForEach(txs) { row($0) } }
+        }
+    }
+
+    /// O círculo de conferido só aparece ao olhar uma conta; nas outras telas, a marca fica no toque longo e no deslizar.
+    private var checking: Bool { if case .account = model.logFilter { true } else { false } }
 
     private var title: String {
         switch model.logFilter {
@@ -60,16 +67,23 @@ struct LogView: View {
     private func row(_ t: Tx) -> some View {
         HStack(spacing: 4) {
             Button { sheet = .tx(t.id) } label: { TxRow(tx: t) }.buttonStyle(.plain)
-            Button { toggle(t) } label: {
-                Image(systemName: t.clr ? "checkmark.circle.fill" : "circle").font(.title3)
-                    .foregroundStyle(t.clr ? AnyShapeStyle(Color.good) : AnyShapeStyle(.tertiary)).frame(width: 44, height: 44).contentShape(.rect)
+            if checking {
+                Button { toggle(t) } label: {
+                    Image(systemName: t.clr ? "checkmark.circle.fill" : "circle").font(.title3)
+                        .foregroundStyle(t.clr ? Color.good : Color.soft).frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain).padding(.trailing, -12)
+                .accessibilityLabel("Conferido com o banco").accessibilityAddTraits(t.clr ? .isSelected : [])
             }
-            .buttonStyle(.plain).padding(.trailing, -12)
-            .accessibilityLabel("Conferido com o banco").accessibilityAddTraits(t.clr ? .isSelected : [])
         }
+        .swipeActions(edge: .leading) { check(t).tint(Color.good) }
+        .contextMenu { check(t) }
         .swipeActions(edge: .trailing) {
             Button("Apagar", systemImage: "trash", role: .destructive) { model.change("Apagado") { $0.tx[t.id] = nil } }
         }
+    }
+    private func check(_ t: Tx) -> some View {
+        Button(t.clr ? "Tirar conferido" : "Conferido com o banco", systemImage: t.clr ? "circle" : "checkmark.circle") { toggle(t) }
     }
     private func toggle(_ t: Tx) { model.change { $0.tx[t.id]?.clr.toggle() } }
 

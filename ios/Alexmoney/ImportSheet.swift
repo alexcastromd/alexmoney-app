@@ -12,7 +12,7 @@ struct ImportSheet: View {
 
     var body: some View {
         let on = rows.filter { $0.on && !$0.isCardPayment }
-        FormSheet(title: "Importar extrato", confirm: on.isEmpty ? "Importar" : "Importar \(on.count)", enabled: !on.isEmpty, dirty: !rows.isEmpty) {
+        FormSheet(title: "Importar extrato", confirm: "Importar", enabled: !on.isEmpty, dirty: !rows.isEmpty) {
             model.change("\(on.count) lançamentos importados") { b in for r in on { b.put(r.tx) } }
         } content: {
             Section {
@@ -20,7 +20,7 @@ struct ImportSheet: View {
                 Button(raw.isEmpty ? "Escolher arquivo OFX ou CSV" : "Trocar arquivo", systemImage: "doc.badge.plus") { picking = true }
                 if model.budget.isCard(acc) && !raw.isEmpty { Toggle("Compra é valor positivo", isOn: $flip) }
             } footer: {
-                if let problem { Hint(problem, alert: true) } else if !rows.isEmpty { Text("\(rows.count) linhas, \(rows.filter { $0.skip != nil }.count) já lançadas ou ignoradas.") }
+                if let problem { Hint(problem, alert: true) } else if !rows.isEmpty { Text("\(rows.count) linhas, \(rows.filter { $0.skip != nil }.count) já lançadas ou ignoradas. Vou importar \(on.count).") }
             }
             Section { ForEach($rows) { ImportLine(row: $0) } }
         }

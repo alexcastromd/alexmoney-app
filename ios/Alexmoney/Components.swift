@@ -1,7 +1,7 @@
 import AlexmoneyCore
 import SwiftUI
 
-/// Selo com o ícone do pote, em forma de jarro.
+/// Selo com o ícone do pote, para escolher na edição.
 struct Seal: View {
     var symbol: String
     var color: Color
@@ -16,33 +16,61 @@ struct Seal: View {
     }
 }
 
-struct PotSeal: View {
-    @Environment(AppModel.self) private var model
-    var key: String
-    var body: some View { Seal(symbol: model.symbol(key), color: model.color(key)) }
+/// Ponto na cor do pote; o nome dele está sempre escrito ao lado.
+struct Dot: View {
+    var color: Color
+    var body: some View { Circle().fill(color).frame(width: 12, height: 12).accessibilityHidden(true) }
 }
 
+/// O pote: a água é o dinheiro que sobra nele. No vermelho, fica vazio e coral.
+struct Jar: View {
+    var level: Double                // 0 a 1
+    var color: Color
+    var over = false
+    var width = 34.0
+    var moving = false
+    var body: some View {
+        let tint = over ? Color.miss : color
+        VStack(spacing: width * 0.06) {
+            RoundedRectangle(cornerRadius: width * 0.07).fill(tint).frame(width: width * 0.72, height: width * 0.14)
+            ZStack {
+                Color.card
+                tint.opacity(0.2)
+                if level > 0 && !over { Water(level: min(0.88, max(0.1, level * 0.88)), color: color, wave: width * 0.05, length: width * 0.24, moving: moving) }
+            }
+            .frame(width: width, height: width * 1.1)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: width * 0.26, bottomLeadingRadius: width * 0.34, bottomTrailingRadius: width * 0.34, topTrailingRadius: width * 0.26))
+        }
+        .animation(.smooth(duration: 0.5), value: level)
+        .accessibilityHidden(true)
+    }
+}
+
+/// R$ e centavos menores que o valor.
 struct Money: View {
     var value: Int
     var body: some View {
-        Text(reais(value))
-            .font(.system(.title, design: .rounded, weight: .bold))
+        let t = num(abs(value)), small = Font.title3.weight(.semibold)
+        Text("\(Text(verbatim: value < 0 ? "-R$ " : "R$ ").font(small))\(Text(t.dropLast(3)))\(Text(t.suffix(3)).font(small))")
+            .font(.largeTitle.weight(.bold))
             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+            .accessibilityLabel(reais(value))
             .contentTransition(.numericText(value: Double(value)))
     }
 }
 
-/// Água com onda, usada no cartão do topo e no pote grande.
+/// Água com onda: na faixa do topo, nas faturas e nos potes.
 struct Wave: Shape {
     var phase: Double
-    var height = 5.0
+    var height: Double
+    var length: Double
     func path(in r: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: 0, y: r.maxY))
-        for x in stride(from: 0, through: r.width + 4, by: 4) {
-            p.addLine(to: CGPoint(x: x, y: height + sin(x / 48 + phase) * height))
+        for x in stride(from: 0.0, through: Double(r.width) + 2, by: 2) {
+            p.addLine(to: CGPoint(x: x, y: height + sin(x / length + phase) * height))
         }
-        p.addLine(to: CGPoint(x: r.width + 4, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.width + 2, y: r.maxY))
         p.closeSubpath()
         return p
     }
@@ -51,12 +79,20 @@ struct Wave: Shape {
 struct Water: View {
     var level: Double                // 0 a 1
     var color: Color
+    var wave = 5.0
+    var length = 48.0
+    var moving = true
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         GeometryReader { g in
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { t in
-                Wave(phase: still ? 0 : t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 0.8)
-                    .fill(color)
+            Group {
+                if moving && !still {
+                    TimelineView(.animation(minimumInterval: 1 / 30)) { t in
+                        Wave(phase: t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 0.8, height: wave, length: length).fill(color)
+                    }
+                } else {
+                    Wave(phase: 0, height: wave, length: length).fill(color)
+                }
             }
             .frame(height: g.size.height * min(1, max(0, level)))
             .frame(maxHeight: .infinity, alignment: .bottom)
@@ -65,24 +101,59 @@ struct Water: View {
     }
 }
 
-/// Cartão do topo de cada tela: conteúdo branco sobre a água.
-struct Hero<Content: View>: View {
-    var level = 0.15
-    var band = Color.band
+/// Faixa do topo, de ponta a ponta, que continua a cor da barra de navegação.
+struct Band<Content: View>: View {
+    var level: Double
+    var color = Color.band
     var water = Color.water
     @ViewBuilder var content: Content
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
             .foregroundStyle(.white)
-            .background { Water(level: level, color: water).background(band) }
-            .clipShape(.rect(cornerRadius: 26))
+            .background { Water(level: level, color: water).background(color) }
+            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26))
+            .background(alignment: .top) { color.frame(height: 700).offset(y: -699) }      // ao puxar a tela para baixo
             .animation(.smooth(duration: 0.6), value: level)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
     }
+}
+
+/// Cartão branco que agrupa linhas fora de uma lista.
+struct Card<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .background(Color.card, in: .rect(cornerRadius: 22))
+            .padding(.horizontal, 20)
+    }
+}
+
+/// Título de um grupo de linhas, com o total à direita quando houver.
+struct GroupTitle: View {
+    var title: String
+    var total: String?
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+            if let total { Text(total).monospacedDigit() }
+        }
+        .font(.title3.weight(.bold)).foregroundStyle(Color.primary).textCase(nil)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+    }
+}
+
+extension View {
+    /// Barra de navegação na cor da faixa, com texto claro.
+    func bandBar(_ color: Color = .band) -> some View {
+        toolbarBackground(color, for: .navigationBar)
+            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+    }
+    /// Fundo claro de petróleo nas listas e formulários.
+    func pageBackground() -> some View { scrollContentBackground(.hidden).background(Color.page) }
 }
 
 struct HeroButton: View {
@@ -92,14 +163,14 @@ struct HeroButton: View {
     var body: some View {
         Button(action: action) {
             Text(title).fontWeight(.bold).foregroundStyle(filled ? Color.band : .white)
-                .padding(.horizontal, 18).frame(minHeight: 44)
+                .padding(.horizontal, 20).frame(minHeight: 48)
                 .background(filled ? Color.white : Color.black.opacity(0.25), in: .capsule)
         }
         .buttonStyle(.plain)
     }
 }
 
-/// Linha simples: ícone, nome, detalhe e valor.
+/// Linha simples: nome e detalhe em uma linha cada, e um valor.
 struct Row<Icon: View>: View {
     var title: String
     var detail = ""
@@ -114,10 +185,11 @@ struct Row<Icon: View>: View {
             layout {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).fontWeight(.medium)
-                    if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+                    if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Color.soft) }
                 }
+                .lineLimit(size.isAccessibilitySize ? nil : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !value.isEmpty { Text(value).fontWeight(.semibold).monospacedDigit().foregroundStyle(valueColor) }
+                if !value.isEmpty { Text(value).fontWeight(.semibold).monospacedDigit().foregroundStyle(valueColor).lineLimit(1).fixedSize() }
             }
         }
         .contentShape(.rect)
@@ -157,16 +229,18 @@ struct TxRow: View {
         return p.joined(separator: ", ")
     }
 
+    private var dot: Color {
+        switch tx.kind {
+        case .expense, .refund: model.color(line?.cat ?? tx.split?.first?.cat ?? tx.cat ?? noCategory)
+        case .income: .good
+        case .transfer, .start, .adjust: .potGray
+        }
+    }
+
     var body: some View {
         let name = tx.desc.isEmpty ? (tx.isPurchase ? model.potName(line?.cat ?? tx.cat) : Self.title(tx.kind)) : tx.desc
         Row(title: name, detail: subtitle, value: (tx.kind == .income ? "+" : "") + num(amount), valueColor: tx.kind == .income ? .good : .primary) {
-            switch tx.kind {
-            case .expense, .refund: PotSeal(key: line?.cat ?? tx.split?.first?.cat ?? tx.cat ?? noCategory)
-            case .income: Seal(symbol: "arrow.down", color: .mint)
-            case .transfer: Seal(symbol: "arrow.left.arrow.right", color: .blue)
-            case .start: Seal(symbol: "building.columns.fill", color: .gray)
-            case .adjust: Seal(symbol: "checkmark", color: .gray)
-            }
+            Dot(color: dot)
         }
     }
 }
@@ -186,7 +260,7 @@ struct AmountField: View {
                     Text(title).font(.subheadline).foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("R$").font(.title2.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                        field.font(.system(size: 44, weight: .bold, design: .rounded)).minimumScaleFactor(0.5).fixedSize(horizontal: text.count < 11, vertical: false)
+                        field.font(.system(size: 44, weight: .bold)).minimumScaleFactor(0.5).fixedSize(horizontal: text.count < 11, vertical: false)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -275,11 +349,13 @@ struct FormSheet<Content: View>: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss)
+                Group {
+                    if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss) }
+                    content
                 }
-                content
+                .listRowBackground(Color.card)
             }
+            .pageBackground()
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -291,10 +367,11 @@ struct FormSheet<Content: View>: View {
                         }
                 }
                 if let confirm {
-                    ToolbarItem(placement: .confirmationAction) { Button(confirm, action: submit).buttonStyle(.glassProminent).disabled(!enabled) }
+                    ToolbarItem(placement: .confirmationAction) { Button(confirm, systemImage: "checkmark", action: submit).buttonStyle(.glassProminent).disabled(!enabled) }
                 }
             }
         }
+        .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(dirty)
         .sensoryFeedback(.error, trigger: error) { $1 != nil }
     }
@@ -309,5 +386,5 @@ struct Hint: View {
     var text: String
     var alert = false
     init(_ text: String, alert: Bool = false) { self.text = text; self.alert = alert }
-    var body: some View { Text(text).foregroundStyle(alert ? AnyShapeStyle(Color.miss) : AnyShapeStyle(.secondary)) }
+    var body: some View { Text(text).foregroundStyle(alert ? Color.miss : Color.soft) }
 }

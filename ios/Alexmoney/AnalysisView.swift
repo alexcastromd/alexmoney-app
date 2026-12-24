@@ -9,43 +9,51 @@ struct AnalysisView: View {
     private func months(_ n: Int) -> [String] { (0..<n).map { Dates.add(model.now, $0 - n + 1) } }
 
     var body: some View {
-        let b = model.budget, r = Engine.report(model.calc, months(span)), spent = r.cats.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }
-        let cash = b.accountList.filter { !$0.isCard }.reduce(0) { $0 + Engine.accountBalance(b, $1.id) }
-        let debt = model.activeCards.reduce(0) { $0 + $1.owed + $1.future } + b.loans.values.reduce(0) { $0 + Engine.loanStatus(b, $1).balance }
         NavigationStack {
             List {
-                Section {
-                    Hero(level: 0.18) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Patrimônio").font(.subheadline)
-                            Money(value: cash - debt)
-                            Text("\(reais(cash)) em contas, \(reais(debt)) em dívidas").font(.footnote)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                Section {
-                    Picker("Período", selection: $span.animation()) { Text("Este mês").tag(1); Text("3 meses").tag(3); Text("12 meses").tag(12) }.pickerStyle(.segmented).labelsHidden()
-                    ForEach(spent, id: \.key) { key, v in
-                        VStack(spacing: 5) {
-                            HStack { Text(model.potName(key)); Spacer(); Text(num(v)).fontWeight(.semibold).monospacedDigit() }
-                            GeometryReader { g in Capsule().fill(model.color(key)).frame(width: max(3, g.size.width * Double(v) / Double(spent[0].value))) }.frame(height: 8).accessibilityHidden(true)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                    if spent.isEmpty { Text("Nenhum gasto no período").foregroundStyle(.secondary) }
-                } header: { HStack { Text("Gastos por pote"); Spacer(); Text(reais(r.total)).monospacedDigit() }.textCase(nil) }
-                Section {
-                    FlowChart(flow: Engine.report(model.calc, months(6)).flow).padding(.vertical, 6)
-                } header: { Text("Renda e gastos") } footer: { Text("Saldos iniciais não entram.") }
-                Section {
-                    let age = Engine.moneyAge(b)
-                    LabeledContent("Idade do dinheiro") { Text(age.map { "\($0) \($0 == 1 ? "dia" : "dias")" } ?? "–").font(.system(.title2, design: .rounded, weight: .bold)) }
-                } footer: { Text("Quanto tempo, em média, o dinheiro fica na conta antes de ser gasto. Acima de 30, você já vive da renda do mês passado.") }
+                Group { spending; wealth; flow; age }.listRowBackground(Color.card).listRowSeparator(.hidden)
             }
+            .pageBackground()
             .navigationTitle("Análise")
-            .navigationBarTitleDisplayMode(.inline)
         }
+    }
+
+    @ViewBuilder private var spending: some View {
+        let r = Engine.report(model.calc, months(span)), spent = r.cats.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }, top = spent.first?.value ?? 1
+        Section {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(span == 1 ? "Gasto em \(monthName(model.now))" : "Gasto em \(span) meses").foregroundStyle(Color.soft)
+                Money(value: r.total)
+            }
+            .accessibilityElement(children: .combine)
+            Picker("Período", selection: $span.animation()) { Text("Este mês").tag(1); Text("3 meses").tag(3); Text("12 meses").tag(12) }.pickerStyle(.segmented).labelsHidden()
+            ForEach(spent, id: \.key) { key, v in
+                VStack(spacing: 6) {
+                    HStack { Text(model.potName(key)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading); Text(num(v)).fontWeight(.semibold).monospacedDigit().fixedSize() }
+                    GeometryReader { g in RoundedRectangle(cornerRadius: 5).fill(model.color(key)).frame(width: max(6, g.size.width * Double(v) / Double(top))) }.frame(height: 14).accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if spent.isEmpty { Text("Nenhum gasto no período").foregroundStyle(Color.soft) }
+        }
+    }
+
+    private var wealth: some View {
+        let b = model.budget, cash = b.accountList.filter { !$0.isCard }.reduce(0) { $0 + Engine.accountBalance(b, $1.id) }
+        let cards = model.activeCards.reduce(0) { $0 + $1.owed + $1.future }, debt = cards + b.loans.values.reduce(0) { $0 + Engine.loanStatus(b, $1).balance }
+        return Section {
+            LabeledContent("Em contas", value: num(cash))
+            LabeledContent("Em dívidas", value: num(-debt))
+        } header: { GroupTitle(title: "Patrimônio", total: reais(cash - debt)) }
+    }
+
+    private var flow: some View {
+        Section { FlowChart(flow: Engine.report(model.calc, months(6)).flow).padding(.vertical, 6) } header: { GroupTitle(title: "Renda e gastos") } footer: { Text("Saldos iniciais não entram.") }
+    }
+
+    private var age: some View {
+        let days = Engine.moneyAge(model.budget)
+        return Section { LabeledContent("Idade do dinheiro") { Text(days.map { "\($0) \($0 == 1 ? "dia" : "dias")" } ?? "Sem dados").font(.title2.weight(.bold)).foregroundStyle(Color.primary) } } footer: { Text("Quanto tempo, em média, o dinheiro fica na conta antes de ser gasto. Acima de 30, você já vive da renda do mês passado.") }
     }
 }
 
