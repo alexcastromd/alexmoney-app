@@ -49,6 +49,7 @@ public struct Calc: Sendable {
 public struct MonthSummary: Sendable { public var goals = 0, missing = 0, assigned = 0, spent = 0
     /// O que já foi distribuído nos meses seguintes.
     public var ahead: [Allocation] = []
+    public init() {}
 }
 
 /// `need`: quanto ainda falta distribuir. `ask`: quanto a meta pede no mês, já tendo recebido ou não.
