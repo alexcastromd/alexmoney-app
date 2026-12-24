@@ -1,7 +1,6 @@
 name: iOS
+# Só roda quando o dono pede, pelo botão "Run workflow". Não acrescente início automático.
 on:
-  push:
-    paths: ["ios/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,10 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift test --package-path ios/AlexmoneyCore
-  # O Mac só roda quando pedido: [app] na mensagem do commit ou o botão "Run workflow".
   fotos:
     name: Fotos das telas
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[app]')
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -41,7 +38,6 @@ jobs:
           retention-days: 14
   app:
     name: IPA sem assinatura
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[app]')
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
