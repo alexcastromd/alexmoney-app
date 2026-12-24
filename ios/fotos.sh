@@ -27,7 +27,12 @@ ligar() {
 tirar() {   # arquivo, tela, segundos até a foto
   limite 60 xcrun simctl launch --terminate-running-process "$phone" "$id" ${2:+-tela "$2"} -AppleLanguages '(pt-BR)' -AppleLocale pt_BR || return 1
   sleep "$3"
-  limite 40 xcrun simctl io "$phone" screenshot "fotos/$1.png" 2> /dev/null
+  for i in 1 2 3; do
+    limite 40 xcrun simctl io "$phone" screenshot "fotos/$1.png" 2> /dev/null || return 1
+    [ "$(stat -f %z "fotos/$1.png")" -gt 150000 ] && return 0   # menor que isso é tela em branco: o app ainda está abrindo
+    sleep 8
+  done
+  return 1
 }
 foto() {
   echo "$(date +%T) $1"
