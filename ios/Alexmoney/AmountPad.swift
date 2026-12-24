@@ -63,7 +63,7 @@ struct AmountPad: View {
             }
             .monospacedDigit()
             HStack(spacing: 8) {
-                action(left > 0 ? "Completar +\(num(left))" : "Completo", "bolt.fill") { complete(env.assigned + model.lack(edit.key)) }.disabled(left <= 0)
+                action(left > 0 ? "Completar +\(num(left))" : "Completo", "bolt.fill", wide: true) { complete(env.assigned + model.lack(edit.key)) }.disabled(left <= 0)
                 action("Mover", "arrow.right") { open(.move(edit.key)) }
                 action("Detalhes", "ellipsis") { open(.pot(edit.key)) }
             }
@@ -103,12 +103,12 @@ struct AmountPad: View {
         model.change("\(model.potName(edit.key)): \(reais(total))") { $0.assign(edit.month, edit.key, total) }
     }
 
-    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+    private func action(_ title: String, _ symbol: String, wide: Bool = false, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
             Label(title, systemImage: symbol).font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 44).background(Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
+                .padding(.horizontal, wide ? 6 : 12).frame(maxWidth: wide ? .infinity : nil, minHeight: 44).background(Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
         }
-        .buttonStyle(.plain).foregroundStyle(Color.act)
+        .buttonStyle(.plain).foregroundStyle(Color.act).layoutPriority(wide ? 0 : 1)
     }
 
     private func key(_ k: String) -> some View {
