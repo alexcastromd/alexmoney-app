@@ -1,0 +1,80 @@
+// Datas como texto local ("2026-01-31" e "2026-01"), nunca em UTC. Comparar o texto já compara a data.
+import Foundation
+
+public func pad(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
+
+func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : -((-a + b - 1) / b) }
+
+public enum Dates {
+    static func parts(_ s: String) -> (y: Int, m: Int, d: Int) {
+        let p = s.split(separator: "-").map { Int($0) ?? 0 }
+        return (p.first ?? 0, p.count > 1 ? p[1] : 1, p.count > 2 ? p[2] : 1)
+    }
+
+    static func year(_ y: Int) -> String {
+        let s = String(max(0, y))
+        return String(repeating: "0", count: max(0, 4 - s.count)) + s
+    }
+
+    public static func month(_ date: String) -> String { String(date.prefix(7)) }
+    public static func day(_ date: String) -> Int { parts(date).d }
+    /// 1 a 12.
+    public static func monthNumber(_ m: String) -> Int { parts(m).m }
+    public static func yearNumber(_ m: String) -> Int { parts(m).y }
+
+    public static func add(_ m: String, _ n: Int) -> String {
+        let p = parts(m), t = p.y * 12 + p.m - 1 + n
+        return "\(year(floorDiv(t, 12)))-\(pad(t - floorDiv(t, 12) * 12 + 1))"
+    }
+
+    public static func diff(_ a: String, _ b: String) -> Int {
+        let x = parts(a), y = parts(b)
+        return (y.y - x.y) * 12 + y.m - x.m
+    }
+
+    public static func daysIn(_ m: String) -> Int {
+        let p = parts(m)
+        if p.m == 2 { return (p.y % 4 == 0 && p.y % 100 != 0) || p.y % 400 == 0 ? 29 : 28 }
+        return [4, 6, 9, 11].contains(p.m) ? 30 : 31
+    }
+
+    public static func dayIn(_ m: String, _ day: Int) -> String { "\(m)-\(pad(min(max(1, day), daysIn(m))))" }
+
+    /// Dias corridos desde 1970-01-01.
+    public static func number(_ date: String) -> Int {
+        let p = parts(date), y = p.m <= 2 ? p.y - 1 : p.y
+        let era = floorDiv(y, 400), yoe = y - era * 400
+        let doy = (153 * (p.m + (p.m > 2 ? -3 : 9)) + 2) / 5 + p.d - 1
+        return era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+    }
+
+    public static func from(number n: Int) -> String {
+        let z = n + 719_468, era = floorDiv(z, 146_097), doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153
+        let m = mp < 10 ? mp + 3 : mp - 9
+        return "\(year(yoe + era * 400 + (m <= 2 ? 1 : 0)))-\(pad(m))-\(pad(doy - (153 * mp + 2) / 5 + 1))"
+    }
+
+    public static func add(days: Int, to date: String) -> String { from(number: number(date) + days) }
+
+    public static func isDate(_ s: String) -> Bool {
+        let u = Array(s.utf8)
+        guard u.count == 10, u[4] == 45, u[7] == 45, u.enumerated().allSatisfy({ $0 == 4 || $0 == 7 || (48...57).contains($1) }) else { return false }
+        let p = parts(s)
+        return p.y >= 1990 && p.y <= 2200 && (1...12).contains(p.m) && p.d >= 1 && p.d <= daysIn(month(s))
+    }
+
+    public static func isMonth(_ s: String) -> Bool { s.utf8.count == 7 && isDate(s + "-01") }
+
+    private static var calendar: Calendar { Calendar(identifier: .gregorian) }
+    public static func from(_ date: Date) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return "\(year(c.year ?? 2000))-\(pad(c.month ?? 1))-\(pad(c.day ?? 1))"
+    }
+    /// Meio-dia local, para o horário de verão nunca trocar o dia.
+    public static func date(_ s: String) -> Date {
+        let p = parts(s)
+        return calendar.date(from: DateComponents(year: p.y, month: p.m, day: p.d, hour: 12)) ?? .now
+    }
+}

@@ -1,0 +1,174 @@
+// Dados do orçamento. Todo valor é inteiro, em centavos.
+// O formato em JSON é o mesmo da cópia baixada na versão web, nos dois sentidos.
+import Foundation
+
+public enum TxKind: String, Codable, Sendable { case expense, income, transfer, refund, start, adjust }
+public enum AccountType: String, Codable, Sendable { case cash, card }
+public enum GoalKind: String, Codable, Sendable { case month, refill, by }
+public enum Frequency: String, Codable, CaseIterable, Sendable { case week, month, year }
+
+public struct SplitPart: Codable, Equatable, Sendable {
+    public var cat: String?
+    public var v: Int
+    public init(cat: String? = nil, v: Int = 0) { self.cat = cat; self.v = v }
+    enum CodingKeys: String, CodingKey { case cat, v }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(cat, forKey: .cat); try c.encode(v, forKey: .v)
+    }
+}
+
+public struct Tx: Equatable, Identifiable, Sendable {
+    public var id = ""
+    public var kind: TxKind = .expense
+    public var acc = ""
+    public var to: String?
+    public var cat: String?
+    public var v = 0
+    public var date = ""
+    public var desc = ""
+    /// Total de parcelas e a parcela em que o lançamento começa.
+    public var n = 1
+    public var first = 1
+    /// Fatura escolhida à mão; sem valor, vale a regra do fechamento.
+    public var inv: String?
+    public var ref: String?
+    public var tax = 0
+    public var taxCat: String?
+    public var split: [SplitPart]?
+    /// Conferido com o banco.
+    public var clr = false
+
+    public init(id: String = "", kind: TxKind = .expense, acc: String = "", to: String? = nil, cat: String? = nil, v: Int = 0, date: String = "", desc: String = "",
+                n: Int = 1, first: Int = 1, inv: String? = nil, ref: String? = nil, tax: Int = 0, taxCat: String? = nil, split: [SplitPart]? = nil, clr: Bool = false) {
+        self.id = id; self.kind = kind; self.acc = acc; self.to = to; self.cat = cat; self.v = v; self.date = date; self.desc = desc
+        self.n = n; self.first = first; self.inv = inv; self.ref = ref; self.tax = tax; self.taxCat = taxCat; self.split = split; self.clr = clr
+    }
+
+    public var isPurchase: Bool { kind == .expense || kind == .refund }
+    public var isSplit: Bool { !(split ?? []).isEmpty }
+}
+
+public struct Account: Equatable, Identifiable, Sendable {
+    public var id = ""
+    public var name = ""
+    public var type: AccountType = .cash
+    public var close = 1
+    public var due = 1
+    public var ord = 0.0
+    public var archived = false
+    public var checked: String?
+    public init(id: String = "", name: String, type: AccountType, close: Int = 1, due: Int = 1, ord: Double = 0, archived: Bool = false, checked: String? = nil) {
+        self.id = id; self.name = name; self.type = type; self.close = close; self.due = due; self.ord = ord; self.archived = archived; self.checked = checked
+    }
+    public var isCard: Bool { type == .card }
+}
+
+public struct Goal: Equatable, Sendable {
+    public var t: GoalKind
+    public var v: Int
+    public var by: String?
+    public var rep: Int?
+    public var since: String?
+    public init(t: GoalKind, v: Int, by: String? = nil, rep: Int? = nil, since: String? = nil) { self.t = t; self.v = v; self.by = by; self.rep = rep; self.since = since }
+}
+
+public struct Pot: Equatable, Identifiable, Sendable {
+    public var id = ""
+    public var name = ""
+    public var group = ""
+    public var words = ""
+    public var ord = 0.0
+    public var hidden = false
+    public var target: Goal?
+    public var icon: String?
+    public var note = ""
+    /// Mês em que a meta foi adiada.
+    public var snooze: String?
+    public init(id: String = "", name: String, group: String = "", words: String = "", ord: Double = 0, hidden: Bool = false, target: Goal? = nil, icon: String? = nil, note: String = "", snooze: String? = nil) {
+        self.id = id; self.name = name; self.group = group; self.words = words; self.ord = ord; self.hidden = hidden; self.target = target; self.icon = icon; self.note = note; self.snooze = snooze
+    }
+}
+
+public struct Loan: Equatable, Identifiable, Sendable {
+    public var id = ""
+    public var name = ""
+    public var cat = ""
+    public var parcel = 0
+    public var left = 0
+    /// Juros ao mês, em %.
+    public var rate = 0.0
+    public var day = 1
+    public var since = ""
+    public init(id: String = "", name: String = "", cat: String, parcel: Int, left: Int, rate: Double = 0, day: Int = 1, since: String) {
+        self.id = id; self.name = name; self.cat = cat; self.parcel = parcel; self.left = left; self.rate = rate; self.day = day; self.since = since
+    }
+}
+
+/// Modelo de um lançamento que se repete.
+public struct Recurring: Equatable, Identifiable, Sendable {
+    public var id = ""
+    public var tx: Tx
+    public var freq: Frequency
+    public var day: Int
+    public var next: String
+    public init(id: String = "", tx: Tx, freq: Frequency, day: Int? = nil, next: String) {
+        self.id = id; self.tx = tx; self.freq = freq; self.day = day ?? Dates.day(next); self.next = next
+    }
+}
+
+public struct Settings: Equatable, Sendable {
+    public var taxCat: String?
+    public var taxPct = 0.0
+    public init(taxCat: String? = nil, taxPct: Double = 0) { self.taxCat = taxCat; self.taxPct = taxPct }
+}
+
+public struct Budget: Equatable, Sendable {
+    public var settings = Settings()
+    public var groups: [String] = []
+    public var accounts: [String: Account] = [:]
+    public var cats: [String: Pot] = [:]
+    public var loans: [String: Loan] = [:]
+    public var recs: [String: Recurring] = [:]
+    /// Mês → pote → valor distribuído. A fatura de um cartão usa a chave `cardKey`.
+    public var assigned: [String: [String: Int]] = [:]
+    public var tx: [String: Tx] = [:]
+    public init() {}
+
+    public var isEmpty: Bool { cats.isEmpty }
+    public var txList: [Tx] { tx.values.sorted { ($0.date, $0.id) < ($1.date, $1.id) } }
+    public var accountList: [Account] { accounts.values.sorted { ($0.ord, $0.id) < ($1.ord, $1.id) } }
+    public var catList: [Pot] { cats.values.sorted { ($0.ord, $0.id) < ($1.ord, $1.id) } }
+    public var loanList: [Loan] { loans.values.sorted { ($0.name, $0.id) < ($1.name, $1.id) } }
+    public var recList: [Recurring] { recs.values.sorted { ($0.next, $0.id) < ($1.next, $1.id) } }
+    /// Grupos na ordem escolhida, mais os que só aparecem em potes.
+    public var groupList: [String] {
+        var out = groups
+        for c in catList where !out.contains(c.group) { out.append(c.group) }
+        return out
+    }
+    public func isCard(_ id: String?) -> Bool { id.flatMap { accounts[$0] }?.isCard ?? false }
+
+    public static func newId() -> String {
+        String(Int(Date().timeIntervalSince1970 * 1000), radix: 36) + String((0..<5).compactMap { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement() })
+    }
+
+    @discardableResult
+    public mutating func put(_ t: Tx) -> String {
+        var t = t
+        if t.id.isEmpty { t.id = Self.newId() }
+        tx[t.id] = t
+        return t.id
+    }
+    public mutating func assign(_ month: String, _ key: String, _ v: Int) { assigned[month, default: [:]][key] = v == 0 ? nil : v }
+    public mutating func add(_ plan: [Allocation], in month: String) {
+        for a in plan { assign(month, a.key, (assigned[month]?[a.key] ?? 0) + a.value) }
+    }
+}
+
+public struct Allocation: Equatable, Identifiable, Sendable {
+    public var key: String
+    public var value: Int
+    public var id: String { key }
+    public init(_ key: String, _ value: Int) { self.key = key; self.value = value }
+}

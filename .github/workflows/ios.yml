@@ -1,0 +1,58 @@
+name: iOS
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  nucleo:
+    name: Testes do núcleo
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path ios/AlexmoneyCore
+  app:
+    name: App
+    # O Mac gasta 10x mais da cota: só roda quando pedido, com [app] na mensagem do commit ou pelo botão "Run workflow".
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[app]')
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar para o simulador
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee build.log | grep -E 'error:|warning:|BUILD' || true
+          grep -q 'BUILD SUCCEEDED' build.log
+      - name: Fotografar as telas
+        run: ios/fotos.sh build/Build/Products/Debug-iphonesimulator/Alexmoney.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fotos
+          path: fotos
+          retention-days: 14
+      - name: Compilar para iPhone, sem assinatura
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee build.log | grep -E 'error:|warning:|BUILD|^\*\*' || true
+          grep -q 'BUILD SUCCEEDED' build.log
+      - name: Montar o IPA sem assinatura
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Alexmoney.app Payload/
+          zip -qry Alexmoney-sem-assinatura.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Alexmoney-ipa
+          path: Alexmoney-sem-assinatura.ipa
+          retention-days: 14

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Alexmoney</title>
+<meta name="claude:search" content="Aplicativo de orçamento pessoal por potes, no método do YNAB e adaptado ao Brasil. Mostra uma linha dos meses com o peso das faturas, uma tabela com distribuído, gasto e disponível de cada pote, compras parceladas, agendados, conferência com o banco e relatórios. Faixa petróleo com água em movimento e potes coloridos que enchem.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="notice" role="status"></div>
+<main id="main"><p class="load">Abrindo seu orçamento…</p></main>
+<div id="dock" hidden><button class="ask" data-do="sheet" data-v="say">O que aconteceu?</button><button class="plus" data-do="sheet" data-v="tx" aria-label="Preencher lançamento"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+<dialog id="sheet"></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

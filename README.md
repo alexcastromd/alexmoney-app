@@ -1,1 +1,26 @@
-# alexmoney-app
+# alexmoney
+
+Orçamento pessoal por potes, inspirado no YNAB e adaptado ao Brasil: faturas, parcelas, renda PJ e empréstimos.
+
+- `app/engine.js`: cálculos. As regras estão em [docs/REGRAS.md](docs/REGRAS.md).
+- `app/import.js`: OFX, CSV, duplicados e lançamento por texto.
+- `app/store.js`: gravação e sincronização no banco da página publicada no Claude.
+- `app/app.js`, `app/style.css`: telas. `app/icons.js`: ícones e cores. `app/fonts/`: Gabarito e Figtree (licença OFL). `app/seed.js`: categorias iniciais e demonstração.
+
+Não há etapa de build. Publique os arquivos de `app/` como estão.
+
+```
+npm test        # cálculos e importação
+npm run e2e     # fluxo no navegador (precisa do Playwright)
+npm run dev     # abre localmente, sem salvar dados
+```
+
+## App para iPhone (`ios/`)
+
+Versão nativa em SwiftUI, para iOS 27. Abra `ios/Alexmoney.xcodeproj` no Xcode 27.
+
+- `ios/AlexmoneyCore/`: os mesmos cálculos e importação, em Swift, com os mesmos testes. Uma regra nova precisa entrar aqui e em `app/engine.js`.
+- `ios/Alexmoney/`: telas. `AppModel.swift` guarda o orçamento em um arquivo no aparelho; não há sincronização com a versão web.
+- Para trazer os dados da web: lá, "Baixar cópia"; no app, "Trazer minha cópia da versão web". O caminho inverso também funciona, mas o que foi apagado no app não some da web.
+
+O GitHub Actions (`.github/workflows/ios.yml`) testa o núcleo a cada mudança em `ios/` e compila o app quando a mensagem do commit tem `[app]`. O arquivo gerado não tem assinatura: para instalar no iPhone é preciso assinar com uma conta da Apple.
