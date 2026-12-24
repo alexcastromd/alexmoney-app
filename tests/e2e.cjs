@@ -53,7 +53,7 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   await a.setViewportSize({ width: 360, height: 640 });
   for (const t of TABS) { await go(a, t); await wide(a, t + ' 360'); await shot(a, '360-' + t); }
   await a.setViewportSize({ width: 390, height: 664 }); assert.deepEqual(db, {});
-  await tap(a, 'Usar os meus'); await tap(a, 'Começar');
+  await tap(a, 'Usar os meus'); await tap(a, 'Começar sem o guia');
 
   // contas
   await tap(a, 'Adicionar conta'); await a.fill('#aname', 'Nubank conta'); await a.fill('#abal', '3.000,00'); await submit(a);
@@ -113,7 +113,7 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   const back = await a.evaluate(() => { const x = new Date(); x.setDate(x.getDate() - 1); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; });
   const iso = d.split('/').reverse().join('-');
   await tap(a, 'Importar extrato'); await a.locator('.paste summary').click(); await shot(a, 'json');
-  await a.fill('#ipaste', '{"app":"alexmoney","docs":{}}'); await tap(a, 'Ler'); assert.match(await a.innerText('#err'), /Restaurar/);
+  await a.fill('#ipaste', '{"app":"alexmoney","docs":{}}'); await tap(a, 'Ler'); assert.match(await a.innerText('#err'), /Importar cópia/);
   await a.fill('#ipaste', JSON.stringify([{ data: back, valor: 10, descricao: 'Antigo' }, { data: iso, valor: 12, descricao: 'Livro <i>x</i>', pote: 'Cursos e livros' }, { data: iso, valor: 120, descricao: 'Curso', conta: 'Nubank', parcelas: 3 }, { valor: 3 }]));
   await tap(a, 'Ler'); assert.equal(await a.innerText('#igo'), 'Importar 2'); assert.match(await a.innerText('#irows'), /antes do saldo inicial/); assert.match(await a.innerText('#irows'), /Mais 1 sem data/);
   await wide(a, 'importar json'); await a.locator('#irows').scrollIntoViewIfNeeded(); await shot(a, 'json-linhas'); await submit(a); await a.waitForTimeout(150);
@@ -134,7 +134,7 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   // empréstimo, cópia, distribuir e recarga
   await go(a, 'Contas'); await a.getByRole('button', { name: 'Empréstimo', exact: true }).click(); await a.fill('#lname', 'FIES'); await a.fill('#lparcel', '420'); await a.fill('#lleft', '90'); await submit(a); await a.waitForTimeout(150);
   assert.match(await a.locator('.item', { hasText: 'FIES' }).innerText(), /90 parcelas/);
-  await tap(a, 'Baixar cópia'); assert.ok(JSON.parse((await a.evaluate(() => window.saved)).data).docs.base);
+  await tap(a, 'Exportar tudo'); assert.ok(JSON.parse((await a.evaluate(() => window.saved)).data).docs.base);
   await go(a, 'Mês'); await a.locator('.pour').click(); await shot(a, 'distribuir'); await submit(a); await a.waitForTimeout(250);
   const all = async (p) => [await free(p), ...(await p.locator('.pot .pill').allInnerTexts())], want = await all(a);
   await a.reload(); await a.waitForSelector('.pot'); assert.deepEqual(await all(a), want);

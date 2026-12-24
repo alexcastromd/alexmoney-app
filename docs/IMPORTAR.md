@@ -25,4 +25,4 @@ A lista também pode vir dentro de um objeto, como `{ "gastos": [...] }`.
 | `para` | Destino da transferência. Pagar fatura é transferência da conta para o cartão. |
 | `id` | Identificador do banco, para não duplicar. Não invente: um `id` repetido é tratado como já lançado. |
 
-Item sem data ou valor válido é contado na tela e fica de fora. O arquivo de "Baixar cópia" não entra aqui; use "Restaurar cópia".
+Item sem data ou valor válido é contado na tela e fica de fora. O arquivo de "Exportar tudo" não entra aqui; use "Importar cópia".

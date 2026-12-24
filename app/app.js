@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import * as I from './import.js';
-import { createStore } from './store.js';
+import * as G from './guide.js';
+import { createStore, restorePatch } from './store.js';
 import { starter, demo } from './seed.js';
 import { icon, catIcon, cardColors, CATICONS, COLOR } from './icons.js';
 
@@ -91,6 +92,8 @@ function render() {
   const ok = info.mode !== 'loading' && ready();
   $('dock').hidden = !ok || !E.accList(S).length;
   if (info.mode === 'loading') { paint($('main'), '<p class="load">Abrindo seu orçamento…</p>'); return; }
+  $('dock').hidden ||= !!guide;
+  if (guide) { paint($('main'), guideView()); return; }
   if (!ok) { paint($('main'), welcome()); return; }
   if (!{ mes, log, more, data, bill }[ui.tab]) ui.tab = 'mes';
   coming = E.upcoming(S, ui.month, today());
@@ -116,8 +119,61 @@ const band = (inner, pct = 0, style = '') => `<header class="band" ${style ? `st
 
 const welcome = () => `<div class="hello"><div class="jars" aria-hidden="true">${[[62, 'orange'], [88, 'mint'], [35, 'pink']].map(([h, c]) => `<i style="--c:${COLOR[c]}"><b style="height:${h}%"></b></i>`).join('')}</div>
 <h1>Cada real no seu pote</h1><p>Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.</p>
-<button class="save" data-do="begin">Começar</button><button class="ghost" data-do="demo">Ver com dados fictícios</button>
+<button class="save" data-do="guide">${S.guide ? 'Continuar de onde parei' : 'Montar meu orçamento'}</button><button class="ghost" data-do="sheet" data-v="restore">Importar uma cópia</button><button class="ghost" data-do="demo">Ver com dados fictícios</button><button class="ghost" data-do="begin">Começar sem o guia</button>
 <p class="foot">Só a sua conta abre estes dados. Não guarde senhas nem números de cartão aqui.</p></div>`;
+
+// ---------- guia do começo ----------
+// Respostas em andamento. Só viram orçamento na última etapa; o rascunho é salvo a cada etapa.
+let guide = null;
+const guideDocs = () => { const d = store.docs(); return ready() ? d : { ...d, base: { ...starter(today()).base } }; };
+const gin = (path, id, label, v, attrs = '') => field(id, label, v, `data-g="${path}" ${attrs}`);
+const gsw = (path, id, label, on) => sw(id, label, on).replace('class="sw"', `class="sw" data-g="${path}"`);
+const MONEY = 'inputmode="decimal" placeholder="0,00"', DAY = 'inputmode="numeric" placeholder="1 a 31"';
+function gRows(list, title, more, draw) {
+  return guide[list].map((r, i) => { const f = (k, label, attrs) => gin(`${list}.${i}.${k}`, `g-${r.id}-${k}`, label, r[k], attrs), s = (k, label) => gsw(`${list}.${i}.${k}`, `g-${r.id}-${k}`, label, r[k]);
+    return `<section id="g-${r.id}"><h2>${esc(title)} ${guide[list].length > 1 ? i + 1 : ''}${guide[list].length > 1 || list === 'extra' ? `<button type="button" class="rm" data-do="gdel" data-v="${list}" data-a="${i}" aria-label="Tirar ${esc(title.toLowerCase())} ${i + 1}">Tirar</button>` : ''}</h2>${box(...draw(f, s, r, i))}</section>`; }).join('') + `<button type="button" class="ghost" data-do="gadd" data-v="${list}">${more}</button>`;
+}
+const gChoice = (v, name, sub2) => `<button type="button" class="choice" data-do="gfrom" data-v="${v}" aria-pressed="${guide.from === v}"><b>${name}</b><span>${sub2}</span></button>`;
+const GUIDE = [
+  () => [`Estamos em ${mLong(now())}`, 'Escolha de quando você quer acompanhar o seu dinheiro.',
+    gChoice('today', `De hoje, ${dShort(today())}`, 'Você informa o que tem agora e segue daqui para frente. É o mais simples.')
+    + gChoice('month', `Do dia 1 de ${MES[+now().slice(5) - 1]}`, 'Você informa o saldo do começo do dia 1 e depois importa o extrato e as faturas do mês.')],
+  () => ['Quanto você tem em cada conta?', guide.from === 'month' ? 'Use o saldo do começo do dia 1.' : 'Use o saldo que aparece no banco agora. Dinheiro na carteira também conta.',
+    gRows('cash', 'Conta', 'Mais uma conta', (f, s) => [f('name', 'Nome', 'placeholder="Nubank conta"'), f('v', guide.from === 'month' ? 'Saldo no dia 1' : 'Saldo de hoje', MONEY), s('neg', 'Está no cheque especial')])],
+  () => ['Quais cartões você usa?', `Se não usa cartão, siga em frente. ${guide.from === 'month' ? 'Deixe os valores em branco se for importar as faturas.' : 'Pegue os valores no app do banco.'}`,
+    gRows('cards', 'Cartão', 'Mais um cartão', (f) => [f('name', 'Nome', 'placeholder="Nubank"'), f('close', 'Dia do fechamento', DAY), f('due', 'Dia do vencimento', DAY), f('prev', 'Fatura fechada a pagar', MONEY), f('open', 'Fatura aberta até agora', MONEY)])],
+  () => ['O que entra todo mês?', 'Salário, bolsa, aluguel recebido. O app lança sozinho quando o dia chegar; até lá, não conta como dinheiro seu.',
+    gRows('income', 'Renda', 'Mais uma renda', (f, s, r, i) => { const l = G.rows(guide, 'cash'); return [f('desc', 'De onde vem', 'placeholder="Salário"'), f('v', 'Valor', MONEY), f('day', 'Dia em que cai', DAY), l.length > 1 ? pick(`g-${r.id}-acc`, 'Cai em', options(l, r.acc), `data-g="income.${i}.acc"`) : '', s('pj', `É da PJ (separa ${String(guideDocs().base.settings?.taxPct ?? 0).replace('.', ',')}% de imposto)`)]; })],
+  () => ['Tem empréstimo ou financiamento?', 'FIES, carro, casa. Se não tem, siga em frente. Compras parceladas no cartão não entram aqui.',
+    gRows('loans', 'Empréstimo', 'Mais um empréstimo', (f) => [f('name', 'Nome', 'placeholder="FIES"'), f('parcel', 'Valor da parcela', MONEY), f('left', 'Parcelas que faltam', 'inputmode="numeric" placeholder="0"'), f('day', 'Dia do vencimento', DAY)])],
+  () => { const base = guideDocs().base, l = G.askable(base).map(([id, c]) => ({ ...c, id })), gs = [...new Set(l.map((c) => c.group))];
+    const one = (path, id, label, p, ic) => `<div class="gpot">${ic}${gin(`${path}.v`, `g-${id}-v`, label, p?.v || '', MONEY)}<label><input type="checkbox" id="g-${id}-done" data-g="${path}.done" ${p?.done ? 'checked' : ''}>Já paguei</label></div>`;
+    return ['Quanto você gasta por mês?', `Uma ideia já serve, e dá para mudar depois. Deixe em branco o que não usa. Marque "Já paguei" no que está resolvido em ${mLong(now()).split(' ')[0]}.`,
+      gs.map((g) => `<section><h2>${esc(g)}</h2><div class="grp">${l.filter((c) => c.group === g).map((c) => one(`pots.${c.id}`, c.id, esc(c.name), guide.pots[c.id], `<span class="seal" style="--c:${COLOR[CATICONS[catIcon(c.id, c)] || 'mint']}">${icon(catIcon(c.id, c))}</span>`)).join('')}</div></section>`).join('')
+      + gRows('extra', 'Pote novo', 'Criar outro pote', (f, s) => [f('name', 'Nome', 'placeholder="Cachorro"'), f('v', 'Por mês', MONEY), s('done', 'Já paguei este mês')])]; },
+  () => { const p = guide.view, name = (k) => (k.startsWith('card:') ? 'Fatura ' + p.state.accounts[k.slice(5)].name : p.state.cats[k].name);
+    return ['Dê um destino a cada real', `Você tem ${fmt(p.money)}. Já sugeri uma divisão: primeiro as faturas, depois empréstimos e potes. Mude o que quiser.`,
+      `<p class="gleft" id="gleft" role="status">${gLeft()}</p>${p.coming ? note(`Ainda entram ${fmt(p.coming)} este mês. Distribua esse dinheiro quando ele cair.`) : ''}
+${p.keys.length ? box(...p.keys.map((k, i) => { const goal = k.startsWith('card:') ? E.cardStatus(p.state, E.compute(p.state, E.addM(now(), 1)), k.slice(5), today()).toPay : p.state.cats[k].target?.v || 0, done = p.state.cats[k]?.snooze === now(); return gin(`give.${k}`, `g-give-${i}`, `${esc(name(k))}<small>${done ? 'Já pago este mês' : goal ? `Precisa de ${num(goal)}` : 'Nada a pagar'}</small>`, guide.give[k] || '', MONEY); })) : note('Você ainda não disse quanto cada pote precisa. Volte uma etapa ou conclua e distribua depois.')}
+${guide.from === 'month' ? note('Depois de concluir, vá em Contas e use "Importar extrato" para trazer o que aconteceu desde o dia 1.') : ''}`]; },
+];
+const gSum = () => Object.values(guide.give).reduce((a, x) => a + (I.money(x) || 0), 0);
+const gLeft = () => { const d = guide.view.money - gSum(); return d < 0 && gSum() > 0 ? `<b class="miss">Passou ${fmt(-d)} do que você tem</b>` : d < 0 ? `<b class="miss">Suas contas estão ${fmt(-d)} no vermelho</b>` : `<b>${fmt(d)}</b> ainda sem destino`; };
+function guideView() {
+  const n = guide.step, last = G.STEPS.length - 1, [title, text, body] = GUIDE[n]();
+  return band(`<div class="pivot"><button data-do="gback" class="bk" aria-label="${n ? 'Etapa anterior' : 'Sair do guia'}">${icon('left')}</button><button aria-current="step">${G.STEPS[n]}</button></div><div class="steps" role="img" aria-label="Etapa ${n + 1} de ${last + 1}">${G.STEPS.map((_, i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div><h1>${title}</h1><p class="sm">${text}</p>`, 6)
+    + `<form class="page guide" data-submit="guide" id="gs${n}" novalidate>${body}${err}<div class="gend"><button class="save">${n === last ? 'Concluir' : 'Continuar'}</button></div></form>`;
+}
+function guideStep(n) {
+  guide.step = n;
+  if (n === G.STEPS.length - 1) {
+    guide.view = G.preview(guide, guideDocs(), today());
+    guide.give = Object.fromEntries(guide.view.keys.map((k) => [k, guide.view.plan[k] ? plainNum(guide.view.plan[k]) : '']));
+  }
+  const { view, give, ...draft } = guide;
+  store.commit({ base: { guide: JSON.parse(JSON.stringify(draft)) } });
+  render(); scrollTo(0, 0);
+}
 
 // Linha dos meses: o peso das faturas de cada mês, e também a navegação.
 function horizon(sel, lists, pickDo) {
@@ -146,7 +202,7 @@ function line(key, name, sub, cells, pct, go) {
 function mes() {
   const m = ui.month, r = calc.months[m]?.cats || {}, fr = E.free(calc, m), cards = accs('card');
   const lists = cards.map((a) => E.invoices(S, a.id, today()).list), due = lists.flat().filter((i) => i.inv === m).reduce((a, i) => a + Math.max(0, i.total), 0);
-  if (!E.accList(S).length) return band(pivot() + '<h1>Primeiro, suas contas</h1>', 14) + `<div class="page">${block('', row({ ic: mark('bank', 'mint'), name: 'Adicionar conta', sub: 'Com o saldo de hoje', attr: 'data-do="sheet" data-v="acc" data-a="cash"' }) + row({ ic: mark('card', 'indigo'), name: 'Adicionar cartão', sub: 'Com o que já está na fatura', attr: 'data-do="sheet" data-v="acc" data-a="card"' }), 'Cadastre todas antes de distribuir o dinheiro.')}</div>`;
+  if (!E.accList(S).length) return band(pivot() + '<h1>Primeiro, suas contas</h1>', 14) + `<div class="page"><button class="save" data-do="guide">${S.guide ? 'Continuar o guia' : 'Montar com o guia'}</button>${block('Ou adicione uma por uma', row({ ic: mark('bank', 'mint'), name: 'Adicionar conta', sub: 'Com o saldo de hoje', attr: 'data-do="sheet" data-v="acc" data-a="cash"' }) + row({ ic: mark('card', 'indigo'), name: 'Adicionar cartão', sub: 'Com o que já está na fatura', attr: 'data-do="sheet" data-v="acc" data-a="card"' }), 'Cadastre todas antes de distribuir o dinheiro.')}</div>`;
   const cash = calc.months[m]?.cash || 0, pct = fr > 0 && cash > 0 ? 14 + Math.min(1, fr / cash) * 46 : 8;
   const cs = m === now() ? Object.fromEntries(cardStates().map((c) => [c.card.id, c])) : {};
   const cardRows = cards.map((a, i) => {
@@ -222,7 +278,7 @@ function more() {
     + `<div class="page wide2">${block('Contas', cash.map((a) => { const v = E.accountBalance(S, a.id), d = v - E.clearedBalance(S, a.id); return row({ ic: mark('bank', 'mint'), name: esc(a.name), sub: d ? `${num(d)} a conferir` : a.checked ? `Conferida em ${dShort(a.checked)}` : '', val: num(v), attr: `data-do="open" data-v="${a.id}"` }); }).join('') + add('Conta', 'acc', 'cash'))}
 ${block('Cartões', debt.map(([a, c]) => row({ ic: seal(E.cardKey(a.id)), name: esc(a.name), sub: `Fecha dia ${a.close}, vence dia ${a.due}`, val: num(-(c.owed + c.future)), attr: `data-do="card" data-v="${a.id}"` })).join('') + add('Cartão', 'acc', 'card'), debt.length ? 'Toda a dívida, com as parcelas futuras.' : '')}
 ${block('Empréstimos', loans.map((l) => { const s = E.loanStatus(S, l); return row({ ic: seal(l.cat), name: esc(l.name), sub: `${s.left} parcelas de ${num(l.parcel)}`, val: num(-s.balance), attr: `data-do="sheet" data-v="loan" data-a="${l.id}"` }); }).join('') + add('Empréstimo', 'loan'), loans.length ? 'O saldo é uma estimativa.' : '')}
-<section><h2>Ajustes</h2><div class="tools grid">${[['down', 'Importar extrato', 'data-do="sheet" data-v="import"'], ['bank', `Imposto PJ ${String(S.settings.taxPct ?? 0).replace('.', ',')}%`, 'data-do="sheet" data-v="pj"'], ['card', 'Editar contas', 'data-do="sheet" data-v="accs"'], ['doc', 'Baixar cópia', 'data-do="backup"'], ['box', 'Restaurar cópia', 'data-do="sheet" data-v="restore"']].map(([i, t, a]) => `<button ${a}>${icon(i)}${t}</button>`).join('')}</div></section>
+<section><h2>Ajustes</h2><div class="tools grid">${[['down', 'Importar extrato', 'data-do="sheet" data-v="import"'], ['bank', `Imposto PJ ${String(S.settings.taxPct ?? 0).replace('.', ',')}%`, 'data-do="sheet" data-v="pj"'], ['card', 'Editar contas', 'data-do="sheet" data-v="accs"'], ['doc', 'Exportar tudo', 'data-do="backup"'], ['box', 'Importar cópia', 'data-do="sheet" data-v="restore"']].map(([i, t, a]) => `<button ${a}>${icon(i)}${t}</button>`).join('')}</div><p class="foot">"Exportar tudo" gera um arquivo com contas, potes, metas e lançamentos. Com ele, "Importar cópia" traz tudo de volta.</p></section>
 ${old.length ? block('Encerradas', old.map((a) => row({ ic: mark('box', 'gray'), name: esc(a.name), attr: `data-do="sheet" data-v="acc" data-a="${a.id}"` })).join('')) : ''}</div>`;
 }
 
@@ -346,7 +402,7 @@ ${note(`${id ? 'Cada gasto neste pote conta como uma parcela paga. ' : 'Vou cria
 <details class="paste"><summary>Colar JSON</summary><textarea id="ipaste" aria-label="JSON com os lançamentos" rows="5" spellcheck="false" autocapitalize="off" placeholder="Cole aqui"></textarea><button type="button" class="ghost" data-do="paste">Ler</button>
 ${note('Só data e valor são obrigatórios. "conta" e "pote" usam os nomes do app; sem "conta", vale a escolhida acima. Em "parcelas", o valor é o total da compra.')}<pre>${esc(JSON.stringify([{ data: today(), valor: 85.9, descricao: 'Padaria', conta: accs()[0].name, pote: cats()[0]?.name }, { data: today(), valor: 600, descricao: 'Tênis', conta: (accs('card')[0] || accs()[0]).name, parcelas: 6 }], null, 1))}</pre></details><div id="irows"></div>${err}${save$('Importar', 'id="igo" disabled')}</form>`;
   },
-  restore: () => `<form data-submit="restore">${head('Restaurar cópia')}<label class="file">${icon('doc')}<span id="fname">Escolher a cópia</span><input type="file" id="rfile" accept=".json,application/json"></label>${note('Os itens da cópia substituem os atuais. O que você criou depois dela continua.')}${err}${save$()}</form>`,
+  restore: () => `<form data-submit="restore">${head('Importar cópia')}<label class="file">${icon('doc')}<span id="fname">Escolher o arquivo exportado</span><input type="file" id="rfile" accept=".json,application/json"></label><p class="foot" id="rinfo" role="status"></p>${ready() ? box(sw('rall', 'Apagar o que não está na cópia', false)) + note('Desligado, os itens da cópia substituem os atuais e o que você criou depois continua. Ligado, o app fica igual ao dia da cópia.') : ''}${err}${save$('Importar')}</form>`,
   auto(kind) {
     kind ||= 'need'; cur.plan = kind === 'need' ? E.autoAssign(S, ui.month, today()) : E.assignLike(S, calc, ui.month, kind);
     const l = Object.entries(cur.plan), sum = l.reduce((a, [, v]) => a + v, 0), fr = E.free(calc, ui.month);
@@ -442,6 +498,14 @@ function repeat(t) {
   save(duePatch({ recs }) || { base: { recs } }, 'Agendado'); closeSheet();
 }
 const submit = {
+  guide() {
+    const bad = G.problem(guide); if (bad) return fail(bad);
+    if (guide.step < G.STEPS.length - 1) return guideStep(guide.step + 1);
+    if (Object.values(guide.give).some((x) => x.trim() && !(I.money(x) >= 0))) return fail('Há um valor que não entendi.');
+    if (gSum() > 0 && gSum() > guide.view.money) return fail('Você distribuiu mais do que tem. Diminua algum valor.');
+    const patch = G.finish(guide, guideDocs(), today()); guide = null; ui = { ...ui, tab: 'mes', month: now(), f: '' };
+    save(patch, 'Orçamento montado'); scrollTo(0, 0);
+  },
   say() {
     const t = cur.t; if (!t?.v) return fail('Escreva também o valor, como em "mercado 85".');
     save(txPatch(newId(), t), 'Lançado'); closeSheet();
@@ -542,21 +606,28 @@ const submit = {
     if (!n) return fail('Nenhum lançamento selecionado.');
     save(patch, `${n} lançamentos importados`); closeSheet();
   },
-  async restore() {
-    try {
-      const d = JSON.parse(await $('rfile').files[0].text());
-      if (d.app !== 'alexmoney' || !d.docs?.base?.cats || Object.keys(d.docs).some((k) => !/^(base|m-\d{4}-\d\d)$/.test(k))) throw 0;
-      save(d.docs, 'Cópia restaurada'); closeSheet();
-    } catch { fail('Este arquivo não é uma cópia do Alexmoney.'); }
+  restore() {
+    if (!cur.copy) return fail('Escolha o arquivo que você exportou.');
+    const patch = restorePatch(store.docs(), cur.copy.docs, !!$('rall')?.checked);
+    ui = { ...ui, tab: 'mes', month: now(), card: null }; save(patch, 'Cópia importada'); closeSheet();
   },
 };
 
+async function readCopy(file) {
+  cur.copy = null; $('rinfo').textContent = ''; $('err').textContent = '';
+  try {
+    const d = JSON.parse(await file.text()), isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+    if (d.app !== 'alexmoney' || !isObj(d.docs?.base?.cats) || Object.entries(d.docs).some(([k, x]) => !/^(base|m-\d{4}-\d\d)$/.test(k) || !isObj(x))) throw 0;
+    const live = (o) => Object.values(o || {}).filter(Boolean).length, n = Object.values(d.docs).reduce((a, x) => a + live(x.tx), 0);
+    cur.copy = d; $('rinfo').textContent = `Cópia${/^\d{4}-\d\d-\d\d$/.test(d.date) ? ` de ${dShort(d.date)} de ${d.date.slice(0, 4)}` : ''}: ${live(d.docs.base.accounts)} contas, ${live(d.docs.base.cats)} potes e ${n} lançamentos.`;
+  } catch { fail('Este arquivo não é uma cópia do Alexmoney.'); }
+}
 function readImport(text) {
   const all = I.parseFile(text);
   cur.raw = all.filter((r) => !r.bad); cur.bad = all.length - cur.raw.length; delete cur.flipSet; $('err').textContent = '';
   if (cur.raw.length) return importRows();
   cur.raw = cur.rows = null; $('irows').innerHTML = ''; $('igo').disabled = true; $('igo').textContent = 'Importar';
-  fail(/"app"\s*:\s*"alexmoney"/.test(text) ? 'Isto é uma cópia do Alexmoney. Use "Restaurar cópia".' : cur.bad ? 'Nenhum item tem data e valor que eu consiga ler.' : 'Não encontrei lançamentos. Use um extrato em OFX ou CSV, ou um JSON válido; PDF ainda não funciona.');
+  fail(/"app"\s*:\s*"alexmoney"/.test(text) ? 'Isto é uma cópia do Alexmoney. Use "Importar cópia", em Contas.' : cur.bad ? 'Nenhum item tem data e valor que eu consiga ler.' : 'Não encontrei lançamentos. Use um extrato em OFX ou CSV, ou um JSON válido; PDF ainda não funciona.');
 }
 function importRows() {
   if (!cur?.raw) return;
@@ -602,9 +673,18 @@ const act = {
   icon: (v) => { cur.icon = v; for (const b of document.querySelectorAll('.icons button')) b.setAttribute('aria-pressed', b.dataset.v === v); },
   undo: () => { if (undoPatch) store.commit(undoPatch); undoPatch = null; $('toast').hidden = true; },
   retry: () => store.retry(),
+  guide: () => {
+    guide = S.guide ? structuredClone(S.guide) : G.newGuide(today()); guide.give = {};
+    if (guide.day !== today()) Object.assign(guide, { day: today(), step: Math.min(guide.step, 1) });   // outro dia: os saldos precisam ser revistos
+    guideStep(guide.step);
+  },
+  gback: () => { if (guide.step) guideStep(guide.step - 1); else { guide = null; render(); scrollTo(0, 0); } },
+  gfrom: (v) => { guide.from = v; render(); },
+  gadd: (v) => { const r = G.newRow(v); guide[v].push(r); render(); $(`g-${r.id}`)?.querySelector('input')?.focus(); },
+  gdel: (v, i) => { guide[v].splice(+i, 1); render(); },
   begin: () => { store.commit(starter(today())); },
-  demo: () => { ui = { ...ui, tab: 'mes', month: now(), card: null, f: '' }; store.demo(demo(today())); },
-  leave: () => { ui.tab = 'mes'; ui.card = null; store.exitDemo(); },
+  demo: () => { guide = null; ui = { ...ui, tab: 'mes', month: now(), card: null, f: '' }; store.demo(demo(today())); },
+  leave: () => { guide = null; ui.tab = 'mes'; ui.card = null; store.exitDemo(); },
   kind: (v) => { const t = readTx(); cur.kind = v; t.kind = v; if ((v === 'income' || v === 'transfer') && S.accounts[t.acc]?.type !== 'cash') t.acc = accs('cash')[0]?.id; if (v === 'transfer' && !t.to) t.to = accs('card')[0]?.id; for (const b of $('seg').children) b.setAttribute('aria-pressed', b.dataset.v === v); redraw(t); },
   deltx: () => { if (cur.rec) { save({ base: { recs: { [cur.arg.slice(4)]: null } } }, 'Não repete mais'); return closeSheet(); } save(txPatch(cur.arg, null, S.tx[cur.arg]), 'Apagado'); closeSheet(); },
   fill: (v) => { $('assign').value = plainNum((amt('assign') || 0) + +v); level(); },
@@ -627,7 +707,10 @@ const act = {
   delloan: () => { save({ base: { loans: { [cur.arg]: null }, cats: { [S.loans[cur.arg].cat]: { target: null } } } }, 'Removido; o pote continua'); closeSheet(); },
   async backup() {
     const data = JSON.stringify({ app: 'alexmoney', date: today(), docs: store.docs() }), filename = `alexmoney-${today()}.json`;
-    try { const d = await window.claude?.use?.('downloads'); if (!d) return toast('O download não está disponível nesta tela.'); await d.save({ filename, data }); } catch { toast('A cópia não foi salva.'); }
+    try {
+      const d = await window.claude?.use?.('downloads'); if (d) return void await d.save({ filename, data });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' })); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    } catch { toast('A cópia não foi salva.'); }
   },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (b) act[b.dataset.do]?.(b.dataset.v, b.dataset.a); });
@@ -635,6 +718,12 @@ document.addEventListener('submit', (e) => { e.preventDefault(); submit[e.target
 document.addEventListener('input', (e) => {
   const id = e.target.id;
   if ($('err')) $('err').textContent = '';
+  if (e.target.dataset.g && guide) {
+    const path = e.target.dataset.g.split('.'), last = path.pop(); let o = guide;
+    for (const k of path) o = o[k] ||= {};
+    o[last] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (path[0] === 'give') $('gleft').innerHTML = gLeft();
+  }
   if (id === 'q') { ui.q = e.target.value; $('rows').innerHTML = logRows(); }
   if (id === 'v' || id === 'n' || /^sv\d/.test(id)) txHint();
   if (id === 'say') heard();
@@ -658,6 +747,7 @@ document.addEventListener('change', async (e) => {
   if (id === 'cgroup') $('newg').hidden = el.value !== '+';
   if (id === 'ct') { $('goal').hidden = !el.value; $('goalby').hidden = el.value !== 'by'; $('chelp').textContent = GOAL[el.value] || ''; }
   if (el.type === 'file' && el.files[0]) $('fname').textContent = el.files[0].name;
+  if (id === 'rfile' && el.files[0]) await readCopy(el.files[0]);
   if (id === 'iacc') { delete cur.flipSet; importRows(); }
   if (id === 'iflip') { cur.flipSet = el.checked; importRows(); }
   if (id === 'ifile' && el.files[0]) readImport(I.decode(await el.files[0].arrayBuffer()));
@@ -675,10 +765,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 
 // Uma nova versão recarrega a página: guarda a tela e o formulário em andamento.
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ ui, demo: info.mode === 'demo', sheet: cur && ['tx'].includes(cur.name) && $('v') ? { arg: cur.arg ?? null, t: readTx() } : null }));
+hot?.snapshot?.(() => ({ ui, guide: guide && { ...guide, view: null }, demo: info.mode === 'demo', sheet: cur && ['tx'].includes(cur.name) && $('v') ? { arg: cur.arg ?? null, t: readTx() } : null }));
 const boot = (d) => {
   if (d?.ui) ui = { ...ui, ...d.ui };
   if (d?.demo) store.demo(demo(today())); else store.open();
+  if (d?.guide) { const wait = setInterval(() => { if (S && info.mode !== 'loading') { clearInterval(wait); guide = d.guide; if (guide.step === G.STEPS.length - 1) guide.view = G.preview(guide, guideDocs(), today()); render(); } }, 200); setTimeout(() => clearInterval(wait), 15000); }
   if (d?.sheet) { const wait = setInterval(() => { if (S && ready() && info.mode !== 'loading') { clearInterval(wait); openSheet('tx', d.sheet.arg, d.sheet.t); } }, 200); setTimeout(() => clearInterval(wait), 15000); }
 };
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);
