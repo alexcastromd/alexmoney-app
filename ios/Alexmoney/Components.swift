@@ -226,6 +226,7 @@ struct TxRow: View {
         if tx.kind == .transfer { p.append("para \(model.accountName(tx.to))") }
         if tx.isPurchase { p.append(tx.isSplit ? "\(tx.split!.count) potes" : model.potName(tx.cat)) }
         if tx.n > 1 { p.append("\(tx.n)x") }
+        if !tx.note.isEmpty { p.append(tx.note) }
         return p.joined(separator: ", ")
     }
 

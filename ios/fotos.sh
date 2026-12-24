@@ -45,7 +45,7 @@ foto() {
 falhou=0
 ligar || exit 1
 foto inicio "" 20       # a primeira abertura é mais lenta
-for t in mes movimentos contas analise fatura pote distribuir lancar; do foto "$t" "$t"; done
+for t in mes movimentos contas analise fatura editar pote distribuir lancar; do foto "$t" "$t"; done
 cor=dark; limite 30 xcrun simctl ui "$phone" appearance dark
 foto mes-escuro mes
 foto pote-escuro pote

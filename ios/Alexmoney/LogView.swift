@@ -60,7 +60,7 @@ struct LogView: View {
             }
             if q.isEmpty { return true }
             let pots = ([t.cat] + (t.split ?? []).map(\.cat)).compactMap { $0 }.map(model.potName)
-            return Importer.plain(([t.desc, plainNum(abs(t.v)), num(abs(t.v))] + pots).joined(separator: " ")).contains(q)
+            return Importer.plain(([t.desc, t.note, plainNum(abs(t.v)), num(abs(t.v))] + pots).joined(separator: " ")).contains(q)
         }
     }
 

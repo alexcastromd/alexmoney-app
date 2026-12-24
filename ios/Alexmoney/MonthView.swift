@@ -7,18 +7,24 @@ struct MonthView: View {
     @State private var path: [String] = []
     @State private var sheet: Sheet?
     @State private var filter = Filter.all
+    @State private var quick: QuickEdit?
 
     enum Filter: String, CaseIterable { case all = "Todos", need = "Falta", has = "Sobra" }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if model.activeAccounts.isEmpty { firstAccounts } else { month }
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if model.activeAccounts.isEmpty { firstAccounts } else { month }
+                    }
+                    .padding(.bottom, 24)
                 }
-                .padding(.bottom, 24)
+                .onChange(of: quick?.key) { _, key in if let key { withAnimation { scroll.scrollTo(key, anchor: .center) } } }
             }
             .background(Color.page)
+            .safeAreaInset(edge: .bottom, spacing: 0) { pad }
+            .toolbarVisibility(quick == nil ? .automatic : .hidden, for: .tabBar)
             .navigationTitle(monthLong(model.month).capitalizedFirst)
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
@@ -38,9 +44,38 @@ struct MonthView: View {
             }
         }
         .sheets($sheet)
+        // Sair da tabela por qualquer caminho guarda o que foi digitado.
+        .onChange(of: path) { finish() }
+        .onChange(of: sheet) { finish() }
+        .onChange(of: model.month) { finish() }
+        .onChange(of: model.section) { finish() }
         #if DEBUG
-        .onAppear { if UserDefaults.standard.string(forKey: "tela") == "fatura" { path = ["c1"] } }
+        .onAppear {
+            switch UserDefaults.standard.string(forKey: "tela") {
+            case "fatura": path = ["c1"]
+            case "editar": quick = QuickEdit(key: "mer", month: model.month, text: "100+50")
+            default: break
+            }
+        }
         #endif
+    }
+
+    @ViewBuilder private var pad: some View {
+        if let q = quick {
+            AmountPad(edit: Binding { quick ?? q } set: { if quick != nil { quick = $0 } }, done: finish) { finish(); sheet = $0 }
+                .transition(.move(edge: .bottom))
+        }
+    }
+    private func finish() {
+        guard let q = quick else { return }
+        withAnimation(.snappy) { quick = nil }
+        model.toastBottom = 72
+        q.save(in: model)
+    }
+    private func edit(_ key: String) {
+        if quick?.key == key { return finish() }
+        quick?.save(in: model)
+        withAnimation(.snappy) { quick = QuickEdit(key: key, month: model.month) }
     }
 
     @ViewBuilder private var firstAccounts: some View {
@@ -81,6 +116,7 @@ struct MonthView: View {
             }
             .padding(.top, 20)
         }
+        overview.padding(.top, 24)
         potsHeader.padding(.horizontal, 20).padding(.top, 32)
         let groups = potGroups
         ForEach(groups, id: \.name) { group($0) }
@@ -108,6 +144,44 @@ struct MonthView: View {
             Text(free < 0 ? "Distribuído a mais" : "Livre para distribuir").font(.subheadline)
             Money(value: free)
         }
+        .accessibilityElement(children: .combine)
+    }
+
+    // ---------- resumo ----------
+    @ViewBuilder private var overview: some View {
+        let s = model.summary
+        Card {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: size.isAccessibilitySize ? 2 : 4), spacing: 12) {
+                figure("Metas", s.goals)
+                Button { withAnimation { filter = filter == .need ? .all : .need } } label: { figure("Falta", s.missing, color: s.missing > 0 ? .miss : .primary) }
+                    .buttonStyle(.plain).accessibilityHint("Mostra só os potes em que falta dinheiro")
+                figure("Distribuído", s.assigned)
+                figure("Gasto", s.spent)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 8)
+        }
+        if !s.ahead.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    Text("Já distribuído em").font(.subheadline).foregroundStyle(Color.soft)
+                    ForEach(s.ahead) { a in
+                        Button { withAnimation { model.month = a.key } } label: {
+                            Text("\(monthShort(a.key)): \(num(a.value))").font(.subheadline.weight(.semibold)).monospacedDigit()
+                                .padding(.horizontal, 14).frame(minHeight: 44).background(Color.act.opacity(0.1), in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden).contentMargins(.horizontal, 20, for: .scrollContent).padding(.top, 12)
+        }
+    }
+    private func figure(_ name: String, _ value: Int, color: Color = .primary) -> some View {
+        VStack(spacing: 2) {
+            Text(name).font(.caption).foregroundStyle(Color.soft)
+            Text(num(value)).font(.subheadline.weight(.bold)).monospacedDigit().foregroundStyle(color)
+        }
+        .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 
@@ -151,14 +225,17 @@ struct MonthView: View {
             .padding(.horizontal, 36).padding(.top, 24).padding(.bottom, 8)
         Card {
             ForEach(g.pots) { p in
-                Button { sheet = .pot(p.id) } label: { PotRow(pot: p) }
-                    .buttonStyle(.plain)
+                Button { edit(p.id) } label: { PotRow(pot: p) }
+                    .buttonStyle(.plain).id(p.id)
+                    .background(quick?.key == p.id ? Color.act.opacity(0.12) : .clear)
+                    .accessibilityHint("Abre o teclado para distribuir")
                     .contextMenu { actions(p, g) }
             }
         }
     }
 
     @ViewBuilder private func actions(_ p: Pot, _ g: (name: String, pots: [Pot])) -> some View {
+        Button("Abrir pote", systemImage: "drop") { sheet = .pot(p.id) }
         Button("Editar pote", systemImage: "pencil") { sheet = .editPot(p.id) }
         if filter == .all, let i = g.pots.firstIndex(where: { $0.id == p.id }) {
             if i > 0 { Button("Subir", systemImage: "arrow.up") { move(p, g.name, before: g.pots[i - 1].id) } }

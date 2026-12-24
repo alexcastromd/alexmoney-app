@@ -12,12 +12,15 @@ final class AppModel {
     private(set) var calc = Calc()
     private(set) var cards: [CardStatus] = []          // todos, inclusive encerrados
     private(set) var coming: [String: Int] = [:]
+    private(set) var summary = MonthSummary()
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
     /// O arquivo existe mas não pôde ser lido: nada é gravado por cima dele.
     private(set) var unreadable = false
     private(set) var saveError: String?
     var toast: Toast?
+    /// Distância do aviso até a borda de baixo: sobe quando o teclado de valores está aberto.
+    var toastBottom = 72.0
     var section = Section.month
     var logFilter = LogFilter.all
     var month: String { didSet { if month != oldValue { recalc() } } }
@@ -40,6 +43,11 @@ final class AppModel {
     func envelope(_ key: String) -> Envelope { calc.envelope(month, key) }
     func card(_ id: String) -> CardStatus? { cards.first { $0.id == id } }
     func need(_ p: Pot) -> Need { Engine.targetNeed(p, calc, month, current: now, coming: coming[p.id] ?? 0) }
+    /// Quanto falta em um pote ou fatura neste mês.
+    func lack(_ key: String) -> Int {
+        if let c = cardId(key) { return month == now ? card(c)?.bare ?? 0 : 0 }
+        return budget.cats[key].map { need($0).need } ?? 0
+    }
     func accountName(_ id: String?) -> String { id.flatMap { budget.accounts[$0]?.name } ?? "Conta removida" }
     func potName(_ id: String?) -> String {
         guard let id, id != noCategory else { return "Sem pote" }
@@ -79,6 +87,7 @@ final class AppModel {
         calc = Engine.compute(budget, until: max(month, Dates.add(now, 12)))
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
         coming = Engine.upcoming(budget, month, today: today)
+        summary = Engine.summary(budget, calc, month, today: today)
     }
 
     // ---------- disco ----------

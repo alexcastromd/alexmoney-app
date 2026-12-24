@@ -74,7 +74,7 @@ private struct ToastView: View {
                 }
                 .font(.subheadline).padding(.horizontal, 18).frame(minHeight: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .padding(.bottom, 72)
+                .padding(.bottom, model.toastBottom)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: t.id) {
                     AccessibilityNotification.Announcement(t.text).post()
@@ -173,7 +173,7 @@ enum Sheet: Identifiable, Hashable {
     case newTx(Draft?)
     case tx(String), recurring(String)
     case pay(String), interest(String)
-    case pot(String), editPot(String?)
+    case pot(String), editPot(String?), move(String)
     case account(String), newAccount(AccountType)
     case loan(String?)
     case reconcile(String), checkInvoice(String), refinance(String)
@@ -203,6 +203,7 @@ struct SheetContent: View {
         case .interest(let c): TxForm(mode: .interest(c))
         case .pot(let k): PotSheet(key: k)
         case .editPot(let id): PotForm(id: id)
+        case .move(let k): MoveSheet(key: k)
         case .account(let id): AccountForm(id: id, type: .cash)
         case .newAccount(let t): AccountForm(id: nil, type: t)
         case .loan(let id): LoanForm(id: id)

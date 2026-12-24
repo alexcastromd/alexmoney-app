@@ -93,7 +93,7 @@ export function compute(state, until) {
     const { lines: ls = [], txs: ts = [] } = by[m] || {};
     const assigned = state.assigned?.[m] || {};
     const cats = {};
-    const cat = (id) => (cats[id] ||= { carry: carry[id] || 0, assigned: 0, inflow: 0, cashOut: 0, cardOut: {}, avail: 0, overCash: 0, overCard: 0 });
+    const cat = (id) => (cats[id] ||= { carry: carry[id] || 0, assigned: 0, inflow: 0, cashOut: 0, cardOut: {}, cardMiss: {}, avail: 0, overCash: 0, overCard: 0 });
     for (const id of Object.keys(carry)) cat(id);
     for (const c of cards) cat(cardKey(c));
     let income = 0, earned = 0, totalAssigned = 0;
@@ -132,7 +132,7 @@ export function compute(state, until) {
       let gap = c.overCard;
       for (const acc of Object.keys(c.cardOut).reverse()) {   // o cartão usado por último fica descoberto primeiro
         const miss = Math.min(gap, Math.max(0, c.cardOut[acc]));
-        gap -= miss;
+        gap -= miss; c.cardMiss[acc] = miss;
         funded[acc] = (funded[acc] || 0) + c.cardOut[acc] - miss;
       }
     }
@@ -183,6 +183,7 @@ export function shortfall(calc, m) {
 
 // ---------- metas ----------
 // Devolve { need, due, ask, used } para o mês. need = quanto ainda falta distribuir neste mês;
+// ask = quanto a meta pede no mês, já tendo recebido ou não;
 // used = quanto já saiu do pote no período de uma meta com data (pode ter sido para outra coisa).
 // Em mês futuro (depois de `current`), a sobra de agora não conta: ela ainda pode ser gasta.
 // `coming`: gastos agendados que ainda vão cair neste mês.
@@ -190,12 +191,12 @@ export function targetNeed(cat, calc, m, current = m, coming = 0) {
   const t = cat.snooze === m ? null : cat.target, row = calc.months[m]?.cats[cat.id];
   const assigned = row?.assigned || 0, carry = row?.carry || 0;
   const over = Math.max(0, coming - (row?.avail || 0));
-  if (!t || m < (t.since || m)) return { need: over };
+  if (!t || m < (t.since || m)) return { need: over, ask: 0 };
   let need = 0, due = null, ask = t.v, used = 0;
   if (t.t === 'month') need = t.v - assigned;
-  else if (t.t === 'refill') need = t.v - (m > current ? 0 : carry) - assigned;
+  else if (t.t === 'refill') { ask = Math.max(0, t.v - (m > current ? 0 : carry)); need = ask - assigned; }
   else if (t.t === 'by') {
-    due = t.by;
+    due = t.by; ask = 0;
     if (t.rep) while (due < m) due = addM(due, t.rep);
     if (due >= m) {
       // Conta o que foi distribuído no período, não o saldo: pagar o IPVA em 3 vezes não reabre a meta.
@@ -210,6 +211,23 @@ export function targetNeed(cat, calc, m, current = m, coming = 0) {
     }
   }
   return { need: Math.max(0, need, over), due, ask, used: t.bal ? 0 : Math.max(0, used) };
+}
+
+// Resumo do mês: total das metas, o que falta (igual ao que Distribuir daria com dinheiro de sobra),
+// distribuído, gasto e o que já foi distribuído nos meses seguintes.
+export function summary(state, calc, m, today) {
+  const row = calc.months[m], cats = row?.cats || {}, soon = upcoming(state, m, today), shown = catList(state).filter((c) => !c.hidden);
+  let goals = 0, missing = 0, spent = 0; const miss = {}, ahead = [];
+  for (const c of shown) {
+    const n = targetNeed(c, calc, m, monthOf(today), soon[c.id]);
+    goals += n.ask; missing += n.need;
+    for (const [acc, v] of Object.entries(cats[c.id]?.cardMiss || {})) miss[acc] = (miss[acc] || 0) + v;
+  }
+  // Cobrir o pote já separa o dinheiro da fatura: esse pedaço não conta duas vezes.
+  if (m === monthOf(today)) for (const a of accList(state)) if (a.type === 'card' && !a.archived) missing += Math.max(0, cardStatus(state, calc, a.id, today).bare - (miss[a.id] || 0));
+  for (const [id, c] of Object.entries(cats)) if (!id.startsWith('card:')) spent += c.spent || 0;
+  for (let k = addM(m, 1); k <= calc.until; k = addM(k, 1)) if (calc.months[k].assigned) ahead.push({ m: k, v: calc.months[k].assigned });
+  return { goals, missing, assigned: row?.assigned || 0, spent, ahead };
 }
 
 // ---------- faturas ----------

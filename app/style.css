@@ -80,6 +80,13 @@ h2>span:not(.sums){font:600 14px Figtree;color:var(--soft)}
 .pill{font-weight:700}.pill.has{color:var(--good)}.pill.zero{color:var(--soft);font-weight:500}
 .pill.cash,.pill.credit{background:var(--missbg);color:var(--miss);border-radius:8px;padding:2px 5px;margin-right:-5px}
 
+.quick{grid-column:1/-1;display:flex;gap:8px;padding:2px 0 8px 12px}
+.quick button{flex:1;min-height:44px;border-radius:12px;background:var(--fill);color:var(--act);font-size:14px;font-weight:700}.quick button:first-child{flex:2}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);background:var(--card);border-radius:14px;margin:2px 0 6px;padding:2px 0}
+.stats>*{text-align:center;font-size:12px;font-weight:500;color:var(--soft);min-height:48px;padding:7px 2px}.stats>*+*{border-left:1px solid var(--line)}
+.stats b{display:block;font-size:14px;font-weight:700;color:var(--ink);letter-spacing:-.02em}.stats button{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line)}
+.ahead{align-items:center;font-size:13px;color:var(--soft)}.ahead span{flex:none}.ahead button{color:var(--ink);font-size:13px}
+
 .n{display:inline-block;min-width:19px;margin-left:3px;border-radius:9px;background:var(--missbg);color:var(--miss);font-size:12px;text-align:center}
 
 /* linhas simples */

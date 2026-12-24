@@ -64,6 +64,7 @@ Cada cartão tem um pote de pagamento.
 - **Compra dividida:** cada parte vai para o seu pote e tem as suas parcelas. As partes precisam somar o total.
 - **Agendados:** entram quando a data chega e o app é aberto. Podem se repetir ou entrar uma vez só. O identificador é fixo por data, então dois aparelhos não duplicam. Dia 31 vira o último dia nos meses curtos. Um gasto que ainda vai cair no mês conta no que falta para o pote.
 - **Distribuir:** "O que falta" nunca passa do dinheiro livre. As opções por mês passado, gasto ou média podem passar, e a tela avisa.
+- **Resumo do mês:** "Metas" soma o que cada meta pede no mês, já recebido ou não. "Falta" é o que "Distribuir" daria com dinheiro de sobra: metas, estouros e dívida dos cartões, sem contar duas vezes a compra no cartão que o pote ainda não cobriu.
 - **Adiar meta:** a meta não pede dinheiro naquele mês; estouros e agendados continuam pedindo.
 - **Conferência:** o saldo conferido soma só o que foi marcado como visto no banco. Se houver diferença, o app cria um ajuste.
 - **Idade do dinheiro:** média das 10 últimas saídas das contas, usando primeiro o dinheiro que entrou primeiro.

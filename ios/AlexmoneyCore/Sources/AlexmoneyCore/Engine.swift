@@ -22,7 +22,8 @@ public struct Line: Identifiable, Sendable {
 }
 
 public struct Envelope: Sendable {
-    public struct CardOut: Sendable { public var acc: String; public var v: Int }
+    /// `miss`: parte da compra que o pote não cobriu.
+    public struct CardOut: Sendable { public var acc: String; public var v: Int; public var miss = 0 }
     public var carry = 0, assigned = 0, inflow = 0, cashOut = 0
     public var cardOut: [CardOut] = []
     public var spent = 0, avail = 0, overCash = 0, overCard = 0
@@ -44,6 +45,13 @@ public struct Calc: Sendable {
     public func envelope(_ m: String, _ key: String) -> Envelope { months[m]?.cats[key] ?? Envelope() }
 }
 
+/// Resumo do mês. `missing` é o que Distribuir daria com dinheiro de sobra.
+public struct MonthSummary: Sendable { public var goals = 0, missing = 0, assigned = 0, spent = 0
+    /// O que já foi distribuído nos meses seguintes.
+    public var ahead: [Allocation] = []
+}
+
+/// `need`: quanto ainda falta distribuir. `ask`: quanto a meta pede no mês, já tendo recebido ou não.
 public struct Need: Sendable { public var need: Int; public var due: String?; public var ask: Int
     /// Quanto já saiu do pote no período de uma meta com data (pode ter sido para outra coisa).
     public var used = 0
@@ -190,9 +198,9 @@ public enum Engine {
                 c.overCard = min(max(0, -c.avail), c.cardOut.reduce(0) { $0 + max(0, $1.v) })
                 c.overCash = max(0, -c.avail) - c.overCard
                 var gap = c.overCard
-                for o in c.cardOut.reversed() {          // o cartão usado por último fica descoberto primeiro
-                    let miss = min(gap, max(0, o.v))
-                    gap -= miss
+                for i in c.cardOut.indices.reversed() {  // o cartão usado por último fica descoberto primeiro
+                    let o = c.cardOut[i], miss = min(gap, max(0, o.v))
+                    gap -= miss; c.cardOut[i].miss = miss
                     funded[o.acc, default: 0] += o.v - miss
                 }
                 cats[id] = c
@@ -253,8 +261,10 @@ public enum Engine {
         var need = 0, due: String?, ask = t.v, used = 0
         switch t.t {
         case .month: need = t.v - row.assigned
-        case .refill: need = t.v - (m > current ? 0 : row.carry) - row.assigned
+        case .refill:
+            ask = max(0, t.v - (m > current ? 0 : row.carry)); need = ask - row.assigned
         case .by:
+            ask = 0
             guard var d = t.by else { break }
             if let rep = t.rep, rep > 0 { while d < m { d = Dates.add(d, rep) } }
             due = d
@@ -272,6 +282,29 @@ public enum Engine {
             }
         }
         return Need(need: max(0, need, over), due: due, ask: ask, used: t.bal ? 0 : max(0, used))
+    }
+
+    /// Total das metas, o que falta, distribuído, gasto e o que já foi distribuído nos meses seguintes.
+    public static func summary(_ b: Budget, _ calc: Calc, _ m: String, today: String) -> MonthSummary {
+        let now = Dates.month(today), soon = upcoming(b, m, today: today)
+        var r = MonthSummary(), miss: [String: Int] = [:]
+        for c in b.catList where !c.hidden {
+            let n = targetNeed(c, calc, m, current: now, coming: soon[c.id] ?? 0)
+            r.goals += n.ask; r.missing += n.need
+            for o in calc.envelope(m, c.id).cardOut { miss[o.acc, default: 0] += o.miss }
+        }
+        // Cobrir o pote já separa o dinheiro da fatura: esse pedaço não conta duas vezes.
+        if m == now {
+            for a in b.accountList where a.isCard && !a.archived { r.missing += max(0, (cardStatus(b, calc, a.id, today: today)?.bare ?? 0) - (miss[a.id] ?? 0)) }
+        }
+        for (id, c) in calc.months[m]?.cats ?? [:] where cardId(id) == nil { r.spent += c.spent }
+        r.assigned = calc.months[m]?.assigned ?? 0
+        var k = Dates.add(m, 1)
+        while k <= calc.until {
+            if let v = calc.months[k]?.assigned, v != 0 { r.ahead.append(Allocation(k, v)) }
+            k = Dates.add(k, 1)
+        }
+        return r
     }
 
     // ---------- faturas ----------

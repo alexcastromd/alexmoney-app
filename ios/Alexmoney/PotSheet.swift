@@ -143,6 +143,56 @@ private struct PotEditor: View {
     }
 }
 
+// ---------- mover ----------
+/// Passa dinheiro de um pote para outro. Se o pote está no vermelho, já vem pronto para cobrir.
+struct MoveSheet: View {
+    @Environment(AppModel.self) private var model
+    var key: String
+    var body: some View {
+        let avail = model.envelope(key).avail
+        if avail < 0 { MoveForm(value: -avail, from: Engine.coverSource(model.budget, model.calc, model.month, key)?.id ?? "", to: key) }
+        else { MoveForm(value: 0, from: key, to: "") }
+    }
+}
+
+private struct MoveForm: View {
+    @Environment(AppModel.self) private var model
+    @State private var value: Int
+    @State private var from: String
+    @State private var to: String
+
+    init(value: Int, from: String, to: String) {
+        self.value = value
+        self.from = from
+        self.to = to
+    }
+
+    var body: some View {
+        FormSheet(title: "Mover dinheiro", confirm: "Mover", enabled: value > 0 && !from.isEmpty && !to.isEmpty, action: move) {
+            Section { AmountField(title: "Valor", value: $value, large: true) }
+            Section {
+                picker("De", $from)
+                picker("Para", $to)
+            }
+        }
+    }
+
+    private func picker(_ title: String, _ selection: Binding<String>) -> some View {
+        Picker(title, selection: selection) {
+            Text("Escolha").tag("")
+            ForEach(model.pots) { p in Text("\(p.name) (\(num(model.envelope(p.id).avail)))").tag(p.id) }
+            ForEach(model.activeCards) { c in Text("Fatura \(c.card.name) (\(num(model.envelope(cardKey(c.id)).avail)))").tag(cardKey(c.id)) }
+        }
+    }
+
+    private func move() throws {
+        let avail = max(0, model.envelope(from).avail)
+        if from == to { throw Invalid("Escolha dois potes diferentes.") }
+        if value > avail { throw Invalid("\(model.potName(from)) só tem \(reais(avail)).") }
+        model.change("Movido") { $0.add([Allocation(from, -value), Allocation(to, value)], in: model.month) }
+    }
+}
+
 // ---------- criar e editar ----------
 struct PotForm: View {
     @Environment(AppModel.self) private var model

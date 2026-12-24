@@ -179,7 +179,7 @@ private struct TxEditor: View {
                 if fixed { Text("\(TxRow.title(t.kind)) de \(model.accountName(t.acc))") }
             }
             if fixed {
-                Section { DateRow(title: "Data", date: $t.date); Toggle("Valor negativo", isOn: $negative) }
+                Section { DateRow(title: "Data", date: $t.date); Toggle("Valor negativo", isOn: $negative); TextRow(title: "Observação", text: $t.note) }
             } else {
                 main
                 if t.isPurchase && t.split != nil { splitting }
@@ -190,6 +190,10 @@ private struct TxEditor: View {
                         if rec == nil { Text("Não repete").tag(Frequency?.none) } else { Text("Uma vez").tag(Frequency?.some(.once)) }
                         Text("Toda semana").tag(Frequency?.some(.week)); Text("Todo mês").tag(Frequency?.some(.month)); Text("Todo ano").tag(Frequency?.some(.year))
                     }
+                }
+                Section {
+                    TextRow(title: "Observação", text: $t.note)
+                    if rec == nil { Toggle("Conferido com o banco", isOn: $t.clr) }
                 }
             }
             if !isNew && rec == nil && initial.kind == .expense {

@@ -55,7 +55,7 @@ function toast(msg, undo) {
   $('toast').innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-do="undo">Desfazer</button>' : ''}`;
   $('toast').hidden = false; toastTimer = setTimeout(() => ($('toast').hidden = true), 7000);
 }
-const TX = { kind: 'expense', acc: null, to: null, cat: null, v: 0, date: null, desc: '', n: 1, first: 1, inv: null, ref: null, tax: 0, taxCat: null, split: null, clr: false };
+const TX = { kind: 'expense', acc: null, to: null, cat: null, v: 0, date: null, desc: '', n: 1, first: 1, inv: null, ref: null, tax: 0, taxCat: null, split: null, clr: false, note: '' };
 function txPatch(id, tx, old) {
   const p = {};
   if (old && (!tx || E.monthOf(old.date) !== E.monthOf(tx.date))) p['m-' + E.monthOf(old.date)] = { tx: { [id]: null } };
@@ -139,10 +139,20 @@ function subText(c, m) {
   if (c.target && c.snooze === m) return 'Meta adiada';
   return c.target ? 'Meta cumprida' : '';
 }
+// Quanto falta em um pote ou fatura neste mês.
+function lackOf(key) {
+  if (!key.startsWith('card:')) return S.cats[key] ? needOf({ ...S.cats[key], id: key }, ui.month).need : 0;
+  return ui.month === now() ? E.cardStatus(S, calc, key.slice(5), today()).bare : 0;
+}
+// Atalhos embaixo do pote que está sendo digitado.
+function quick(key) {
+  const need = lackOf(key);
+  return `<div class="quick"><button type="button" data-do="qfill" data-v="${esc(key)}" ${need ? '' : 'disabled'}>${need ? `Completar com ${num(need)}` : 'Nada a completar'}</button><button type="button" data-do="sheet" data-v="move" data-a="${esc(key)}">Mover</button></div>`;
+}
 // Uma linha da tabela: o fundo é o nível do pote; o distribuído se edita aqui mesmo.
 function line(key, name, sub, cells, pct, go) {
   const a = calc.months[ui.month]?.cats[key]?.assigned || 0;
-  return `<li class="pot" style="--c:${tint(key)}"><i class="lvl" style="width:${Math.max(0, Math.min(100, pct))}%"></i><button class="who" data-do="${go[0]}" data-v="${go[1]}">${seal(key)}<span class="name">${name}<small>${sub}</small></span></button><span class="cell"><input id="a-${esc(key)}" data-assign="${esc(key)}" aria-label="Distribuído em ${name}" inputmode="text" enterkeyhint="next" autocomplete="off" value="${a ? num(a) : ''}" placeholder="0"></span><button class="cell" tabindex="-1" data-do="${go[0]}" data-v="${go[1]}">${cells[0]}</button><button class="cell" tabindex="-1" data-do="env" data-v="${esc(key)}">${cells[1]}</button></li>`;
+  return `<li class="pot" data-key="${esc(key)}" style="--c:${tint(key)}"><i class="lvl" style="width:${Math.max(0, Math.min(100, pct))}%"></i><button class="who" data-do="${go[0]}" data-v="${go[1]}">${seal(key)}<span class="name">${name}<small>${sub}</small></span></button><span class="cell"><input id="a-${esc(key)}" data-assign="${esc(key)}" aria-label="Distribuído em ${name}" inputmode="text" enterkeyhint="next" autocomplete="off" value="${a ? num(a) : ''}" placeholder="0"></span><button class="cell" tabindex="-1" data-do="${go[0]}" data-v="${go[1]}">${cells[0]}</button><button class="cell" tabindex="-1" data-do="env" data-v="${esc(key)}">${cells[1]}</button>${ui.quick === key ? quick(key) : ''}</li>`;
 }
 function mes() {
   const m = ui.month, r = calc.months[m]?.cats || {}, fr = E.free(calc, m), cards = accs('card');
@@ -160,6 +170,8 @@ function mes() {
     const x = r[c.id] || {}, full = Math.max(c.target?.v || 0, (x.carry || 0) + (x.assigned || 0) + (x.inflow || 0));
     return { need: needOf(c, m).need, over: x.avail < 0, has: x.avail > 0, html: line(c.id, esc(c.name), subText(c, m), [num(x.spent || 0), pill(x)], full ? ((x.avail || 0) / full) * 100 : 0, ['env', c.id]) };
   };
+  const sm = E.summary(S, calc, m, today());
+  const stats = `<div class="stats"><p>Metas<b>${num(sm.goals)}</b></p><button data-do="filter" data-v="need">Falta<b class="${sm.missing ? 'miss' : ''}">${num(sm.missing)}</b></button><p>Distribuído<b>${num(sm.assigned)}</b></p><p>Gasto<b>${num(sm.spent)}</b></p></div>${sm.ahead.length ? `<div class="chips ahead"><span>Já distribuído em</span>${sm.ahead.map((x) => `<button data-do="month" data-v="${x.m}">${mShort(x.m)} <b>${num(x.v)}</b></button>`).join('')}</div>` : ''}`;
   const keep = (l) => l.filter((x) => !ui.f || (ui.f === 'need' ? x.need > 0 : ui.f === 'over' ? x.over : x.has)).map((x) => x.html).join('');
   const names = [...(S.groups || [])];
   for (const c of E.catList(S)) if (!names.includes(c.group)) names.push(c.group);
@@ -169,7 +181,7 @@ function mes() {
   return band(`${pivot()}${horizon(m, lists, 'month')}
 <div class="free ${fr < 0 ? 'neg' : ''}"><div><p>${fr < 0 ? 'Distribuído a mais em' : 'Livre em'} ${mLong(m)}</p>${big(fr)}<p class="sm">${due ? `Faturas do mês: ${fmt(due)}` : 'Nenhuma fatura neste mês'}</p></div><button class="pour" data-do="sheet" data-v="auto">Distribuir</button></div>`, pct)
     + `<div class="page">${loose ? `<button class="alert" data-do="nocat">${icon('warn')}<span>${loose === 1 ? '1 lançamento sem pote' : `${loose} lançamentos sem pote`}</span><b>Escolher</b></button>` : ''}${hole ? `<p class="alert">${icon('warn')}<span>Cubra os estouros: sem isso, faltam ${fmt(hole)} em ${mLong(E.addM(m, 1))}</span></p>` : ''}
-<div class="chips">${FILTERS.map(([k, t]) => `<button data-do="filter" data-v="${k}" aria-pressed="${(ui.f || '') === k}">${t}${k === 'over' && over.length ? ` <b class="n">${over.length}</b>` : ''}</button>`).join('')}</div>
+${stats}<div class="chips">${FILTERS.map(([k, t]) => `<button data-do="filter" data-v="${k}" aria-pressed="${(ui.f || '') === k}">${t}${k === 'over' && over.length ? ` <b class="n">${over.length}</b>` : ''}</button>`).join('')}</div>
 <div class="cols" aria-hidden="true"><span>Distribuído</span><span>Gasto</span><span>Disponível</span></div>
 ${body || '<p class="none">Nenhum pote neste filtro</p>'}<button class="ghost" data-do="sheet" data-v="cat">Novo pote</button></div>`;
 }
@@ -193,14 +205,14 @@ const KTILE = { start: ['bank', 'gray'], adjust: ['check', 'gray'], income: ['do
 function txRow(t, o = {}) {
   const card = S.accounts[t.acc]?.type === 'card', parts = t.split?.length;
   const v = o.v ?? (t.kind === 'expense' || t.kind === 'transfer' || (card && (t.kind === 'start' || t.kind === 'adjust')) ? -t.v : t.v);
-  const sub = o.sub ?? [S.accounts[t.acc]?.name, t.kind === 'transfer' ? 'para ' + S.accounts[t.to]?.name : KIND[t.kind] ? '' : parts ? `${parts} potes` : catName(t.cat), t.n > 1 ? `${t.n}x` : ''].filter(Boolean).join(', ');
+  const sub = o.sub ?? [S.accounts[t.acc]?.name, t.kind === 'transfer' ? 'para ' + S.accounts[t.to]?.name : KIND[t.kind] ? '' : parts ? `${parts} potes` : catName(t.cat), t.n > 1 ? `${t.n}x` : '', t.note].filter(Boolean).join(', ');
   const main2 = row({ ic: KTILE[t.kind] ? mark(...KTILE[t.kind]) : seal(o.cat || (parts ? t.split[0].cat : t.cat) || E.NONE), name: esc(t.desc || KIND[t.kind] || catName(t.cat)), sub: esc(sub), val: `<span class="${t.kind === 'income' ? 'good' : ''}">${t.kind === 'income' ? '+' : ''}${num(v)}</span>`, attr: `data-do="sheet" data-v="tx" data-a="${t.id}"` });
   return o.clr ? main2.replace('</li>', `<button class="clr" data-do="clr" data-v="${t.id}" aria-pressed="${!!t.clr}" aria-label="Conferido com o banco">${icon('check')}</button></li>`).replace('<li>', '<li class="two">') : main2;
 }
 function logRows() {
   const q = I.plain(ui.q);
   const l = E.txList(S).reverse().filter((t) => (!ui.acc || (ui.acc === '_' ? E.noPot(t) : t.acc === ui.acc || t.to === ui.acc))
-    && (!q || I.plain([t.desc, catName(t.cat), ...(t.split || []).map((x) => catName(x.cat)), plainNum(t.v)].join(' ')).includes(q)));
+    && (!q || I.plain([t.desc, t.note, catName(t.cat), ...(t.split || []).map((x) => catName(x.cat)), plainNum(t.v)].join(' ')).includes(q)));
   const days = {};
   for (const t of l.slice(0, 200)) (days[t.date] ||= []).push(t);
   let mm = '';
@@ -302,6 +314,11 @@ ${cat?.note ? `<h3>Anotação</h3><p class="memo">${esc(cat.note)}</p>` : ''}
 ${acts.length ? `<h3>Gastos do mês</h3><ul class="lines">${acts.map((l) => txRow(l.tx, { v: -l.out, cat: key, sub: `${dShort(l.date)}, ${S.accounts[l.acc]?.name}${l.n > 1 ? `, parcela ${l.k} de ${l.n}` : ''}` })).join('')}</ul>` : ''}
 ${cat ? `<div class="tools">${cat.target ? `<button type="button" data-do="snooze">${icon('left')}${cat.snooze === m ? 'Retomar meta' : 'Adiar meta'}</button>` : ''}<button type="button" data-do="up">${icon('up')}Subir</button><button type="button" data-do="editcat">${icon('tag')}Editar pote</button></div>` : ''}${save$()}</form>`;
   },
+  move(key) {
+    const c = calc.months[ui.month]?.cats[key], av = c?.avail || 0, src = av < 0 ? E.coverSource(S, calc, ui.month, key) : null;
+    const l = [...cats().map((x) => ({ id: x.id, name: x.name })), ...accs('card').map((a) => ({ id: E.cardKey(a.id), name: 'Fatura ' + a.name }))].map((x) => ({ ...x, name: `${x.name} (${num(calc.months[ui.month]?.cats[x.id]?.avail || 0)})` }));
+    return `<form data-submit="move">${head('Mover dinheiro')}${cash$('mv', 'Valor', av < 0 ? -av : 0, true)}${box(pick('mvfrom', 'De', '<option value="">Escolha</option>' + options(l, av < 0 ? src?.id : key)), pick('mvto', 'Para', '<option value="">Escolha</option>' + options(l, av < 0 ? key : '')))}${err}${save$('Mover')}</form>`;
+  },
   cat(id) {
     const c = S.cats[id] || { name: '', group: S.groups?.[0] || 'Geral', words: '' }, t = c.target || { t: '', v: 0, by: E.addM(now(), 6), rep: null };
     const groups = [...new Set([...(S.groups || []), ...E.catList(S).map((x) => x.group)])], ic = catIcon(id, c);
@@ -363,7 +380,8 @@ function txFields(t) {
   const cashAcc = all.filter((a) => a.type === 'cash'), buying = k === 'expense' || k === 'refund';
   let h = cash$('v', k === 'expense' && t.n > 1 ? 'Valor total da compra' : 'Valor', Math.abs(t.v || 0), true);
   const date = field('date', cur.rec && cur.rec.freq !== 'once' ? 'Próxima vez' : 'Data', t.date, 'type="date"');
-  if (k === 'start' || k === 'adjust') return h + box(date, sw('neg', 'Valor negativo', t.v < 0));
+  const memo = field('note', 'Observação', t.note, 'placeholder="Opcional"');
+  if (k === 'start' || k === 'adjust') return h + box(date, sw('neg', 'Valor negativo', t.v < 0), memo);
   const f = [field('desc', k === 'income' ? 'De onde veio' : 'Descrição', t.desc, 'placeholder="Opcional"')];
   if (buying && !t.split) f.push(pick('cat', 'Pote', catOptions(t.cat) + (k === 'expense' && !cur.rec ? '<option value="+">Dividir em vários potes…</option>' : '')));
   if (k === 'transfer') f.push(pick('acc', 'De', options(cashAcc, t.acc)), pick('to', 'Para', options(all, t.to)));
@@ -379,12 +397,13 @@ function txFields(t) {
   }
   if (k === 'income') h += box(sw('pj', 'Veio da PJ', t.tax), `<div id="pjrow" ${t.tax ? '' : 'hidden'}>${cash$('tax', 'Separar para impostos', t.tax)}</div>`);
   if (k !== 'refund' && !t.split && (cur.rec || !S.tx[cur.arg])) h += box(pick('freq', 'Repetir', [cur.rec ? ['once', 'Uma vez'] : ['', 'Não repete'], ['week', 'Toda semana'], ['month', 'Todo mês'], ['year', 'Todo ano']].map(([x, n]) => `<option value="${x}" ${x === (t.freq || '') ? 'selected' : ''}>${n}</option>`).join('')));
-  return h;
+  return h + box(memo, cur.rec ? '' : sw('clr', 'Conferido com o banco', t.clr));
 }
 function readTx() {
   const t = { ...cur.t, kind: cur.kind }, neg = $('neg')?.checked;
   t.v = (amt('v') || 0) * (neg ? -1 : 1);
-  for (const f of ['desc', 'date', 'acc', 'to', 'cat']) if ($(f)) t[f] = val(f) || (f === 'desc' ? '' : null);
+  for (const f of ['desc', 'note', 'date', 'acc', 'to', 'cat']) if ($(f)) t[f] = val(f) || (f === 'desc' || f === 'note' ? '' : null);
+  if ($('clr')) t.clr = $('clr').checked;
   if (t.cat === '+') t.cat = null;
   if (t.split) t.split = t.split.map((p, i) => ({ cat: val('sc' + i) || null, v: amt('sv' + i) || 0 }));
   if (!['expense', 'refund'].includes(t.kind)) t.split = null;
@@ -474,6 +493,13 @@ const submit = {
     closeSheet();
   },
   env() { const v = val('assign') ? amt('assign') : 0; if (v === null) return fail('Valor inválido.'); save({ ['m-' + ui.month]: { assigned: { [cur.arg]: v } } }, 'Pote atualizado'); closeSheet(); },
+  move() {
+    const v = amt('mv'), from = val('mvfrom'), to = val('mvto'), av = Math.max(0, calc.months[ui.month]?.cats[from]?.avail || 0);
+    if (!from || !to || from === to) return fail('Escolha dois potes diferentes.');
+    if (!(v > 0)) return fail('Informe o valor a mover.');
+    if (v > av) return fail(`${envName(from)} só tem ${fmt(av)}.`);
+    save(assignPatch(ui.month, { [from]: -v, [to]: v }), 'Movido'); closeSheet();
+  },
   cat() {
     const id = cur.arg || newId(), old = S.cats[cur.arg], name = val('cname'), t = val('ct'), v = amt('cv') || 0;
     const group = val('cgroup') === '+' ? val('cnew') : val('cgroup');
@@ -599,6 +625,8 @@ const act = {
   deltx: () => { if (cur.rec) { save({ base: { recs: { [cur.arg.slice(4)]: null } } }, cur.rec.freq === 'once' ? 'Agendamento apagado' : 'Não repete mais'); return closeSheet(); } save(txPatch(cur.arg, null, S.tx[cur.arg]), 'Apagado'); closeSheet(); },
   fill: (v) => { $('assign').value = plainNum(cur.was + +v); level(); },
   cover: (src) => { const m = ui.month, row = calc.months[m].cats, v = Math.min(-row[cur.arg].avail, row[src].avail); save(assignPatch(m, { [cur.arg]: v, [src]: -v }), 'Coberto'); closeSheet(); },
+  // Atalho da tabela: grava o que foi digitado e soma o que ainda falta.
+  qfill: (k) => { const el = $('a-' + k); if (!commit(el)) return; const need = lackOf(k), v = (calc.months[ui.month]?.cats[k]?.assigned || 0) + need; if (!need) return; el.value = num(v); commit(el); },
   move: () => { const v = amt('mv'), av = calc.months[ui.month].cats[cur.arg]?.avail || 0; if (!(v > 0)) return fail('Informe o valor a mover.'); if (v > av) return fail(`Este pote só tem ${fmt(Math.max(0, av))}.`); save(assignPatch(ui.month, { [cur.arg]: -v, [val('mvto')]: v }), 'Movido'); closeSheet(); },
   again: () => { save({ base: { cats: { [cur.arg]: { target: { bal: true } } } } }, 'A meta voltou a pedir o que saiu'); closeSheet(); },
   editcat: () => openSheet('cat', cur.arg),
@@ -634,13 +662,16 @@ document.addEventListener('input', (e) => {
   if (id === 'v' && $('pj')?.checked) $('tax').value = plainNum(Math.round(((amt('v') || 0) * (S.settings.taxPct || 0)) / 100));
   if (['rv', 'rn', 'rp'].includes(id)) { const x = parseInt(val('rn')) * amt('rp') - amt('rv'); $('rsum').textContent = x > 0 ? `Você vai pagar ${fmt(x)} a mais de juros e encargos.` : ''; }
 });
+// Grava o valor digitado na tabela. Devolve false se não deu para entender.
+function commit(el) {
+  const k = el.dataset.assign, now2 = calc.months[ui.month]?.cats[k]?.assigned || 0, v = E.mathAmount(el.value, now2, I.money);
+  if (v === null) { toast('Não entendi esse valor'); el.value = now2 ? num(now2) : ''; return false; }
+  el.value = v ? num(v) : ''; if (v !== now2) save({ ['m-' + ui.month]: { assigned: { [k]: v } } }, `${envName(k)}: ${fmt(v)}`);
+  return true;
+}
 document.addEventListener('change', async (e) => {
   const el = e.target, id = el.id;
-  if (el.dataset.assign) {
-    const k = el.dataset.assign, now2 = calc.months[ui.month]?.cats[k]?.assigned || 0, v = E.mathAmount(el.value, now2, I.money);
-    if (v === null) { toast('Não entendi esse valor'); el.value = now2 ? num(now2) : ''; return; }
-    el.value = v ? num(v) : ''; if (v !== now2) save({ ['m-' + ui.month]: { assigned: { [k]: v } } }, `${envName(k)}: ${fmt(v)}`);
-  }
+  if (el.dataset.assign) commit(el);
   if (id === 'rneg' || el.dataset.clr) recDiff();
   if (cur?.name === 'tx' && id === 'cat' && el.value === '+') { const t = readTx(); t.split = [{ cat: null, v: t.v }, { cat: null, v: 0 }]; return redraw(t); }
   if (cur?.name === 'tx' && (id === 'acc' || id === 'date') && $('fields') && !['start', 'adjust'].includes(cur.kind)) { const t = readTx(); t.inv = null; redraw(t); }
@@ -662,7 +693,16 @@ document.addEventListener('keydown', (e) => {   // Enter na tabela passa para o 
   if (e.key !== 'Enter' || !e.target.dataset.assign) return;
   e.preventDefault(); const l = [...document.querySelectorAll('[data-assign]')], n = l[l.indexOf(e.target) + 1]; n ? n.focus() : e.target.blur();
 });
-document.addEventListener('focusin', (e) => { if (e.target.dataset.assign) e.target.select(); });
+document.addEventListener('focusin', (e) => {
+  const k = e.target.dataset.assign; if (!k) return;
+  if (ui.quick !== k) { ui.quick = k; render(); }
+  e.target.select();
+});
+// Os atalhos somem quando o foco sai do pote; a espera deixa o toque em outro botão terminar antes de a tela andar.
+document.addEventListener('focusout', () => setTimeout(() => {
+  if (ui.quick && document.activeElement?.closest?.('.pot')?.dataset.key !== ui.quick) { ui.quick = null; if (S) render(); }
+}, 250));
+document.addEventListener('mousedown', (e) => { if (e.target.closest('.quick')) e.preventDefault(); });   // o campo continua com o foco
 // Ao voltar para o app no dia seguinte, as datas precisam andar.
 let day = today();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== day && !cur) { day = today(); ui.month = now(); if (S) { recalc(); render(); postDue(); } } });

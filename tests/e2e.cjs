@@ -66,6 +66,14 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   const cell = pot(b, 'Roupas').locator('input');
   await cell.fill('60'); await cell.press('Enter'); await cell.fill('+40'); await cell.press('Enter'); await b.waitForTimeout(200);
   assert.equal(await cell.inputValue(), '100,00'); assert.match(await free(b), /2\.900,00/);
+  // atalhos do pote em edição: mover para outro e completar a fatura; o resumo acompanha
+  const stat = async (p, t) => (await p.locator('.stats > *', { hasText: t }).innerText()).split('\n').pop();
+  assert.equal(await stat(b, 'Distribuído'), '100,00'); assert.equal(await stat(b, 'Falta'), '500,00');
+  await cell.focus(); await shot(b, 'atalhos'); await tap(b, 'Mover'); await b.fill('#mv', '30'); await b.selectOption('#mvto', 'mer'); await submit(b); await b.waitForTimeout(150);
+  assert.match(await pot(b, 'Mercado').locator('.pill').innerText(), /^30,00/); assert.equal(await cell.inputValue(), '70,00'); await tap(b, 'Desfazer'); await b.waitForTimeout(150);
+  await pot(b, 'Nubank').locator('input').focus(); await tap(b, 'Completar com 500,00'); await b.waitForTimeout(400);
+  assert.match(await pot(b, 'Nubank').innerText(), /Coberta/); assert.equal(await stat(b, 'Falta'), '0,00'); assert.equal(await stat(b, 'Distribuído'), '600,00');
+  await tap(b, 'Desfazer'); await b.waitForTimeout(150); await b.locator('.money').click(); await b.waitForTimeout(400); assert.equal(await b.locator('.quick').count(), 0);
   await go(a, 'Mês'); await tap(a, 'O que aconteceu?'); await a.fill('#say', 'tênis 600 em 6x nubank');
   assert.match(await a.innerText('#got'), /6x de R\$\s100,00[\s\S]*Nubank[\s\S]*Roupas/); await shot(a, 'frase'); await submit(a);
   await a.waitForSelector('text=Lançado'); await a.waitForTimeout(200);
@@ -104,6 +112,11 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   assert.match(await a.locator('.page').innerText(), /Agendados\s+Dentista\s+.*uma vez/); assert.ok(!Object.values(db).some((x) => Object.values(x.tx || {}).some((t) => t?.desc === 'Dentista')));
   await a.locator('.item', { hasText: 'Dentista' }).click(); await shot(a, 'agendado-uma-vez'); await a.fill('#date', await day(0)); await submit(a); await a.waitForTimeout(200);
   assert.doesNotMatch(await a.locator('.page').innerText(), /Agendados/); await a.locator('.item', { hasText: 'Dentista' }).click(); await tap(a, 'Apagar lançamento'); await a.waitForTimeout(150);
+
+  // observação e conferido no formulário; a busca acha a observação
+  await a.locator('.item', { hasText: 'Atacado' }).click(); await a.fill('#note', 'nota na gaveta'); await a.check('#clr'); await shot(a, 'observacao'); await submit(a); await a.waitForTimeout(200);
+  await a.fill('#q', 'gaveta'); assert.match(await a.innerText('#rows'), /Atacado[\s\S]*nota na gaveta/); assert.equal(await a.locator('#rows .clr[aria-pressed=true]').count(), 1);
+  await a.locator('.item', { hasText: 'Atacado' }).click(); assert.equal(await a.inputValue('#note'), 'nota na gaveta'); await a.uncheck('#clr'); await submit(a); await a.fill('#q', ''); await a.waitForTimeout(150);
 
   // estornar a compra parcelada: o formulário vem pronto; desfazer volta
   await a.locator('.item', { hasText: 'Tênis' }).click(); await tap(a, 'Estornar esta compra'); await wide(a, 'estorno'); await shot(a, 'estorno');

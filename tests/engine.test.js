@@ -287,3 +287,20 @@ test('conta no campo: × e ÷ antes de + e −', () => {
   const read = (x) => Math.round(parseFloat(x) * 100);
   assert.deepEqual(['100+50*2', '+50*2', '200-100/4', '2*3*4'].map((t) => E.mathAmount(t, 1000, read)), [20000, 11000, 17500, 2400]);
 });
+
+test('resumo do mês: metas, falta, distribuído, gasto e próximos meses', () => {
+  const goal = (t) => ({ target: { since: '2026-01', ...t } });
+  const cats = { mer: { name: 'Mercado', ...goal({ t: 'month', v: 50000 }) }, laz: { name: 'Lazer', ...goal({ t: 'refill', v: 30000 }) }, via: { name: 'Viagem', ...goal({ t: 'by', v: 60000, by: '2026-06' }) } };
+  const s = mk([start(1000000), buy('nu', 'mer', 60000, '2026-01-04'), buy('cc', null, 1000, '2026-01-04'), { kind: 'start', acc: 'nu', date: '2026-01-01', v: 20000 }], { '2026-01': { mer: 20000, laz: 5000 }, '2026-03': { mer: 7000 } }, cats);
+  // mercado: 40.000 de estouro no cartão, que vence a meta; lazer: 25.000; viagem: 10.000; cartão: só a dívida antiga
+  assert.deepEqual(E.summary(s, E.compute(s, '2027-01'), '2026-01', '2026-01-05'), { goals: 90000, missing: 95000, assigned: 25000, spent: 61000, ahead: [{ m: '2026-03', v: 7000 }] });
+  // com dinheiro de sobra, Distribuir dá exatamente o que o resumo diz que falta
+  let seed = 11; const r = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let k = 0; k < 150; k++) {
+    const date = () => `2026-0${1 + r(3)}-${E.pad(1 + r(28))}`, a = {};
+    const txs = [start(900000000), ...Array.from({ length: 15 }, () => r(4) ? buy(['cc', 'nu', 'it'][r(3)], ['mer', 'laz', 'via', null][r(4)], 1 + r(60000), date(), { n: 1 + r(5) }) : pay(['nu', 'it'][r(2)], 1 + r(30000), date()))];
+    for (let i = 0; i < 6; i++) (a['2026-0' + (1 + r(4))] ||= {})[['mer', 'laz', 'via', 'card:nu'][r(4)]] = r(40000);
+    const x = mk(txs, a, cats), today = '2026-03-28', plan = E.autoAssign(x, '2026-03', today);
+    assert.equal(Object.values(plan).reduce((p, v) => p + v, 0), E.summary(x, E.compute(x, '2027-03'), '2026-03', today).missing, 'caso ' + k);
+  }
+});

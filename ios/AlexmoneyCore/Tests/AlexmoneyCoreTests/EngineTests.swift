@@ -376,3 +376,23 @@ func goalShortfallMath() {
     #expect(hole(100_000, [tx[0]]) == 0)
     #expect(["100+50*2", "+50*2", "200-100/4", "2*3*4"].map { Engine.mathAmount($0, current: 1000) } == [20_000, 11_000, 17_500, 2_400])
 }
+
+@Test("resumo do mês: metas, falta, distribuído, gasto e próximos meses")
+func monthSummary() {
+    func goal(_ t: GoalKind, _ v: Int, _ by: String? = nil) -> Goal { Goal(t: t, v: v, by: by, since: "2026-01") }
+    var b = mk([start(1_000_000), buy("nu", "mer", 60_000, "2026-01-04"), buy("cc", nil, 1_000, "2026-01-04"), start(20_000, "nu")],
+               ["2026-01": ["mer": 20_000, "laz": 5_000], "2026-03": ["mer": 7_000]], [Pot(id: "via", name: "Viagem", ord: 2, target: goal(.by, 60_000, "2026-06"))])
+    b.cats["mer"]?.target = goal(.month, 50_000); b.cats["laz"]?.target = goal(.refill, 30_000)
+    let r = Engine.summary(b, Engine.compute(b, until: "2027-01"), "2026-01", today: "2026-01-05")
+    #expect(([r.goals, r.missing, r.assigned, r.spent] as [Int]) == [90_000, 95_000, 25_000, 61_000])
+    #expect(r.ahead == [Allocation("2026-03", 7_000)])
+    #expect(map(Engine.autoAssign(b, "2026-01", today: "2026-01-05")).values.reduce(0, +) == r.missing)
+}
+
+@Test("observação do lançamento vai e volta na cópia")
+func noteBackup() throws {
+    var t = buy("cc", "mer", 100, "2026-01-10")
+    t.note = "garantia até 2028"
+    let b = mk([t]), back = try Backup.load(Backup.encode(b, today: "2026-01-10"))
+    #expect(back.tx["t1000"]?.note == "garantia até 2028")
+}
