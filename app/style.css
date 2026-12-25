@@ -167,3 +167,5 @@ h3{margin:20px 0 6px;font-size:16px}
 .wide2{display:grid;grid-template-columns:1fr 1fr;gap:0 48px}#sheet{margin:auto;border-radius:26px}.chips{flex-wrap:wrap}}
 @media (max-width:370px){.cols,.sums{grid-template-columns:repeat(3,63px)}.pot{grid-template-columns:minmax(0,1fr) repeat(3,63px)}.pivot{gap:13px;font-size:17px}.potv{grid-template-columns:86px minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){*,::after,::before{animation:none!important;transition:none!important}}
+.plan{display:flex;align-items:center;gap:2px}.plan input{width:96px;min-height:44px;border:0;border-bottom:2px solid var(--line);outline:0;background:none;text-align:right;font:inherit;font-size:16px;padding:0}.plan input:focus{border-color:var(--act)}
+.turn{background:var(--card);border-radius:20px;padding:14px 16px;margin-bottom:12px}.turn h2{margin:0 0 6px}

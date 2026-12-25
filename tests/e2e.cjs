@@ -50,6 +50,18 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   await a.mouse.move(jar.x + 40, jar.y + 150); await a.mouse.down(); await a.mouse.move(jar.x + 40, jar.y + 30); await a.mouse.up();
   assert.notEqual(await a.inputValue('#assign'), before); await tap(a, 'Fechar');
   await pot(a, 'Nubank').locator('.who').click(); await wide(a, 'fatura'); await shot(a, 'demo-fatura'); await tap(a, 'Voltar ao mês');
+  // cobrir um pote no vermelho com outro; mudar um valor antes de distribuir; corrigir o que passou
+  if (await pot(a, 'Coisas da casa').locator('.pill').innerText() !== '0,00') {
+    await pot(a, 'Coisas da casa').locator('.who').click(); await shot(a, 'demo-cobrir'); await wide(a, 'cobrir'); await a.getByRole('button', { name: 'Cobrir', exact: true }).click(); await a.waitForTimeout(150);
+    assert.match(await pot(a, 'Coisas da casa').locator('.pill').innerText(), /^0,00/);
+  }
+  await a.locator('.pour').click(); const one = a.locator('[data-plan]').first(); await one.fill('1,00'); assert.match(await a.innerText('#psumm'), /livres/); await shot(a, 'demo-distribuir'); await wide(a, 'distribuir');
+  await one.fill('abc'); await submit(a); assert.match(await a.innerText('#err'), /não entendi/); await one.fill('1,00'); await submit(a); await a.waitForTimeout(150);
+  const viagem = pot(a, 'Viagens').locator('input'); await viagem.fill('90000'); await viagem.press('Enter'); await a.waitForTimeout(150);
+  assert.match(await a.locator('.pour').innerText(), /Corrigir/); await a.locator('.pour').click(); await shot(a, 'demo-corrigir'); assert.match(await a.innerText('#psumm'), /livres R\$\s0,00/); await submit(a); await a.waitForTimeout(150);
+  assert.match(await a.locator('.free').innerText(), /Livre em[\s\S]*0,00/);
+  await pot(a, 'Reserva').locator('.who').click(); await tap(a, 'Editar pote'); await a.locator('#capidea button').first().click(); assert.notEqual(await a.inputValue('#ccap'), ''); await shot(a, 'demo-reserva'); await wide(a, 'reserva'); await submit(a); await a.waitForTimeout(150);
+  assert.match(await pot(a, 'Reserva').innerText(), /Falta|Juntou/);
   await a.setViewportSize({ width: 360, height: 640 });
   for (const t of TABS) { await go(a, t); await wide(a, t + ' 360'); await shot(a, '360-' + t); }
   await a.setViewportSize({ width: 390, height: 664 }); assert.deepEqual(db, {});

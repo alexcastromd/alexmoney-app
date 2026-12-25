@@ -39,6 +39,7 @@ struct SettingsView: View {
         .pageBackground()
         .navigationTitle("Configurações")
         .navigationBarTitleDisplayMode(.inline)
+        .bandBar()
         .sheets($sheet)
         .restoring(isPresented: $restoring, failed: $failed)
         .fileExporter(isPresented: $exporting, document: copy, contentType: .json, defaultFilename: "alexmoney-\(model.today)") { result in

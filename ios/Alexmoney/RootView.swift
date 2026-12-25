@@ -64,6 +64,9 @@ struct RootView: View {
         case "analise": model.section = .analysis
         case "pote": sheet = .pot("mer")
         case "distribuir": sheet = .distribute
+        case "cobrir": sheet = .cover("mer")
+        case "corrigir": model.change { $0.assign(model.now, "via", 1_400_000) }; sheet = .fix
+        case "reserva": model.change { $0.cats["res"]?.target?.cap = 1_500_000 }; sheet = .editPot("res")
         case "lancar": sheet = .say
         case "configuracoes": model.section = .accounts; model.showingSettings = true
         case "cartao": sheet = .newAccount(.card)
@@ -101,8 +104,8 @@ private struct NoticeBar: View {
             Text(text).frame(maxWidth: .infinity, alignment: .leading)
             Button(action: action) { Text(button).fontWeight(.bold).frame(minHeight: 44).contentShape(.rect) }
         }
-        .font(.footnote).padding(.horizontal, 20).foregroundStyle(Color.brand).tint(.brand)
-        .background(Color.page, ignoresSafeAreaEdges: .top)        // clara: o relógio do iPhone fica legível
+        .font(.footnote).padding(.horizontal, 20).foregroundStyle(.white).tint(.white)
+        .background(Color.band, ignoresSafeAreaEdges: .top)
     }
 }
 
@@ -157,6 +160,7 @@ private struct WelcomeView: View {
             .multilineTextAlignment(.center).padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
         }
         .background(Color.page)
+        .bandStrip()
         .restoring(isPresented: $picking, failed: $failed)
     }
 }
@@ -177,6 +181,7 @@ private struct UnreadableView: View {
             Button("Exportar o arquivo") { exporting = true }
             Button("Restaurar uma cópia") { picking = true }
         }
+        .bandStrip()
         .restoring(isPresented: $picking, failed: $failed)
         .fileExporter(isPresented: $exporting, document: BackupDocument(data: model.unreadableFile() ?? Data()), contentType: .json, defaultFilename: "alexmoney-original") { _ in }
     }
@@ -220,7 +225,8 @@ extension View {
 
 // ---------- janelas do app ----------
 enum Sheet: Identifiable, Hashable {
-    case say, distribute, importFile, taxes
+    case say, distribute, fix, importFile, taxes
+    case cover(String)
     case tx(String), recurring(String)
     case pay(String), interest(String)
     case pot(String), editPot(String?)
@@ -237,6 +243,8 @@ struct SheetContent: View {
         switch sheet {
         case .say: TxForm(mode: .new)
         case .distribute: DistributeSheet()
+        case .fix: DistributeSheet(fixing: true)
+        case .cover(let k): CoverSheet(key: k)
         case .importFile: ImportSheet()
         case .taxes: TaxSheet()
         case .tx(let id): TxForm(mode: .edit(id))

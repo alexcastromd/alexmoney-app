@@ -15,6 +15,8 @@ struct LogView: View {
             .overlay { if days.isEmpty { if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) } } }
             .searchable(text: $query, prompt: "Nome, pote ou valor")
             .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .bandBar()
             .toolbar {
                 ToolbarItem(placement: .topBarPinnedTrailing) {
                     Menu("Filtrar", systemImage: model.logFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {

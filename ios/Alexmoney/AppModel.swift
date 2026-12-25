@@ -48,6 +48,8 @@ final class AppModel {
     func envelope(_ key: String) -> Envelope { calc.envelope(month, key) }
     func card(_ id: String) -> CardStatus? { cards.first { $0.id == id } }
     func need(_ p: Pot) -> Need { Engine.targetNeed(p, calc, month, current: now, coming: coming[p.id] ?? 0) }
+    var goalTotal: Int { Engine.goalTotal(budget, calc, now) }
+    var usualIncome: Int { Engine.usualIncome(budget, calc, now) }
     func accountName(_ id: String?) -> String { id.flatMap { budget.accounts[$0]?.name } ?? "Conta removida" }
     func potName(_ id: String?) -> String {
         guard let id, id != noCategory else { return "Sem pote" }

@@ -4,7 +4,7 @@
 # O app abre uma vez só: ele troca de tela, avisa pelo arquivo Documents/pronto e espera a foto (PhotoTour, em RootView.swift).
 set -uo pipefail
 id=com.alexcastromd.alexmoney
-telas="inicio mes movimentos contas analise fatura pote distribuir lancar cartao pagar editar-pote configuracoes guia-contas guia-potes guia-distribuir mes-escuro pote-escuro"
+telas="inicio mes movimentos contas analise fatura pote distribuir cobrir corrigir reserva virada lancar cartao pagar editar-pote configuracoes guia-contas guia-potes guia-distribuir mes-escuro pote-escuro"
 limite() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }   # limite <segundos> <comando...>
 hora() { echo "$(date +%T) $*"; }
 phone=$(xcrun simctl list devices available -j | python3 -c '

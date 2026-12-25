@@ -293,3 +293,41 @@ test('distribuir na ordem de vencimento', () => {
   s.tx.t0001.date = '2025-12-04'; s.tx.t0001.inv = '2025-12';
   assert.deepEqual(plan(40000), { 'card:nu': 40000 });                                   // fatura vencida vem antes de tudo
 });
+
+test('de onde tirar: sem meta, com meta e, por último, o que já tem compromisso', () => {
+  const s = mk([start(100000)], { '2026-01': { a: 10000, b: 30000, c: 20000, d: 5000 } }, {
+    a: { name: 'A', ord: 2 }, b: { name: 'B', ord: 3, target: { t: 'refill', v: 30000, since: '2026-01' } }, c: { name: 'C', ord: 4, target: { t: 'by', v: 90000, by: '2026-06', since: '2026-01' } }, d: { name: 'D', ord: 5 },
+  }, { recs: { r: { kind: 'expense', acc: 'cc', cat: 'a', v: 4000, freq: 'month', day: 20, next: '2026-01-20' } } });
+  const c = E.compute(s, '2026-02');
+  assert.deepEqual(E.sources(s, c, '2026-01', 'd').map((x) => [x.key, x.v, x.locked]), [['a', 10000, false], ['b', 30000, false], ['c', 20000, true]]);
+  assert.deepEqual(E.takeBack(s, c, '2026-01', '2026-01-05'), {});
+  s.tx.t0000.v = 25000;                                       // distribuiu 40.000 a mais: o agendado de A fica guardado
+  assert.deepEqual(E.takeBack(s, E.compute(s, '2026-02'), '2026-01', '2026-01-05'), { a: -6000, d: -5000, b: -29000 });
+});
+
+test('virada do mês, metas do mês e renda de um mês comum', () => {
+  const s = mk([start(100000), buy('cc', 'mer', 30000, '2026-01-10'), buy('nu', 'laz', 5000, '2026-01-10'), buy('cc', 'x', 2000, '2026-01-12'), { kind: 'income', acc: 'cc', date: '2026-01-05', v: 60000 }],
+    { '2026-01': { mer: 50000 } }, { mer: { name: 'Mercado', target: { t: 'refill', v: 40000, since: '2026-01' } }, x: { name: 'X', ord: 3, target: { t: 'by', v: 30000, by: '2026-03', since: '2026-02' } } });
+  const c = E.compute(s, '2026-04');
+  assert.deepEqual(E.turnover(c, '2026-02'), { kept: 20000, cash: 2000, card: 5000 });
+  assert.equal(E.turnover(c, '2026-01'), null);
+  assert.equal(E.goalTotal(s, c, '2026-02'), 40000 + 15000);
+  assert.equal(E.goalTotal(s, c, '2026-04'), 40000);          // a data já passou: não pede mais
+  assert.equal(E.usualIncome(s, c, '2026-02'), 60000);
+  s.recs = { r: { kind: 'income', acc: 'cc', v: 30000, freq: 'week', next: '2026-03-01' }, y: { kind: 'income', acc: 'cc', v: 12000, freq: 'year', next: '2026-05-01' } };
+  assert.equal(E.usualIncome(s, c, '2026-02'), 131000);
+  assert.equal(E.usualCost(s, c, '2026-02'), 37000);
+  assert.equal(E.usualCost(s, c, '2026-01'), 40000);
+});
+
+test('guardar todo mês até juntar um total; se usar, volta a pedir', () => {
+  const s = mk([start(500000), buy('cc', 'res', 20000, '2026-03-10')], { '2026-01': { res: 30000 }, '2026-02': { res: 30000 } }, { res: { name: 'Reserva', target: { t: 'month', v: 30000, cap: 70000, since: '2026-01' } } });
+  const need = (m) => { const n = E.targetNeed({ ...s.cats.res, id: 'res' }, E.compute(s, m), m); return [n.need, n.ask]; };
+  assert.deepEqual(need('2026-02'), [0, 30000]);
+  assert.deepEqual(need('2026-03'), [10000, 10000]);
+  s.assigned['2026-03'] = { res: 10000 };
+  assert.deepEqual(need('2026-03'), [0, 10000]);
+  assert.deepEqual(need('2026-04'), [20000, 20000]);
+  s.assigned['2026-04'] = { res: 20000 };
+  assert.deepEqual(need('2026-05'), [0, 0]);
+});

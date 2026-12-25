@@ -11,10 +11,12 @@ struct AnalysisView: View {
     var body: some View {
         NavigationStack {
             List {
-                Group { spending; wealth; flow; age }.listRowBackground(Color.card).listRowSeparator(.hidden)
+                Group { spending; goals; wealth; flow; age }.listRowBackground(Color.card).listRowSeparator(.hidden)
             }
             .pageBackground()
             .navigationTitle("Análise")
+            .navigationBarTitleDisplayMode(.inline)
+            .bandBar()
         }
     }
 
@@ -39,6 +41,20 @@ struct AnalysisView: View {
                 .accessibilityElement(children: .combine)
             }
             if spent.isEmpty { Text("Nenhum gasto no período").foregroundStyle(Color.soft) }
+        }
+    }
+
+    /// As metas cabem na renda?
+    @ViewBuilder private var goals: some View {
+        let ask = model.goalTotal, usual = model.usualIncome
+        if ask > 0 {
+            Section {
+                LabeledContent("Suas metas pedem por mês", value: num(ask))
+                LabeledContent("Costuma entrar por mês", value: usual > 0 ? num(usual) : "Sem dados")
+            } header: { GroupTitle(title: "Metas e renda") } footer: {
+                if ask > usual && usual > 0 { Hint("Faltam \(reais(ask - usual)) por mês para cumprir todas. Diminua ou adie alguma.", alert: true) }
+                else if usual > 0 { Hint("Cabem na sua renda e sobram \(reais(usual - ask)).") }
+            }
         }
     }
 

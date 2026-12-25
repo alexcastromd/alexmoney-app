@@ -164,10 +164,11 @@ export function targetNeed(cat, calc, m, current = m, coming = 0) {
   const over = Math.max(0, coming - (row?.avail || 0));
   if (!t || m < (t.since || m)) return { need: over };
   let need = 0, due = null, ask = t.v;
-  if (t.t === 'month') need = t.v - assigned;
+  // Com um total a juntar, pede a parcela do mês até o saldo chegar lá. Se usar o dinheiro, volta a pedir.
+  if (t.t === 'month') { if (t.cap) ask = Math.max(0, Math.min(t.v, t.cap - carry)); need = ask - assigned; }
   else if (t.t === 'refill') need = t.v - (m > current ? 0 : carry) - assigned;
   else if (t.t === 'by') {
-    due = t.by;
+    due = t.by; ask = 0;
     if (t.rep) while (due < m) due = addM(due, t.rep);
     if (due >= m) {
       // Conta o que foi distribuído no período, não o saldo: pagar o IPVA em 3 vezes não reabre a meta.
@@ -280,14 +281,41 @@ export function loanTotal(state, loan, left) {
 }
 
 // ---------- sugestões ----------
-// De onde tirar para cobrir um estouro: o maior saldo entre envelopes sem compromisso marcado.
-export function coverSource(state, calc, m, catId) {
-  const row = calc.months[m]?.cats || {};
-  const locked = new Set([catId, state.settings?.taxCat, ...list(state.loans).map((l) => l.cat)]);
-  const spare = (c) => (row[c.id]?.avail || 0);
-  return catList(state)
-    .filter((c) => !locked.has(c.id) && c.target?.t !== 'by' && spare(c) > 0)
-    .sort((a, b) => spare(b) - spare(a))[0] || null;
+// De onde tirar dinheiro, do que faz menos falta para o que faz mais: potes sem meta, com meta e, por último (`locked`), os que já têm compromisso
+// (imposto, empréstimo, meta com data, total a juntar). `soon`: agendados do mês, que ficam guardados.
+export function sources(state, calc, m, key, soon = {}) {
+  const loans = new Set(list(state.loans).map((l) => l.cat));
+  return catList(state).filter((c) => c.id !== key).map((c) => {
+    const locked = c.id === state.settings?.taxCat || loans.has(c.id) || c.target?.t === 'by' || !!c.target?.cap;
+    return { key: c.id, v: (calc.months[m]?.cats[c.id]?.avail || 0) - (soon[c.id] || 0), locked, rank: locked ? 2 : c.target ? 1 : 0 };
+  }).filter((s) => s.v > 0).sort((a, b) => a.rank - b.rank || b.v - a.v);
+}
+// Distribuiu mais do que tem: quanto tirar de cada pote para o livre voltar a zero. Devolve { chave: valor negativo }.
+export function takeBack(state, calc, m, today) {
+  let lack = -free(calc, m); const plan = {};
+  for (const s of sources(state, calc, m, null, upcoming(state, m, today))) { if (lack <= 0) break; const v = Math.min(lack, s.v); plan[s.key] = -v; lack -= v; }
+  return plan;
+}
+
+// ---------- mês e metas ----------
+// Como o mês anterior terminou: sobra que passou nos potes, estouro que saiu do livre e estouro que ficou no cartão.
+export function turnover(calc, m) {
+  const p = calc.months[addM(m, -1)]; if (!p) return null;
+  return { kept: Object.entries(p.cats).reduce((a, [k, c]) => a + (k.startsWith('card:') ? 0 : Math.max(0, c.avail)), 0), cash: p.overCash, card: p.overCard };
+}
+// Quanto as metas pedem no mês.
+export const goalTotal = (state, calc, m, current = m) => catList(state).reduce((a, c) => a + (c.hidden || !c.target ? 0 : targetNeed(c, calc, m, current).ask || 0), 0);
+const past3 = (calc, m) => [3, 2, 1].map((n) => addM(m, -n)).filter((k) => calc.months[k]);
+const mean = (l) => (l.length ? Math.round(l.reduce((a, b) => a + b, 0) / l.length) : 0);
+// Renda de um mês comum: a média dos últimos 3 meses com renda ou os agendados, o que for maior.
+export function usualIncome(state, calc, m) {
+  const sched = list(state.recs).reduce((a, r) => a + (r.kind !== 'income' ? 0 : r.freq === 'week' ? (r.v * 52) / 12 : r.freq === 'year' ? r.v / 12 : r.v), 0);
+  return Math.max(Math.round(sched), mean(report(calc, past3(calc, m)).flow.map((x) => x.in).filter((v) => v > 0)));
+}
+// Gasto de um mês comum: a média dos últimos 3 meses com gasto; sem histórico, o que as metas mensais pedem.
+export function usualCost(state, calc, m) {
+  const had = report(calc, past3(calc, m)).flow.map((x) => x.out).filter((v) => v > 0);
+  return had.length ? mean(had) : catList(state).reduce((a, c) => a + (!c.hidden && c.target && c.target.t !== 'by' && !c.target.cap ? c.target.v : 0), 0);
 }
 
 // Distribui o dinheiro livre por prioridade. Devolve { chave: valor a somar }, sem mudar o estado.

@@ -391,3 +391,52 @@ func keepsDay() throws {
     try b.schedule(Tx(acc: "cc", cat: "mer", v: 2000, date: "2026-02-20"), .month, id: "r", today: "2026-02-10")
     #expect(b.recs["r"]?.day == 20)
 }
+
+@Test("de onde tirar: sem meta, com meta e, por último, o que já tem compromisso")
+func takeFrom() {
+    var b = mk([start(100_000)], ["2026-01": ["a": 10_000, "b": 30_000, "c": 20_000, "d": 5_000]], [
+        Pot(id: "a", name: "A", ord: 2), Pot(id: "b", name: "B", ord: 3, target: Goal(t: .refill, v: 30_000, since: "2026-01")),
+        Pot(id: "c", name: "C", ord: 4, target: Goal(t: .by, v: 90_000, by: "2026-06", since: "2026-01")), Pot(id: "d", name: "D", ord: 5),
+    ])
+    b.recs["r"] = Recurring(id: "r", tx: Tx(acc: "cc", cat: "a", v: 4_000), freq: .month, next: "2026-01-20")
+    let c = Engine.compute(b, until: "2026-02")
+    #expect(Engine.sources(b, c, "2026-01", for: "d") == [Source(key: "a", value: 10_000, locked: false), Source(key: "b", value: 30_000, locked: false), Source(key: "c", value: 20_000, locked: true)])
+    #expect(Engine.takeBack(b, c, "2026-01", today: "2026-01-05").isEmpty)
+    b.tx["t1000"]?.v = 25_000
+    #expect(Engine.takeBack(b, Engine.compute(b, until: "2026-02"), "2026-01", today: "2026-01-05") == [Allocation("a", -6_000), Allocation("d", -5_000), Allocation("b", -29_000)])
+}
+
+@Test("virada do mês, metas do mês e renda de um mês comum")
+func monthTurn() {
+    var b = mk([start(100_000), buy("cc", "mer", 30_000, "2026-01-10"), buy("nu", "laz", 5_000, "2026-01-10"), buy("cc", "x", 2_000, "2026-01-12"), income(60_000, "2026-01-05")],
+               ["2026-01": ["mer": 50_000]], [Pot(id: "mer", name: "Mercado", target: Goal(t: .refill, v: 40_000, since: "2026-01")), Pot(id: "x", name: "X", ord: 3, target: Goal(t: .by, v: 30_000, by: "2026-03", since: "2026-02"))])
+    let c = Engine.compute(b, until: "2026-04")
+    #expect(Engine.turnover(c, "2026-02") == Turnover(kept: 20_000, cash: 2_000, card: 5_000))
+    #expect(Engine.turnover(c, "2026-01") == nil)
+    #expect(Engine.goalTotal(b, c, "2026-02") == 55_000)
+    #expect(Engine.goalTotal(b, c, "2026-04") == 40_000)
+    #expect(Engine.usualIncome(b, c, "2026-02") == 60_000)
+    b.recs["r"] = Recurring(id: "r", tx: Tx(kind: .income, acc: "cc", v: 30_000), freq: .week, next: "2026-03-01")
+    b.recs["y"] = Recurring(id: "y", tx: Tx(kind: .income, acc: "cc", v: 12_000), freq: .year, next: "2026-05-01")
+    #expect(Engine.usualIncome(b, c, "2026-02") == 131_000)
+    #expect(Engine.usualCost(b, c, "2026-02") == 37_000)
+    #expect(Engine.usualCost(b, c, "2026-01") == 40_000)
+}
+
+@Test("guardar todo mês até juntar um total; se usar, volta a pedir")
+func savingsCap() throws {
+    let pot = Pot(id: "res", name: "Reserva", target: Goal(t: .month, v: 30_000, since: "2026-01", cap: 70_000))
+    var b = mk([start(500_000), buy("cc", "res", 20_000, "2026-03-10")], ["2026-01": ["res": 30_000], "2026-02": ["res": 30_000]], [pot])
+    func need(_ m: String) -> [Int] { let n = Engine.targetNeed(pot, Engine.compute(b, until: m), m); return [n.need, n.ask] }
+    let feb = need("2026-02"), mar = need("2026-03")
+    #expect(feb == [0, 30_000])
+    #expect(mar == [10_000, 10_000])
+    b.assign("2026-03", "res", 10_000)
+    let done = need("2026-03"), apr = need("2026-04")
+    #expect(done == [0, 10_000])
+    #expect(apr == [20_000, 20_000])
+    b.assign("2026-04", "res", 20_000)
+    let may = need("2026-05")
+    #expect(may == [0, 0])
+    #expect(try JSONDecoder().decode(Goal.self, from: JSONEncoder().encode(pot.target)) == pot.target)
+}

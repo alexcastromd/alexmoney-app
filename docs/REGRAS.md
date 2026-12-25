@@ -49,6 +49,7 @@ Cada cartão tem um pote de pagamento.
 ## 6. Metas
 
 - **Guardar mais X todo mês:** falta = X − distribuído no mês.
+- **Guardar X todo mês até juntar T** (reserva): falta = o menor entre X e T − saldo que veio, menos o distribuído. Ao chegar em T, para de pedir; se o dinheiro for usado, volta a pedir. A sugestão de T é 3 ou 6 vezes o gasto de um mês comum.
 - **Completar até X:** falta = X − (saldo que veio + distribuído). Em mês futuro, o saldo que viria não conta, porque ainda pode ser gasto.
 - **Juntar X até uma data:** (X − já juntado no período) ÷ meses que restam, incluindo este. Conta o que foi distribuído, não o saldo, para que pagar uma parte antes não reabra a meta. Se repete todo ano, o período novo começa no mês seguinte ao vencimento e aproveita o saldo que sobrou. Trocar uma data que já passou recomeça a contagem.
 - Se o pote estourou, falta pelo menos o valor do estouro.
@@ -59,8 +60,13 @@ Cada cartão tem um pote de pagamento.
 2. O que tem data, na ordem em que vence: agendados do mês, empréstimos pelo dia, faturas pelo vencimento e metas com data no fim do mês delas. Fatura vencida em aberto vem antes de todas.
 3. As outras metas.
 
+**Cobrir** e **Corrigir** tiram dinheiro nesta ordem, sempre do maior saldo para o menor: potes sem meta, potes com meta e, por último, os que já têm compromisso (imposto, empréstimo, meta com data, reserva com total). Corrigir aparece quando o livre fica negativo e preserva os agendados do mês.
+
 ### Outros recursos
 
+- **Virada do mês:** até o dia 10, o app mostra como o mês anterior terminou: sobra que continua nos potes, estouro que saiu do livre e estouro que ficou no cartão.
+- **Metas e renda:** soma o que as metas pedem no mês e compara com a renda comum, que é o maior valor entre a média dos últimos 3 meses com renda e as rendas agendadas (semanal × 52 ÷ 12, anual ÷ 12). Meta adiada ou com data vencida não conta.
+- **Gasto de um mês comum:** média dos últimos 3 meses com gasto; sem histórico, a soma das metas mensais.
 - **Compra dividida:** cada parte vai para o seu pote e tem as suas parcelas. As partes precisam somar o total.
 - **Agendados:** entram quando a data chega e o app é aberto. O identificador é fixo por data, então dois aparelhos não duplicam. Dia 31 vira o último dia nos meses curtos. Um gasto que ainda vai cair no mês conta no que falta para o pote.
 - **Distribuir:** "O que falta" nunca passa do dinheiro livre. As opções por mês passado, gasto ou média podem passar, e a tela avisa.

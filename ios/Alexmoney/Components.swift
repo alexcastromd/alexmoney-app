@@ -146,6 +146,8 @@ extension View {
             .toolbarBackgroundVisibility(.visible, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
     }
+    /// Faixa escura atrás do relógio, nas telas sem barra de navegação.
+    func bandStrip() -> some View { overlay(alignment: .top) { Color.band.frame(height: 0).background(Color.band, ignoresSafeAreaEdges: .top) } }
     /// Fundo claro de petróleo nas listas e formulários.
     func pageBackground() -> some View { scrollContentBackground(.hidden).background(Color.page) }
 }
