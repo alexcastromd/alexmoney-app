@@ -1,15 +1,55 @@
 name: Fotos
-# TEMPORÁRIO: medição de tempo do simulador.
+# Só as fotos das telas do iPhone, com dados fictícios. Usa o Xcode 26, que tem mais máquinas livres; o app de verdade é feito no 27.
+# FOTOS26 troca o pouco que só existe no iOS 27. Roda quando o dono pede, pelo botão "Run workflow".
+# O workflow iOS usa este mesmo arquivo.
 on:
   workflow_dispatch:
+    inputs:
+      telas:
+        description: 'Só estas telas, separadas por espaço (ex.: mes pote-escuro). Vazio: todas'
+        required: false
+        type: string
+  workflow_call:
 permissions:
   contents: read
+concurrency:
+  group: fotos-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  medir:
+  fotos:
+    name: Fotos das telas
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - run: ios/medir.sh
+      - name: Conferir os nomes das telas
+        env:
+          TELAS: ${{ inputs.telas }}
+        run: ios/fotos.sh --conferir
+      - name: Desligar a busca do Mac, que disputa a máquina com o simulador
+        run: sudo mdutil -a -i off || true
+      - name: Compilar para o simulador
+        timeout-minutes: 5
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)"
+          xcodebuild -version
+          xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=26.1 SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG FOTOS26' ARCHS="$(uname -m)" COMPILER_INDEX_STORE_ENABLE=NO > build.log 2>&1 || { grep -E 'error:' build.log | sort -u; tail -20 build.log; exit 1; }
+      - name: Fotografar as telas
+        timeout-minutes: 22
+        env:
+          TELAS: ${{ inputs.telas }}
+        run: ios/fotos.sh build/Build/Products/Debug-iphonesimulator/Alexmoney.app
+      - name: Juntar tudo em uma imagem
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pillow
+          "$RUNNER_TEMP/py/bin/python" ios/folha.py fotos fotos/todas.jpg $(ios/fotos.sh --lista)
       - uses: actions/upload-artifact@v4
-        with: { name: medir, path: "*.png" }
+        if: always()
+        with:
+          name: fotos
+          path: fotos
+          retention-days: 14
