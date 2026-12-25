@@ -6,11 +6,10 @@ permissions:
   contents: read
 jobs:
   medir:
-    strategy: { fail-fast: false, matrix: { modo: [curta, longa, junto] } }
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: ios/medir.sh ${{ matrix.modo }}
+      - run: ios/medir.sh
       - uses: actions/upload-artifact@v4
-        with: { name: "medir-${{ matrix.modo }}", path: "*.png" }
+        with: { name: medir, path: "*.png" }
