@@ -237,9 +237,16 @@ export function accountBalance(state, accId) {
 
 // ---------- empréstimos ----------
 // Saldo devedor estimado pelas parcelas que faltam (tabela Price); rate = juros ao mês, em %.
+// Parcelas pagas: o total de cada mês dividido pela parcela. Duas juntas contam duas; multa pequena não conta; estorno desconta.
+export function loanPayments(state, loan) {
+  const by = {};
+  for (const t of txList(state)) if ((t.kind === 'expense' || t.kind === 'refund') && t.date >= loan.since) {
+    for (const p of t.split?.length ? t.split : [t]) if (p.cat === loan.cat) by[monthOf(t.date)] = (by[monthOf(t.date)] || 0) + (t.kind === 'refund' ? -p.v : p.v);
+  }
+  return Math.max(0, Object.values(by).reduce((a, v) => a + Math.floor(v / Math.max(1, loan.parcel) + 0.5), 0));
+}
 export function loanStatus(state, loan) {
-  const pays = txList(state).filter((t) => t.kind === 'expense' && t.cat === loan.cat && t.date >= loan.since).length;
-  const left = Math.max(0, loan.left - pays);
+  const left = Math.max(0, loan.left - loanPayments(state, loan));
   const r = (loan.rate || 0) / 100;
   const balance = Math.round(r ? (loan.parcel * (1 - (1 + r) ** -left)) / r : loan.parcel * left);
   return { left, balance, interest: loan.parcel * left - balance };
@@ -356,18 +363,20 @@ export function report(calc, months) {
   return { cats, flow, total: Object.values(cats).reduce((a, b) => a + b, 0) };
 }
 
-// "100+50", "+50" (soma ao atual) e "-20" (tira do atual). `read` converte um número escrito em centavos.
+// "100+50", "+50" (soma ao atual), "-20" (tira do atual) e "/2" (metade do atual). Vezes e dividir vêm antes de mais e menos. `read` converte um número escrito em centavos.
 export function mathAmount(text, current, read) {
   const s = String(text).replace(/\s|R\$/g, '');
   if (!s) return 0;
   const parts = s.match(/[+\-*/]?[\d.,]+/g);
   if (!parts || parts.join('') !== s) return null;
-  const rel = /^[+\-]/.test(s) && !(s[0] === '-' && current < 0);
-  let v = rel ? current : 0;
+  const rel = /^[+\-*/]/.test(s) && !(s[0] === '-' && current < 0);
+  let sum = 0, v = rel ? current : 0;
   for (const p of parts) {
     const op = /[+\-*/]/.test(p[0]) ? p[0] : '+', n = read(p.replace(/^[+\-*/]/, ''));
     if (n === null || (op === '/' && !n)) return null;
-    v = op === '+' ? v + n : op === '-' ? v - n : op === '*' ? (v * n) / 100 : (v * 100) / n;
+    if (op === '*') v = (v * n) / 100;
+    else if (op === '/') v = (v * 100) / n;
+    else { sum += v; v = op === '-' ? -n : n; }
   }
-  return Math.round(v);
+  return Math.round(sum + v);
 }

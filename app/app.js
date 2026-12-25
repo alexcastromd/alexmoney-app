@@ -385,7 +385,7 @@ ${err}${del(old && ['arch', old.archived ? 'Reabrir' : 'Encerrar'])}${save$()}</
   loan(id) {
     const l = S.loans[id] || {};
     return `<form data-submit="loan">${head(id ? l.name : 'Novo empréstimo')}${box(field('lname', 'Nome', l.name, 'placeholder="FIES"'), cash$('lparcel', 'Valor da parcela', l.parcel), field('lleft', 'Parcelas que faltam', id ? E.loanStatus(S, l).left : '', 'inputmode="numeric" placeholder="0"'), field('lday', 'Dia do vencimento', l.day, 'inputmode="numeric" placeholder="1 a 31"'), field('lrate', 'Juros ao mês, em %', l.rate ? String(l.rate).replace('.', ',') : '', 'inputmode="decimal" placeholder="0"'))}
-${note(`${id ? 'Cada gasto neste pote conta como uma parcela paga. ' : 'Vou criar um pote com a parcela como meta mensal. '}O saldo é estimado pela tabela Price; o valor do contrato pode variar.`)}${err}${del(id && ['delloan', 'Remover'])}${save$()}</form>`;
+${note(`${id ? 'O app conta as parcelas pelo total gasto neste pote em cada mês. ' : 'Vou criar um pote com a parcela como meta mensal. '}O saldo é estimado pela tabela Price; o valor do contrato pode variar.`)}${err}${del(id && ['delloan', 'Remover'])}${save$()}</form>`;
   },
   check() {
     const i = E.cardStatus(S, calc, ui.card, today()).next;
@@ -577,7 +577,7 @@ const submit = {
     const cat = old?.cat || newId(), group = 'Dívidas';
     // `left` vale a partir de agora: pagamentos já lançados não descontam de novo.
     const changed = !old || E.loanStatus(S, old).left !== left;
-    const paid = old && changed ? E.txList(S).filter((t) => t.kind === 'expense' && t.cat === cat && t.date >= old.since).length : 0;
+    const paid = old && changed ? E.loanPayments(S, old) : 0;
     const base = { loans: { [id]: { name: val('lname'), cat, parcel, left: changed ? left + paid : old.left, rate, day, since: old?.since || today() } },
       cats: { [cat]: { ...(old ? { name: val('lname') } : { name: val('lname'), group, words: I.plain(val('lname')), ord: 60, hidden: false }), target: { t: 'month', v: parcel, by: null, rep: null, since: S.cats[cat]?.target?.since || now() } } } };
     if (!S.groups?.includes(group)) base.groups = [...(S.groups || []), group];

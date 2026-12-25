@@ -42,7 +42,8 @@ Cada cartão tem um pote de pagamento.
 - **Pagamento parcial:** pagamentos quitam a fatura mais antiga primeiro. O que venceu em aberto soma na próxima. Juros não são adivinhados: lance quando aparecerem.
 - **Fatura parcelada pelo banco:** tira o valor da fatura atual e cria as parcelas novas, já com juros, nas próximas.
 - **Renda PJ:** uma porcentagem vai direto para o pote de impostos. Mudar a porcentagem não altera recebimentos antigos.
-- **Empréstimos:** saldo estimado pela tabela Price com as parcelas que faltam.
+- **Empréstimos:** saldo estimado pela tabela Price com as parcelas que faltam. As pagas são contadas pelo total do mês dividido pela parcela: duas juntas contam duas, multa pequena não conta, estorno desconta.
+- **Conta no campo:** vezes e dividir vêm antes de mais e menos; `/2` usa o valor atual.
 
 ## 6. Metas
 

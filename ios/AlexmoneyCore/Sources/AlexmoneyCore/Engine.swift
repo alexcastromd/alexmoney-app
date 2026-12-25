@@ -296,8 +296,14 @@ public enum Engine {
     }
 
     // ---------- empréstimos ----------
+    /// Parcelas pagas: o total de cada mês dividido pela parcela. Duas juntas contam duas; multa pequena não conta; estorno desconta.
     public static func loanPayments(_ b: Budget, _ loan: Loan) -> Int {
-        b.tx.values.filter { $0.kind == .expense && $0.cat == loan.cat && $0.date >= loan.since }.count
+        var by: [String: Int] = [:]
+        for t in b.tx.values where t.isPurchase && t.date >= loan.since {
+            let parts = t.isSplit ? t.split ?? [] : [SplitPart(cat: t.cat, v: t.v)]
+            for p in parts where p.cat == loan.cat { by[Dates.month(t.date), default: 0] += t.kind == .refund ? -p.v : p.v }
+        }
+        return max(0, by.values.reduce(0) { $0 + Int((Double($1) / Double(max(1, loan.parcel)) + 0.5).rounded(.down)) })
     }
     /// Saldo devedor estimado pelas parcelas que faltam (tabela Price).
     public static func loanStatus(_ b: Budget, _ loan: Loan) -> (left: Int, balance: Int) {
@@ -434,18 +440,19 @@ public enum Engine {
         if s.isEmpty { return 0 }
         let parts = Rx.math.part.all(s).map(\.text)
         if parts.isEmpty || parts.joined() != s { return nil }
-        let rel = s.hasPrefix("+") || (s.hasPrefix("-") && current >= 0)
-        var v = rel ? Double(current) : 0
+        let rel = "+*/".contains(s.first!) || (s.hasPrefix("-") && current >= 0)
+        var sum = 0.0, v = rel ? Double(current) : 0        // vezes e dividir vêm antes de mais e menos
         for p in parts {
             let op = "+-*/".contains(p.first!) ? p.first! : "+"
             guard let n = Importer.money("+-*/".contains(p.first!) ? String(p.dropFirst()) : p).map(Double.init), !(op == "/" && n == 0) else { return nil }
             switch op {
-            case "+": v += n
-            case "-": v -= n
+            case "+": sum += v; v = n
+            case "-": sum += v; v = -n
             case "*": v = v * n / 100
             default: v = v * 100 / n
             }
         }
+        v += sum
         return abs(v) <= Double(maxAmount) ? Int((v + 0.5).rounded(.down)) : nil
     }
 }

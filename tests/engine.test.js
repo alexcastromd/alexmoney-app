@@ -159,6 +159,18 @@ test('empréstimo: saldo pela tabela Price', () => {
   assert.equal(E.loanStatus(s, { ...l, rate: 0 }).balance, 600000);
 });
 
+test('empréstimo: conta parcelas pelo valor pago no mês', () => {
+  const l = { cat: 'fin', parcel: 42000, left: 10, since: '2026-01-01' }, paid = (...t) => E.loanPayments(mk(t), l);
+  const p = (v, d = '2026-02-10', more = {}) => buy('cc', 'fin', v, d, more);
+  assert.equal(paid(p(84000)), 2);                                   // duas juntas
+  assert.equal(paid(p(42000), p(1000)), 1);                          // parcela e multa
+  assert.equal(paid(p(21000), p(21000, '2026-02-20')), 1);           // paga em duas metades
+  assert.equal(paid(p(43500), p(43500, '2026-03-10')), 2);           // valor que varia um pouco
+  assert.equal(paid(p(42000), p(42000, '2026-02-12', { kind: 'refund' })), 0);
+  assert.equal(paid(p(50000, '2026-02-10', { cat: null, split: [{ cat: 'fin', v: 42000 }, { cat: 'mer', v: 8000 }] })), 1);
+  assert.equal(paid(p(42000, '2025-12-10')), 0);
+});
+
 test('o dinheiro sempre fecha: 400 históricos aleatórios', () => {
   let seed = 7;
   const r = (n) => (seed = (seed * 48271) % 2147483647) % n;
@@ -219,6 +231,7 @@ test('contas no campo, saldo conferido, idade do dinheiro e relatório', () => {
   const read = (x) => Math.round(parseFloat(x.replace(',', '.')) * 100);
   assert.deepEqual(['+50', '-20', '100+50', '1200/12', '10*3', '', 'x'].map((t) => E.mathAmount(t, 1000, read)), [6000, -1000, 15000, 10000, 3000, 0, null]);
   assert.equal(E.mathAmount('-5', -1000, read), -500);
+  assert.deepEqual(['100+50*2', '200-100/2', '+10*2', '/2', '*3', '100/3*3'].map((t) => E.mathAmount(t, 1000, read)), [20000, 15000, 3000, 500, 3000, 10000]);
   const s = mk([start(10000), buy('cc', 'mer', 2000, '2026-01-11', { clr: true }), buy('cc', 'mer', 1000, '2026-01-21'), { kind: 'income', acc: 'cc', date: '2026-01-05', v: 7000 }]);
   assert.equal(E.clearedBalance(s, 'cc'), 8000);
   assert.equal(E.moneyAge(s), 15);

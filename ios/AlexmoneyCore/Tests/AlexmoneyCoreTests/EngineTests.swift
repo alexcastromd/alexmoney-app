@@ -178,6 +178,20 @@ func loan() throws {
     #expect(Engine.loanStatus(b, l).balance == 600_000)
 }
 
+@Test("empréstimo: conta parcelas pelo valor pago no mês")
+func loanByValue() {
+    let l = Loan(id: "l", name: "FIES", cat: "fin", parcel: 42_000, left: 10, since: "2026-01-01")
+    func paid(_ t: Tx...) -> Int { Engine.loanPayments(mk(t), l) }
+    func p(_ v: Int, _ d: String = "2026-02-10", _ kind: TxKind = .expense) -> Tx { buy("cc", "fin", v, d, kind: kind) }
+    #expect(paid(p(84_000)) == 2 && paid(p(42_000), p(1000)) == 1)
+    #expect(paid(p(21_000), p(21_000, "2026-02-20")) == 1 && paid(p(43_500), p(43_500, "2026-03-10")) == 2)
+    #expect(paid(p(42_000), p(42_000, "2026-02-12", .refund)) == 0 && paid(p(42_000, "2025-12-10")) == 0)
+    var s = p(50_000)
+    s.cat = nil
+    s.split = [SplitPart(cat: "fin", v: 42_000), SplitPart(cat: "mer", v: 8000)]
+    #expect(paid(s) == 1)
+}
+
 @Test("o dinheiro sempre fecha: 400 históricos aleatórios")
 func invariant() {
     var seed = 7
@@ -255,6 +269,7 @@ func assignModes() {
 func misc() {
     #expect(["+50", "-20", "100+50", "1200/12", "10*3", "", "x"].map { Engine.mathAmount($0, current: 1000) } == [6000, -1000, 15_000, 10_000, 3000, 0, nil])
     #expect(Engine.mathAmount("-5", current: -1000) == -500)
+    #expect(["100+50*2", "200-100/2", "+10*2", "/2", "*3", "100/3*3"].map { Engine.mathAmount($0, current: 1000) } == [20_000, 15_000, 3000, 500, 3000, 10_000])
     #expect(Engine.mathAmount("1.200,50", current: 0) == 120_050)
     let b = mk([start(10_000), buy("cc", "mer", 2_000, "2026-01-11", clr: true), buy("cc", "mer", 1_000, "2026-01-21"), income(7_000, "2026-01-05")])
     #expect(Engine.clearedBalance(b, "cc") == 8_000)
