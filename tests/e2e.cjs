@@ -134,7 +134,7 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   await tap(a, 'Desfazer'); await a.waitForTimeout(200); assert.match(await a.locator('.money').innerText(), /3\.754,10/);
 
   // conta que começa no dia 1, com saldo zero, guarda a data
-  await a.getByRole('button', { name: 'Conta', exact: true }).click(); await a.fill('#aname', 'Inter'); await a.fill('#adate', back); await shot(a, 'conta'); await submit(a); await a.waitForTimeout(150);
+  await a.getByRole('button', { name: 'Conta', exact: true }).click(); await a.locator('dialog').getByRole('button', { name: 'Inter', exact: true }).click(); assert.equal(await a.inputValue('#aname'), 'Inter conta'); await wide(a, 'bancos'); await a.fill('#adate', back); await shot(a, 'conta'); await submit(a); await a.waitForTimeout(150);
   assert.ok(Object.values(db).flatMap((x) => Object.values(x.tx || {})).some((t) => t?.kind === 'start' && t.v === 0 && t.date === back)); await tap(a, 'Desfazer'); await a.waitForTimeout(150);
 
   // conferir a conta com o banco

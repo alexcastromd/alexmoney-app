@@ -243,8 +243,9 @@ export function parseText(state, text, today, value = null) {
     const look = (w, score) => { if (w && score + w.length > best) { acc = id; best = score + w.length; cut = w; } };
     if (full) for (const w of [plain(a.name), full]) if (s.includes(` ${w} `)) look(w, 200);
     for (const w of words) {
+      if (w === 'mercado' || w === 'pago') continue;          // "no mercado" é o lugar; a conta Mercado Pago só pelo nome inteiro
       if (new RegExp(` (?:no|na|pelo|pela|conta|cartao|banco|credito|debito|pix) ${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} `).test(s)) look(w, 100);
-      else if (s.includes(` ${w} `) && w !== 'mercado' && !guessCat({ ...state, tx: {} }, w)) look(w, 0);
+      else if (s.includes(` ${w} `) && !guessCat({ ...state, tx: {} }, w)) look(w, 0);
     }
   }
   const wantsCard = n > 1 || /\b(credito|cartao)\b/.test(s), wantsCash = /\b(pix|debito|dinheiro)\b/.test(s) || (!!acc && (cut.startsWith('conta ') || s.includes(` conta ${cut} `)));

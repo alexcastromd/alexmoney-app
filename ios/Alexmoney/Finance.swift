@@ -47,18 +47,18 @@ struct CentsField: View {
     private func text(_ v: Int) -> String { v == 0 ? "" : String(v) }
 }
 
-/// Bloco de cor no alto de um formulário, com a mesma água das outras telas.
+/// Bloco de cor no alto de um formulário. Só tem água quando ela mede dinheiro.
 struct Panel<Content: View>: View {
     var color = Color.band
     var water = Color.water
-    var level = 0.3
+    var level: Double?
     @ViewBuilder var content: Content
     var body: some View {
         content
             .frame(maxWidth: .infinity)
             .padding(20)
             .foregroundStyle(.white)
-            .background { Water(level: level, color: water).background(color) }
+            .background { ZStack { color; if let level { Water(level: level, color: water) } } }
             .clipShape(.rect(cornerRadius: 26))
             .animation(.smooth(duration: 0.5), value: level)
             .heroRow()
@@ -72,7 +72,7 @@ struct AmountPanel: View {
     var note = ""
     var color = Color.band
     var water = Color.water
-    var level = 0.3
+    var level: Double?
     @FocusState private var focused: Bool
     var body: some View {
         Panel(color: color, water: water, level: level) {
@@ -92,7 +92,7 @@ struct TotalPanel: View {
     var note = ""
     var color = Color.band
     var water = Color.water
-    var level = 0.3
+    var level: Double?
     var body: some View {
         Panel(color: color, water: water, level: level) {
             VStack(alignment: .leading, spacing: 2) {
@@ -141,7 +141,7 @@ struct PlasticCard: View {
         }
         .foregroundStyle(.white).padding(20)
         .frame(maxWidth: .infinity, minHeight: 200)
-        .background { Water(level: 0.52, color: colors.0, wave: 11, length: 70, moving: false).background(colors.1) }
+        .background(LinearGradient(colors: [colors.0, colors.1], startPoint: .topLeading, endPoint: .bottomTrailing))
         .clipShape(.rect(cornerRadius: 22)).contentShape(.rect(cornerRadius: 22))
         .animation(.smooth, value: name)
         .accessibilityElement(children: .combine)
@@ -180,12 +180,56 @@ struct AccountIcon: View {
     }
 }
 
-/// Bancos comuns: um toque preenche o nome e a cor.
-struct BankChips: View {
-    @Binding var name: String
-    private static let banks = ["Nubank", "Itaú", "Inter", "Santander", "Bradesco", "Banco do Brasil", "Caixa", "C6"]
+/// Bancos mais comuns no Brasil, todos à vista. Quem usa decide o que um toque faz.
+struct BankPicker: View {
+    var card: Bool
+    var chosen: Set<String>
+    var pick: (String) -> Void
+
+    static let shared = ["Nubank", "Itaú", "Bradesco", "Caixa", "Banco do Brasil", "Santander", "Inter", "C6", "Mercado Pago", "PicPay", "Sicoob", "Sicredi"]
+    static func names(card: Bool) -> [String] { shared + (card ? ["XP"] : ["PagBank", wallet]) }
+    static let wallet = "Carteira"
+    /// O nome da conta diz que é conta, para não se confundir com o cartão do mesmo banco.
+    static func title(_ bank: String, card: Bool) -> String { card || bank == wallet ? bank : "\(bank) conta" }
+
     var body: some View {
-        Chips(items: Self.banks.map { .init(id: $0, name: $0, color: CardColor.of($0).0) }, selection: name) { name = $0 }
+        Flow(spacing: 8) {
+            ForEach(Self.names(card: card), id: \.self) { bank in
+                let on = chosen.contains(Self.title(bank, card: card))
+                Button { pick(Self.title(bank, card: card)) } label: {
+                    HStack(spacing: 8) {
+                        if on { Image(systemName: "checkmark").font(.footnote.weight(.bold)) } else { Circle().fill(bank == Self.wallet ? Color.potGreen : CardColor.of(bank).0).frame(width: 12, height: 12) }
+                        Text(bank).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    }
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+                    .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+        .sensoryFeedback(.selection, trigger: chosen)
+    }
+}
+
+/// Itens lado a lado, passando para a linha de baixo quando não cabem.
+struct Flow: Layout {
+    var spacing: Double
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { place(proposal.width ?? 320, subviews).size }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, p) in zip(subviews, place(bounds.width, subviews).points) {
+            view.place(at: CGPoint(x: bounds.minX + p.x, y: bounds.minY + p.y), proposal: ProposedViewSize(width: min(bounds.width, view.sizeThatFits(.unspecified).width), height: nil))
+        }
+    }
+    private func place(_ width: CGFloat, _ views: Subviews) -> (points: [CGPoint], size: CGSize) {
+        var points: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0
+        for view in views {
+            let s = view.sizeThatFits(.unspecified), w = min(s.width, width)
+            if x > 0 && x + w > width { x = 0; y += line + spacing; line = 0 }
+            points.append(CGPoint(x: x, y: y))
+            x += w + spacing; line = max(line, s.height)
+        }
+        return (points, CGSize(width: width, height: y + line))
     }
 }
 
@@ -291,22 +335,28 @@ struct DayField: View {
 }
 
 // ---------- salvar ----------
-/// Botão de confirmar, embaixo e à direita, com o erro logo acima dele.
+/// Botão de confirmar, de ponta a ponta em uma barra própria, com o erro logo acima dele.
 struct SaveBar: View {
     var title: String
     var enabled = true
     var error: String?
     var action: () -> Void
     var body: some View {
-        VStack(alignment: .trailing, spacing: 10) {
+        VStack(spacing: 10) {
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").font(.subheadline.weight(.medium)).foregroundStyle(Color.miss)
-                    .padding(.horizontal, 16).padding(.vertical, 12).background(Color.card, in: .rect(cornerRadius: 16)).shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+                Label(error, systemImage: "exclamationmark.triangle.fill").font(.subheadline.weight(.medium)).foregroundStyle(Color.miss).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button(action: action) { Label(title, systemImage: "checkmark.circle.fill").font(.headline).padding(.horizontal, 6) }
+            Button(action: action) { Text(title).font(.headline).frame(maxWidth: .infinity) }
                 .buttonStyle(.glassProminent).controlSize(.large).disabled(!enabled)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.horizontal, 20).padding(.vertical, 10)
+        .bottomBar()
+    }
+}
+extension View {
+    /// Barra de baixo com fundo próprio: o texto da tela some atrás dela, sem ficar por baixo do botão.
+    func bottomBar() -> some View {
+        padding(.horizontal, side).padding(.vertical, 8).frame(maxWidth: .infinity)
+            .background(Color.page, ignoresSafeAreaEdges: .bottom)
+            .overlay(alignment: .top) { LinearGradient(colors: [Color.page.opacity(0), Color.page], startPoint: .top, endPoint: .bottom).frame(height: 14).offset(y: -14).allowsHitTesting(false) }
     }
 }

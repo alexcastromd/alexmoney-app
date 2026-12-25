@@ -34,7 +34,8 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
 
   await shot('g0'); await tap(a, 'Montar meu orçamento'); await h1(/dezembro de 2026/); await shot('g1'); await next();
   await h1(/cada conta/); await next(); assert.match(await a.innerText('#err'), /pelo menos uma conta/);
-  await fill('Nome', 'Nubank conta'); await fill('Saldo de hoje', '3.000,00');
+  await tap(a, 'Nubank'); await tap(a, 'Itaú'); assert.equal(await a.getByLabel('Nome').count(), 2); await shot('g2-bancos'); await tap(a, 'Itaú');      // marcar cria a conta; desmarcar tira a que está vazia
+  assert.equal(await a.getByLabel('Nome').count(), 1); assert.equal(await a.getByLabel('Nome').inputValue(), 'Nubank conta'); await fill('Saldo de hoje', '3.000,00'); await tap(a, 'Nubank'); assert.equal(await a.getByLabel('Nome').count(), 1);
   await tap(a, 'Mais uma conta'); await fill('Nome', 'Sobra', 1); await a.getByLabel('Está no cheque especial').nth(1).check();
   await tap(a, 'Mais uma conta'); await fill('Nome', 'Carteira', 2); await fill('Saldo de hoje', '100', 2);
   await tap(a, 'Tirar conta 2');                       // tirar a do meio não embaralha as outras
@@ -43,7 +44,7 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
 
   // fechar o app no meio: o rascunho continua
   await a.waitForTimeout(200); await a.reload(); await tap(a, 'Continuar de onde parei'); await h1(/cartões/);
-  await fill('Nome', 'Nubank'); await fill('Dia do fechamento', '3'); await fill('Dia do vencimento', '10'); await fill('Fatura aberta até agora', '500'); await shot('g3');
+  await tap(a, 'Nubank'); await fill('Dia do fechamento', '3'); await fill('Dia do vencimento', '10'); await fill('Fatura aberta até agora', '500'); await shot('g3');
   await tap(a, 'Etapa anterior'); assert.equal(await a.getByLabel('Saldo de hoje').first().inputValue(), '3.000,00'); await next(); await next();
   await h1(/entra/); await fill('De onde vem', 'Salário'); await fill('Valor', '4000'); await fill('Dia em que cai', '20'); await a.getByLabel('Cai em').selectOption({ label: 'Carteira' }); await shot('g4'); await next();
   await h1(/empréstimo/); await shot('g5'); await next();

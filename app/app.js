@@ -134,14 +134,17 @@ function gRows(list, title, more, draw) {
     return `<section id="g-${r.id}"><h2>${esc(title)} ${guide[list].length > 1 ? i + 1 : ''}${guide[list].length > 1 || list === 'extra' ? `<button type="button" class="rm" data-do="gdel" data-v="${list}" data-a="${i}" aria-label="Tirar ${esc(title.toLowerCase())} ${i + 1}">Tirar</button>` : ''}</h2>${box(...draw(f, s, r, i))}</section>`; }).join('') + `<button type="button" class="ghost" data-do="gadd" data-v="${list}">${more}</button>`;
 }
 const gChoice = (v, name, sub2) => `<button type="button" class="choice" data-do="gfrom" data-v="${v}" aria-pressed="${guide.from === v}"><b>${name}</b><span>${sub2}</span></button>`;
+// Bancos mais comuns no Brasil. O nome da conta diz que é conta, para não se confundir com o cartão do mesmo banco.
+const BANKS = ['Nubank', 'Itaú', 'Bradesco', 'Caixa', 'Banco do Brasil', 'Santander', 'Inter', 'C6', 'Mercado Pago', 'PicPay', 'Sicoob', 'Sicredi'], WALLET = 'Carteira';
+const banks = (card, used, act) => `<p class="foot">${act === 'gbank' ? 'Marque os que você usa.' : 'Qual banco?'} Não achou o seu? Escreva o nome abaixo.</p><div class="chips all">${[...BANKS, ...(card ? ['XP'] : ['PagBank', WALLET])].map((b, i) => { const n = card || b === WALLET ? b : `${b} conta`; return `<button type="button" data-do="${act}" data-v="${n}" data-a="${card ? 'cards' : 'cash'}" aria-pressed="${used.includes(n)}"><i style="background:${b === WALLET ? COLOR.green : cardColors(b, i)[0]}"></i>${b}</button>`; }).join('')}</div>`;
 const GUIDE = [
   () => [`Estamos em ${mLong(now())}`, 'Escolha de quando você quer acompanhar o seu dinheiro.',
     gChoice('today', `De hoje, ${dShort(today())}`, 'Você informa o que tem agora e segue daqui para frente. É o mais simples.')
     + gChoice('month', `Do dia 1 de ${MES[+now().slice(5) - 1]}`, 'Você informa o saldo do começo do dia 1 e depois importa o extrato e as faturas do mês.')],
   () => ['Quanto você tem em cada conta?', guide.from === 'month' ? 'Use o saldo do começo do dia 1.' : 'Use o saldo que aparece no banco agora. Dinheiro na carteira também conta.',
-    gRows('cash', 'Conta', 'Mais uma conta', (f, s) => [f('name', 'Nome', 'placeholder="Nubank conta"'), f('v', guide.from === 'month' ? 'Saldo no dia 1' : 'Saldo de hoje', MONEY), s('neg', 'Está no cheque especial')])],
+    banks(false, guide.cash.map((r) => r.name), 'gbank') + gRows('cash', 'Conta', 'Mais uma conta', (f, s) => [f('name', 'Nome', 'placeholder="Nubank conta"'), f('v', guide.from === 'month' ? 'Saldo no dia 1' : 'Saldo de hoje', MONEY), s('neg', 'Está no cheque especial')])],
   () => ['Quais cartões você usa?', `Se não usa cartão, siga em frente. ${guide.from === 'month' ? 'Deixe os valores em branco se for importar as faturas.' : 'Pegue os valores no app do banco.'}`,
-    gRows('cards', 'Cartão', 'Mais um cartão', (f) => [f('name', 'Nome', 'placeholder="Nubank"'), f('close', 'Dia do fechamento', DAY), f('due', 'Dia do vencimento', DAY), f('prev', 'Fatura fechada a pagar', MONEY), f('open', 'Fatura aberta até agora', MONEY)])],
+    banks(true, guide.cards.map((r) => r.name), 'gbank') + gRows('cards', 'Cartão', 'Mais um cartão', (f) => [f('name', 'Nome', 'placeholder="Nubank"'), f('close', 'Dia do fechamento', DAY), f('due', 'Dia do vencimento', DAY), f('prev', 'Fatura fechada a pagar', MONEY), f('open', 'Fatura aberta até agora', MONEY)])],
   () => ['O que entra todo mês?', 'Salário, bolsa, aluguel recebido. O app lança sozinho quando o dia chegar; até lá, não conta como dinheiro seu.',
     gRows('income', 'Renda', 'Mais uma renda', (f, s, r, i) => { const l = G.rows(guide, 'cash'); return [f('desc', 'De onde vem', 'placeholder="Salário"'), f('v', 'Valor', MONEY), f('day', 'Dia em que cai', DAY), l.length > 1 ? pick(`g-${r.id}-acc`, 'Cai em', options(l, r.acc), `data-g="income.${i}.acc"`) : '', s('pj', `É da PJ (separa ${String(guideDocs().base.settings?.taxPct ?? 0).replace('.', ',')}% de imposto)`)]; })],
   () => ['Tem empréstimo ou financiamento?', 'FIES, carro, casa. Se não tem, siga em frente. Compras parceladas no cartão não entram aqui.',
@@ -385,6 +388,7 @@ ${box(field('cwords', 'Palavras', c.words || '', 'placeholder="padaria, feira"')
     const old = S.accounts[arg], type = old?.type || arg, a = old || { name: '', close: '', due: '' }, isCard = type === 'card';
     cur.type = type;
     return `<form data-submit="acc">${head(old ? old.name : isCard ? 'Novo cartão' : 'Nova conta')}
+${old ? '' : banks(isCard, [], 'bank')}
 ${box(field('aname', 'Nome', a.name, `placeholder="${isCard ? 'Nubank' : 'Nubank conta'}"`), isCard ? field('aclose', 'Dia do fechamento', a.close, 'inputmode="numeric" placeholder="1 a 31"') + field('adue', 'Dia do vencimento', a.due, 'inputmode="numeric" placeholder="1 a 31"') : '')}
 ${old ? '' : isCard ? `${box(cash$('aprev', 'Fatura fechada a pagar', 0), cash$('aopen', 'Fatura aberta até agora', 0))}${note('Informe só o total e as compras anteriores a hoje não entram de novo ao importar. Se quiser ver compra por compra, deixe os dois em branco e importe as faturas. Lançando à mão uma compra parcelada em andamento, não inclua a parcela dela aqui.')}`
     : box(field('adate', 'Começar em', today(), `type="date" max="${today()}"`), cash$('abal', 'Saldo nesse dia', 0), sw('aneg', 'Está no cheque especial'))}${note('Começando no meio do mês, use hoje e o saldo de agora. Se quiser ver o mês inteiro, use o dia 1, com o saldo do começo daquele dia, e importe o extrato desde então.')}
@@ -716,6 +720,13 @@ const act = {
   },
   gback: () => { if (guide.step) guideStep(guide.step - 1); else { guide = null; render(); scrollTo(0, 0); } },
   gfrom: (v) => { guide.from = v; render(); },
+  bank: (v) => { $('aname').value = v; for (const b of document.querySelectorAll('[data-do=bank]')) b.setAttribute('aria-pressed', b.dataset.v === v); },
+  // Marcar preenche a linha vazia ou cria outra. Desmarcar só tira a linha que ainda não tem valores.
+  gbank: (v, list) => {
+    const l = guide[list], i = l.findIndex((r) => r.name === v), blank = l.find((r) => !G.filled(r));
+    if (i < 0) { if (blank) blank.name = v; else l.push({ ...G.newRow(list), name: v }); } else if (!G.filled({ ...l[i], name: '' })) { l.splice(i, 1); if (!l.length) l.push(G.newRow(list)); }
+    render();
+  },
   gadd: (v) => { const r = G.newRow(v); guide[v].push(r); render(); $(`g-${r.id}`)?.querySelector('input')?.focus(); },
   gdel: (v, i) => { guide[v].splice(+i, 1); render(); },
   begin: () => { store.commit(starter(today())); },

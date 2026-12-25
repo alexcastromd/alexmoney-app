@@ -35,8 +35,9 @@ struct InvoiceView: View {
     @ViewBuilder private func content(_ c: CardStatus) -> some View {
         let inv = selected ?? c.next.inv, isNext = inv == c.next.inv, colors = CardColor.of(c.card.name)
         let i = c.list.first { $0.inv == inv } ?? Invoice(inv: inv, close: Engine.closeDate(c.card, inv), due: Engine.dueDate(c.card, inv))
-        Band(level: isNext ? (c.toPay > 0 ? min(1, max(0, Double(c.set) / Double(c.toPay))) * 0.8 : 0.8) : 0.08, color: colors.1, water: colors.0) {
-            VStack(alignment: .leading, spacing: 20) {
+        let water: Double? = isNext && c.toPay > 0 ? min(1, max(0, Double(c.set) / Double(c.toPay))) * 0.8 : nil       // o que já foi separado
+        Band(level: water, color: colors.1, water: colors.0) {
+            VStack(alignment: .leading, spacing: 14) {
                 MonthStrip(selection: inv, lists: [c.list]) { m in withAnimation { selected = m } }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Vence \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")).font(.subheadline)
@@ -54,9 +55,9 @@ struct InvoiceView: View {
         }
         if isNext && c.rolled > 0 {
             Label("Inclui \(reais(c.rolled)) de fatura vencida em aberto", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss)
-                .padding(.horizontal, 20).padding(.top, 20)
+                .padding(.horizontal, side).padding(.top, 20)
         }
-        GroupTitle(title: "Compras", total: reais(i.total)).padding(.horizontal, 36).padding(.top, 28).padding(.bottom, 8)
+        GroupTitle(title: "Compras", total: reais(i.total)).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
         Card {
             ForEach(i.items.reversed()) { l in
                 Button { sheet = .tx(l.tx.id) } label: {
@@ -97,7 +98,7 @@ struct CheckInvoiceSheet: View {
                 model.change("Ajuste criado") { $0.put(Tx(kind: .adjust, acc: card, v: total - i.total, date: model.today, desc: "Ajuste de conferência", inv: i.inv)) }
             } content: {
                 let colors = CardColor.of(model.accountName(card))
-                Section { AmountPanel(title: "Total que aparece no banco", value: $total, note: "No app: \(reais(i.total))", color: colors.1, water: colors.0, level: total == i.total ? 0.6 : 0.25) } footer: {
+                Section { AmountPanel(title: "Total que aparece no banco", value: $total, note: "No app: \(reais(i.total))", color: colors.1, water: colors.0) } footer: {
                     Text("No app, a fatura que vence em \(dayShort(i.due)) soma \(reais(i.total)). Se for diferente, o melhor é achar o lançamento que falta. Ao salvar, crio um ajuste com a diferença, sem pote.")
                 }
             }

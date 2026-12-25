@@ -24,7 +24,7 @@ export function catIcon(id, c) {
   return /fies|escola|faculd/.test(n) ? 'school' : /carro/.test(n) ? 'car' : /casa|im[oó]vel/.test(n) ? 'house' : /pet|cachorro|gato/.test(n) ? 'paw' : 'tag';
 }
 
-const CARDS = [[/nubank|nu\b/, '#8a2be2', '#5b0fa8'], [/ita[uú]/, '#f27a1a', '#c44a00'], [/inter/, '#ff8a1f', '#d45a00'], [/santander|bradesco/, '#e0263c', '#9c0f2b'], [/brasil|\bbb\b/, '#1e5bd8', '#0d2f86'], [/caixa/, '#1b86c9', '#0b4f8a'], [/c6|black/, '#3a3a3f', '#141416']];
+const CARDS = [[/nubank|nu\b/, '#8a2be2', '#5b0fa8'], [/ita[uú]/, '#f27a1a', '#c44a00'], [/inter/, '#ff8a1f', '#d45a00'], [/santander|bradesco/, '#e0263c', '#9c0f2b'], [/brasil|\bbb\b/, '#1e5bd8', '#0d2f86'], [/caixa/, '#1b86c9', '#0b4f8a'], [/c6|black/, '#3a3a3f', '#141416'], [/mercado pago/, '#1a86d9', '#0b4f8f'], [/picpay/, '#12a05c', '#0a6238'], [/pagbank/, '#1f9d55', '#0c5c30'], [/sicoob/, '#0b8f86', '#075450'], [/sicredi/, '#3a9b2f', '#1f5e18'], [/\bxp\b/, '#3a3a3f', '#141416']];
 const REST = [['#0f8f8a', '#07575a'], ['#3e62d8', '#22348f'], ['#4a4d57', '#22242b']];
 export function cardColors(name, i) {
   const hit = CARDS.find(([re]) => re.test(name.toLowerCase()));

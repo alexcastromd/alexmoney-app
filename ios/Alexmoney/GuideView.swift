@@ -36,10 +36,10 @@ struct GuideView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
-                    if let error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(Color.miss).padding(10).background(Color.card, in: .rect(cornerRadius: 14)) }
+                    if let error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(Color.miss).frame(maxWidth: .infinity, alignment: .leading) }
                     Button(action: next) { Text(step == .give ? "Concluir" : "Continuar").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
                 }
-                .padding(.horizontal, 20).padding(.vertical, 8)
+                .bottomBar()
             }
         }
         .onChange(of: guide) { error = nil }
@@ -125,7 +125,30 @@ struct GuideView: View {
         .accessibilityAddTraits(guide.fromFirst == first ? .isSelected : [])
     }
 
+    /// Marcar um banco preenche a linha vazia ou cria outra. Desmarcar só tira a linha que ainda não tem valores.
+    private func banks(card: Bool) -> some View {
+        let used = Set(card ? guide.cards.map(\.name) : guide.cash.map(\.name))
+        return Section {
+            BankPicker(card: card, chosen: used) { name in
+                guard var g = model.guide else { return }
+                if card {
+                    if let i = g.cards.firstIndex(where: { $0.name == name }) {
+                        let c = g.cards[i]
+                        if c == .init(id: c.id, name: name) { g.cards.remove(at: i); if g.cards.isEmpty { g.cards = [.init()] } }
+                    } else if let i = g.cards.firstIndex(where: { $0 == .init(id: $0.id) }) { g.cards[i].name = name } else { g.cards.append(.init(name: name)) }
+                } else {
+                    if let i = g.cash.firstIndex(where: { $0.name == name }) {
+                        let c = g.cash[i]
+                        if c == .init(id: c.id, name: name) { g.cash.remove(at: i); if g.cash.isEmpty { g.cash = [.init()] } }
+                    } else if let i = g.cash.firstIndex(where: { $0 == .init(id: $0.id) }) { g.cash[i].name = name } else { g.cash.append(.init(name: name)) }
+                }
+                withAnimation { model.guide = g }
+            }
+        } header: { Text("Marque os que você usa") } footer: { Text("Não achou o seu? Escreva o nome abaixo.") }
+    }
+
     @ViewBuilder private var cash: some View {
+        banks(card: false)
         ForEach(guide.cash) { row in
             let r = bind(\.cash, row)
             Section {
@@ -138,11 +161,11 @@ struct GuideView: View {
     }
 
     @ViewBuilder private var cards: some View {
+        banks(card: true)
         ForEach(guide.cards) { row in
             let r = bind(\.cards, row)
             Section {
                 PlasticCard(name: row.name, close: row.close, due: row.due, caption: "Fatura aberta", value: row.open > 0 ? row.open : nil).heroRow()
-                BankChips(name: r.name)
                 TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: r.name, prompt: "Nubank")
                 DayField(title: "Dia do fechamento", symbol: "calendar", value: r.close)
                 DayField(title: "Dia do vencimento", symbol: "calendar", value: r.due)

@@ -32,7 +32,7 @@ struct MonthView: View {
                 ToolbarOverflowMenu {
                     Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
                     Button("Importar extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }
-                    Button("Configurações", systemImage: "gearshape") { model.section = .accounts; model.showingSettings = true }
+                    Button("Configurações", systemImage: "gearshape") { model.showingSettings = true }
                 }
             }
         }
@@ -43,29 +43,29 @@ struct MonthView: View {
     }
 
     @ViewBuilder private var firstAccounts: some View {
-        Band(level: 0.3) { Text("Primeiro, suas contas").font(.title.weight(.bold)).padding(.vertical, 24) }
+        Band { Text("Primeiro, suas contas").font(.title.weight(.bold)).padding(.vertical, 24) }
         Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar o guia" : "Montar com o guia").frame(maxWidth: .infinity) }
-            .buttonStyle(.glassProminent).controlSize(.large).padding(.horizontal, 20).padding(.top, 24)
+            .buttonStyle(.glassProminent).controlSize(.large).padding(.horizontal, side).padding(.top, 24)
         Card {
             Button { sheet = .newAccount(.cash) } label: { Row(title: "Adicionar conta", detail: "Com o saldo de hoje") { Seal(symbol: "building.columns.fill", color: .potMint) }.cardRow() }
             Button { sheet = .newAccount(.card) } label: { Row(title: "Adicionar cartão", detail: "Com o que já está na fatura") { Seal(symbol: "creditcard.fill", color: .potIndigo) }.cardRow() }
         }
         .buttonStyle(.plain).padding(.top, 24)
-        Text("Cadastre todas antes de distribuir o dinheiro.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, 36).padding(.top, 8)
+        Text("Cadastre todas antes de distribuir o dinheiro.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
     }
 
     @ViewBuilder private var month: some View {
         band
         turnover
         if !model.activeCards.isEmpty {
-            title("Faturas").padding(.horizontal, 20).padding(.top, 28).padding(.bottom, 12)
+            SmallTitle(title: "Faturas")
             let single = model.activeCards.count == 1 || size.isAccessibilitySize
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: single ? 1 : 2), spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: single ? 1 : 2), spacing: 10) {
                 ForEach(model.activeCards) { c in
                     NavigationLink(value: c.id) { InvoiceCard(bill: bill(c)) }.buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, side)
         }
         let loose = model.envelope(noCategory).spent
         if loose != 0 {
@@ -76,12 +76,12 @@ struct MonthView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.top, 20)
+            .padding(.top, 12)
         }
-        potsHeader.padding(.horizontal, 20).padding(.top, 32)
+        potsHeader.padding(.horizontal, side).padding(.top, 18)
         let groups = potGroups
         ForEach(groups, id: \.name) { group($0) }
-        if groups.isEmpty { Text("Nenhum pote neste filtro.").foregroundStyle(Color.soft).padding(.horizontal, 20).padding(.top, 24) }
+        if groups.isEmpty { Text("Nenhum pote neste filtro.").foregroundStyle(Color.soft).padding(.horizontal, side).padding(.top, 20) }
     }
 
     private func title(_ t: String) -> some View { Text(t).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader) }
@@ -90,7 +90,7 @@ struct MonthView: View {
     private var band: some View {
         let free = model.free, cash = model.calc.months[model.month]?.cash ?? 0
         return Band(level: free > 0 && cash > 0 ? 0.14 + min(1, Double(free) / Double(cash)) * 0.39 : 0.08) {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 10) {
                 MonthStrip(selection: model.month, lists: model.activeCards.map(\.list)) { m in withAnimation { model.month = m } }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .bottom) { summary(free); Spacer(minLength: 12); distribute }
@@ -125,7 +125,7 @@ struct MonthView: View {
                 }
                 .padding(.horizontal, 16).padding(.top, 12)
             }
-            .padding(.top, 20)
+            .padding(.top, 12)
         }
     }
     @ViewBuilder private func fact(_ title: String, _ v: Int, bad: Bool = false) -> some View {
@@ -174,8 +174,7 @@ struct MonthView: View {
     }
 
     @ViewBuilder private func group(_ g: (name: String, pots: [Pot])) -> some View {
-        Text(g.name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft).accessibilityAddTraits(.isHeader)
-            .padding(.horizontal, 36).padding(.top, 24).padding(.bottom, 8)
+        SmallTitle(title: g.name)
         Card {
             ForEach(g.pots) { p in
                 Button { sheet = .pot(p.id) } label: { PotRow(pot: p) }
@@ -205,13 +204,12 @@ private struct InvoiceCard: View {
     var body: some View {
         let colors = CardColor.of(bill.name)
         VStack(alignment: .leading, spacing: 2) {
-            HStack { Text(bill.name).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading); Text(bill.due).fixedSize() }.font(.subheadline)
-            Text(reais(bill.total)).font(.title2.weight(.bold)).monospacedDigit().minimumScaleFactor(0.6).padding(.top, 14)
-            Text(bill.note).font(.subheadline).minimumScaleFactor(0.8)
+            HStack(spacing: 8) { Text(bill.name).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading); Text(num(bill.total)).fontWeight(.bold).monospacedDigit().layoutPriority(1).accessibilityLabel(reais(bill.total)) }.minimumScaleFactor(0.8)
+            HStack(spacing: 8) { Text(bill.note).minimumScaleFactor(0.75).frame(maxWidth: .infinity, alignment: .leading); Text(bill.due).fixedSize().accessibilityLabel("Vence \(bill.due)") }.font(.footnote.weight(.medium))
         }
-        .lineLimit(1).foregroundStyle(.white).padding(16)
+        .lineLimit(1).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 12)
         .background { Water(level: bill.level, color: colors.0, wave: 3, length: 32, moving: false).background(colors.1) }
-        .clipShape(.rect(cornerRadius: 22)).contentShape(.rect(cornerRadius: 22))
+        .clipShape(.rect(cornerRadius: 18)).contentShape(.rect(cornerRadius: 18))
         .accessibilityElement(children: .combine)
     }
 }
@@ -226,7 +224,7 @@ private struct PotRow: View {
         let env = model.envelope(pot.id), full = max(pot.target?.cap ?? pot.target?.v ?? 0, env.carry + env.assigned + env.inflow)
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
         HStack(spacing: 14) {
-            Jar(level: full > 0 ? Double(env.avail) / Double(full) : 0, color: model.color(pot.id), over: env.avail < 0)
+            Jar(level: full > 0 ? Double(env.avail) / Double(full) : 0, color: model.color(pot.id), over: env.avail < 0, symbol: model.symbol(pot.id))
             layout {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(pot.name).fontWeight(.medium)
@@ -238,7 +236,7 @@ private struct PotRow: View {
                     .accessibilityLabel("Disponível: \(reais(env.avail))")
             }
         }
-        .cardRow(minHeight: 62)
+        .cardRow(minHeight: 56)
         .accessibilityElement(children: .combine)
     }
 
@@ -279,12 +277,12 @@ struct MonthStrip: View {
                     ForEach(months, id: \.self) { m in
                         let v = sums[m] ?? 0, on = m == selection
                         Button { pick(m) } label: {
-                            VStack(spacing: 5) {
+                            VStack(spacing: 4) {
                                 RoundedRectangle(cornerRadius: 5).fill(.white.opacity(on ? 1 : m < model.now ? 0.25 : 0.45))
-                                    .frame(width: 14, height: v == 0 ? 0 : max(3, 30 * Double(v) / Double(top))).frame(height: 30, alignment: .bottom)
+                                    .frame(width: 14, height: v == 0 ? 0 : max(3, 18 * Double(v) / Double(top))).frame(height: 18, alignment: .bottom)
                                 Text(monthAbbr(m) + (m.hasSuffix("-01") ? " \(m.dropFirst(2).prefix(2))" : "")).font(.footnote.weight(on ? .bold : .medium)).fixedSize()
                             }
-                            .frame(minWidth: 46).padding(.vertical, 7)
+                            .frame(minWidth: 46).padding(.vertical, 5)
                             .background { if on { RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.18)) } else if m == model.now { RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.4)) } }
                             .contentShape(.rect)
                         }

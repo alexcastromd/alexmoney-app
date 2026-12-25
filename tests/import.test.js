@@ -151,3 +151,11 @@ test('extrato: conta de consumo, data na descrição e repetido mais próximo', 
   const rows = I.propose(b, 'nuc', [{ date: '2026-01-10', v: -1000, desc: 'Café' }, { date: '2026-01-06', v: -1000, desc: 'Café' }], false);
   assert.deepEqual(rows.map((r) => r.skip), ['já lançado', 'já lançado']);
 });
+
+test('frase: "no mercado" não escolhe a conta Mercado Pago', () => {
+  const s = { accounts: { a: { name: 'Nubank', type: 'card', close: 1, due: 8, ord: 0 }, b: { name: 'Mercado Pago conta', type: 'cash', ord: 1 } }, cats: {}, tx: {} };
+  const acc = (t) => I.parseText(s, t, '2026-01-15').acc;
+  assert.equal(acc('50 no mercado'), 'a');
+  assert.equal(acc('aluguel pago 1800'), 'a');
+  assert.equal(acc('padaria 20 no mercado pago'), 'b');
+});

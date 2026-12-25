@@ -38,9 +38,9 @@ private struct PotEditor: View {
         } content: {
             Section {
                 HStack(alignment: .bottom, spacing: 24) {
-                    Jar(level: Double(avail) / Double(max(goal, base + assigned, 1)), color: model.color(key), over: avail < 0, width: 112, moving: true)
+                    Jar(level: Double(avail) / Double(max(goal, base + assigned, 1)), color: model.color(key), over: avail < 0, symbol: model.symbol(key), width: 112, moving: true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(avail < 0 ? "Gastou a mais" : card != nil ? "Separado" : "Disponível", systemImage: model.symbol(key)).foregroundStyle(Color.soft)
+                        Text(avail < 0 ? "Gastou a mais" : card != nil ? "Separado" : "Disponível").foregroundStyle(Color.soft)
                         Text(reais(abs(avail))).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
                             .foregroundStyle(avail < 0 ? Color.miss : Color.primary).contentTransition(.numericText(value: Double(avail)))
                         Group {
@@ -171,11 +171,12 @@ private struct PotFormFields: View {
 
     var body: some View {
         FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0), action: save) {
-            let look = PotIcon.find(PotIcon.key(id ?? "", p))
+            let look = PotIcon.find(PotIcon.key(id ?? "", p)), env = id.map { model.envelope($0) } ?? Envelope()
+            let full = max(kind == nil ? 0 : kind == .month && capped ? cap : value, env.carry + env.assigned + env.inflow)
+            let level = full > 0 ? max(0, Double(env.avail) / Double(full)) : 0
             Section {
                 VStack(spacing: 10) {
-                    Jar(level: 0.62, color: look.color, width: 104, moving: true)
-                        .overlay { Image(systemName: look.symbol).font(.system(size: 34, weight: .semibold)).foregroundStyle(.white).offset(y: 26).accessibilityHidden(true) }
+                    Jar(level: level, color: look.color, symbol: look.symbol, width: 104, moving: true)
                     Text(p.name.isEmpty ? "Seu pote" : p.name).font(.title2.weight(.bold)).foregroundStyle(p.name.isEmpty ? Color.soft : Color.primary)
                     Text(kind == nil || value == 0 ? "Sem meta" : "Meta de \(reais(value))").font(.subheadline).foregroundStyle(Color.soft).monospacedDigit()
                 }
@@ -284,7 +285,7 @@ struct CoverSheet: View {
         let hole = cardId(key).map { model.card($0)?.missing ?? 0 } ?? max(0, -model.envelope(key).avail)
         let all = Engine.sources(model.budget, model.calc, model.month, for: key), easy = all.filter { !$0.locked }, locked = all.filter(\.locked)
         FormSheet(title: "Cobrir \(model.potName(key))", confirm: nil, action: {}) {
-            Section { TotalPanel(title: hole > 0 ? "Falta cobrir" : "Já está coberto", value: hole, note: monthLong(model.month).capitalizedFirst, level: 0.2) }
+            Section { TotalPanel(title: hole > 0 ? "Falta cobrir" : "Já está coberto", value: hole, note: monthLong(model.month).capitalizedFirst) }
             if hole > 0 {
                 Section {
                     if model.free > 0 { source(nil, "Livre para distribuir", model.free, hole) { Seal(symbol: "drop.fill", color: .brand) } }

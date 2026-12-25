@@ -405,9 +405,9 @@ public enum Importer {
             if words.isEmpty { continue }
             func look(_ w: String, _ score: Int) { if score + w.count > best { acc = a; best = score + w.count; cut = w } }
             for w in [plain(a.name), words.joined(separator: " ")] where s.contains(" \(w) ") { look(w, 200) }
-            for w in words {
+            for w in words where w != "mercado" && w != "pago" {        // "no mercado" é o lugar; a conta Mercado Pago só pelo nome inteiro
                 if Rx(" (?:no|na|pelo|pela|conta|cartao|banco|credito|debito|pix) \(NSRegularExpression.escapedPattern(for: w)) ").test(s) { look(w, 100) }
-                else if s.contains(" \(w) ") && w != "mercado" && places.guess(w) == nil { look(w, 0) }
+                else if s.contains(" \(w) ") && places.guess(w) == nil { look(w, 0) }
             }
         }
         let wantsCard = n > 1 || credit.test(s), wantsCash = debit.test(s) || (acc != nil && (cut.hasPrefix("conta ") || s.contains(" conta \(cut) ")))

@@ -12,7 +12,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 export const newRow = (list, id = uid()) => ({ id, ...BLANK[list] });
 export const newGuide = (today) => ({ step: 0, day: today, from: 'today', pots: {}, give: {}, extra: [], ...Object.fromEntries(['cash', 'cards', 'income', 'loans'].map((k) => [k, [newRow(k)]])) });
 // Linha em branco é ignorada; a conta em que a renda cai não conta como preenchida.
-const filled = (row) => Object.entries(row).some(([k, x]) => k !== 'id' && k !== 'acc' && (typeof x === 'string' ? x.trim() : x));
+export const filled = (row) => Object.entries(row).some(([k, x]) => k !== 'id' && k !== 'acc' && (typeof x === 'string' ? x.trim() : x));
 export const rows = (g, list) => (g[list] || []).filter(filled);
 // Potes que têm dinheiro por regra própria não entram na pergunta "quanto por mês".
 export const askable = (base) => Object.entries(base.cats || {}).filter(([id, c]) => c && !c.hidden && !['jur', 'par', base.settings?.taxCat].includes(id)).sort((a, b) => (a[1].ord || 0) - (b[1].ord || 0));

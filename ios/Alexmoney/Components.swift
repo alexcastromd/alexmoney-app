@@ -21,6 +21,7 @@ struct Jar: View {
     var level: Double                // 0 a 1
     var color: Color
     var over = false
+    var symbol: String?              // o ícone fica dentro do pote: branco onde há água, na cor do pote onde não há
     var width = 34.0
     var moving = false
     var body: some View {
@@ -30,13 +31,21 @@ struct Jar: View {
             ZStack {
                 Color.card
                 tint.opacity(0.2)
-                if level > 0 && !over { Water(level: min(0.88, max(0.1, level * 0.88)), color: color, wave: width * 0.05, length: width * 0.24, moving: moving) }
+                icon.foregroundStyle(tint)
+                if level > 0 && !over {
+                    water(color)
+                    icon.foregroundStyle(.white).mask { water(.black) }
+                }
             }
             .frame(width: width, height: width * 1.1)
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: width * 0.26, bottomLeadingRadius: width * 0.34, bottomTrailingRadius: width * 0.34, topTrailingRadius: width * 0.26))
         }
         .animation(.smooth(duration: 0.5), value: level)
         .accessibilityHidden(true)
+    }
+    private func water(_ c: Color) -> some View { Water(level: min(0.88, max(0.1, level * 0.88)), color: c, wave: width * 0.05, length: width * 0.24, moving: moving) }
+    private var icon: some View {
+        ZStack { if let symbol { Image(systemName: symbol).font(.system(size: width * 0.42, weight: .semibold)) } }.frame(width: width, height: width * 1.1)
     }
 }
 
@@ -95,23 +104,27 @@ struct Water: View {
     }
 }
 
-/// Faixa do topo, de ponta a ponta, que continua a cor da barra de navegação.
+/// Faixa do topo, de ponta a ponta, que continua a cor da barra de navegação. Só tem água quando ela mede dinheiro.
 struct Band<Content: View>: View {
-    var level: Double
+    var level: Double?
     var color = Color.band
     var water = Color.water
     @ViewBuilder var content: Content
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
+            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, 16)
             .foregroundStyle(.white)
-            .background { Water(level: level, color: water).background(color) }
+            .background { ZStack { color; if let level { Water(level: level, color: water) } } }
             .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26))
             .background(alignment: .top) { color.frame(height: 700).offset(y: -699) }      // ao puxar a tela para baixo
             .animation(.smooth(duration: 0.6), value: level)
     }
 }
+
+/// Margem lateral de blocos e títulos, igual em todas as telas. Textos pequenos alinham com o conteúdo dos cartões.
+let side = 20.0
+let inner = 36.0
 
 /// Cartão branco que agrupa linhas fora de uma lista.
 struct Card<Content: View>: View {
@@ -121,7 +134,19 @@ struct Card<Content: View>: View {
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity)
             .background(Color.card, in: .rect(cornerRadius: 22))
-            .padding(.horizontal, 20)
+            .padding(.horizontal, side)
+    }
+}
+
+/// Nome pequeno acima de um cartão, com o total à direita quando houver.
+struct SmallTitle: View {
+    var title: String
+    var total = ""
+    var body: some View {
+        HStack { Text(title).frame(maxWidth: .infinity, alignment: .leading); if !total.isEmpty { Text(total).monospacedDigit() } }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft)
+            .padding(.horizontal, inner).padding(.top, 16).padding(.bottom, 6)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -140,6 +165,14 @@ struct GroupTitle: View {
 }
 
 extension View {
+    /// Linha de uma lista que parece parte de um `Card`: dá para deslizar o dedo nela, o que um `Card` não permite.
+    func listCard(first: Bool, last: Bool) -> some View {
+        padding(.top, first ? 4 : 0).padding(.bottom, last ? 4 : 0)
+            .background(Color.card, in: UnevenRoundedRectangle(topLeadingRadius: first ? 22 : 0, bottomLeadingRadius: last ? 22 : 0, bottomTrailingRadius: last ? 22 : 0, topTrailingRadius: first ? 22 : 0))
+            .padding(.horizontal, side).listPiece()
+    }
+    /// Linha de lista de ponta a ponta, sem margem nem traço.
+    func listPiece() -> some View { listRowInsets(EdgeInsets()).listRowBackground(Color.page).listRowSeparator(.hidden) }
     /// Barra de navegação na cor da faixa, com texto claro.
     func bandBar(_ color: Color = .band) -> some View {
         toolbarBackground(color, for: .navigationBar)

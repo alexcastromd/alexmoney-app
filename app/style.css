@@ -169,3 +169,4 @@ h3{margin:20px 0 6px;font-size:16px}
 @media (prefers-reduced-motion:reduce){*,::after,::before{animation:none!important;transition:none!important}}
 .plan{display:flex;align-items:center;gap:2px}.plan input{width:96px;min-height:44px;border:0;border-bottom:2px solid var(--line);outline:0;background:none;text-align:right;font:inherit;font-size:16px;padding:0}.plan input:focus{border-color:var(--act)}
 .turn{background:var(--card);border-radius:20px;padding:14px 16px;margin-bottom:12px}.turn h2{margin:0 0 6px}
+.chips.all{flex-wrap:wrap;overflow:visible;margin:0;padding:4px 0 10px;gap:8px}.chips.all button{min-height:40px;display:flex;align-items:center;gap:7px}.chips.all i{width:11px;height:11px;border-radius:50%}

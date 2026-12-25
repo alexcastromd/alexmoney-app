@@ -219,15 +219,15 @@ private struct TxEditor: View {
     }
 
     /// O efeito no pote enquanto se digita: a água da faixa é o que ainda sobra nele.
-    private var impact: (note: String, level: Double, over: Bool) {
-        if fixed || rec != nil { return ("", 0.25, false) }
+    private var impact: (note: String, level: Double?, over: Bool) {
+        if fixed || rec != nil { return ("", nil, false) }
         switch move {
-        case .income: return ("Entra no dinheiro livre", 0.45, false)
-        case .transfer: return ("Não muda os potes", 0.3, false)
-        case .payment: return (model.card(t.to ?? "").map { "Fatura de \(reais($0.toPay)), vence \(dayShort($0.next.due))" } ?? "", 0.4, false)
+        case .income: return ("Entra no dinheiro livre", nil, false)
+        case .transfer: return ("Não muda os potes", nil, false)
+        case .payment: return (model.card(t.to ?? "").map { "Fatura de \(reais($0.toPay)), vence \(dayShort($0.next.due))" } ?? "", nil, false)
         case .expense, .refund: break
         }
-        guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", 0.2, false) }
+        guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", nil, false) }
         let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.out }
         let before = model.calc.envelope(line.month, cat).avail + old, after = before - line.out, name = model.potName(cat)
         if after < 0 { return ("Passa \(reais(-after)) do pote \(name)", 0.05, true) }
@@ -313,7 +313,7 @@ private struct TxEditor: View {
                         }
                     }
                 }
-                if t.kind == .expense && t.n > 1 { Text("Cada mês do orçamento recebe só a sua parcela.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, 36) }
+                if t.kind == .expense && t.n > 1 { Text("Cada mês do orçamento recebe só a sua parcela.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner) }
             }
         }
     }
@@ -371,7 +371,7 @@ private struct TxEditor: View {
                     Button("Mais um pote", systemImage: "plus") { withAnimation { t.split?.append(SplitPart(v: max(0, left))) } }.cardRow()
                     Button("Não dividir", systemImage: "xmark") { withAnimation { t.cat = t.split?.first?.cat; t.split = nil } }.cardRow()
                 }
-                Hint(left == 0 ? "Tudo dividido" : left > 0 ? "Falta dividir \(reais(left))" : "Passou \(reais(-left))", alert: left != 0).font(.footnote).padding(.horizontal, 36)
+                Hint(left == 0 ? "Tudo dividido" : left > 0 ? "Falta dividir \(reais(left))" : "Passou \(reais(-left))", alert: left != 0).font(.footnote).padding(.horizontal, inner)
             }
         }
     }

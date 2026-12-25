@@ -10,8 +10,11 @@ struct LogView: View {
         @Bindable var model = model
         let days = Dictionary(grouping: rows, by: \.date).sorted { $0.key > $1.key }
         NavigationStack {
-            List { content(days).listRowBackground(Color.card).listRowSeparator(.hidden) }
-            .pageBackground()
+            List { content(days) }
+            .listStyle(.plain).environment(\.defaultMinListRowHeight, 0).contentMargins(.top, 0, for: .scrollContent).contentMargins(.bottom, 24, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            // Ao puxar a tela para baixo, aparece a cor da faixa. As linhas têm fundo próprio.
+            .background { VStack(spacing: 0) { if overview && !days.isEmpty { Color.band.frame(height: 200) }; Color.page }.ignoresSafeArea() }
             .overlay { if days.isEmpty { if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) } } }
             .searchable(text: $query, prompt: "Nome, pote ou valor")
             .navigationTitle(title)
@@ -34,30 +37,31 @@ struct LogView: View {
 
     @ViewBuilder private func content(_ days: [(key: String, value: [Tx])]) -> some View {
         if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
-        if model.logFilter == .all && query.isEmpty && !days.isEmpty { summary }
-        if model.logFilter == .all && query.isEmpty && !model.budget.recs.isEmpty { scheduled }
+        if overview && !days.isEmpty { summary }
+        if overview && !model.budget.recs.isEmpty { scheduled }
         ForEach(days, id: \.key) { day, txs in
             let sum = total(txs)
-            Section { ForEach(txs) { row($0) } } header: {
-                HStack {
-                    Text(dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))")).frame(maxWidth: .infinity, alignment: .leading)
-                    if sum != 0 { Text((sum > 0 ? "+" : "") + num(sum)).monospacedDigit().accessibilityLabel("Total do dia: \(reais(sum))") }
-                }
-            }
+            SmallTitle(title: dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))"), total: sum == 0 ? "" : (sum > 0 ? "+" : "") + num(sum)).listPiece()
+            ForEach(txs) { t in row(t, first: t.id == txs.first?.id, last: t.id == txs.last?.id) }
         }
     }
 
-    /// O mês em uma olhada: o que entrou e o que saiu.
+    /// Lista inteira, sem filtro nem busca.
+    private var overview: Bool { model.logFilter == .all && query.isEmpty }
+
+    /// O mês em uma olhada: o que entrou e o que saiu. A água é o que ainda não saiu.
     @ViewBuilder private var summary: some View {
         if let f = Engine.report(model.calc, [model.now]).flow.first {
-            Section(monthLong(model.now).capitalizedFirst) {
-                Panel(level: waterLevel(f.income - f.out, of: f.income)) {
+            Band(level: f.income > 0 ? waterLevel(f.income - f.out, of: f.income) : nil) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(monthLong(model.now).capitalizedFirst).font(.subheadline)
                     HStack(alignment: .top, spacing: 16) {
                         stat("Entrou", f.income, "arrow.down.left")
                         stat("Saiu", f.out, "arrow.up.right")
                     }
                 }
             }
+            .listPiece()
         }
     }
     /// Transferências e saldos iniciais não contam no total do dia.
@@ -101,7 +105,7 @@ struct LogView: View {
         }
     }
 
-    private func row(_ t: Tx) -> some View {
+    private func row(_ t: Tx, first: Bool, last: Bool) -> some View {
         HStack(spacing: 4) {
             Button { sheet = .tx(t.id) } label: { TxRow(tx: t) }.buttonStyle(.plain)
             if checking {
@@ -113,6 +117,7 @@ struct LogView: View {
                 .accessibilityLabel("Conferido com o banco").accessibilityAddTraits(t.clr ? .isSelected : [])
             }
         }
+        .cardRow().listCard(first: first, last: last)
         .swipeActions(edge: .leading) { check(t).tint(Color.good) }
         .contextMenu { check(t) }
         .swipeActions(edge: .trailing) {
@@ -125,22 +130,26 @@ struct LogView: View {
     private func toggle(_ t: Tx) { model.change { $0.tx[t.id]?.clr.toggle() } }
 
     private func balance(_ id: String) -> some View {
-        Section {
-            LabeledContent("Saldo", value: reais(Engine.accountBalance(model.budget, id)))
-            LabeledContent("Conferido", value: reais(Engine.clearedBalance(model.budget, id)))
-            Button("Conferir com o banco") { sheet = .reconcile(id) }
+        Card {
+            LabeledContent("Saldo", value: reais(Engine.accountBalance(model.budget, id))).cardRow()
+            LabeledContent("Conferido", value: reais(Engine.clearedBalance(model.budget, id))).cardRow()
+            Button { sheet = .reconcile(id) } label: { Text("Conferir com o banco").fontWeight(.medium).foregroundStyle(Color.brand).cardRow() }.buttonStyle(.plain)
         }
+        .padding(.top, 16).listPiece()
     }
 
-    private var scheduled: some View {
-        Section("Agendados") {
-            ForEach(model.budget.recList) { r in
+    @ViewBuilder private var scheduled: some View {
+        let list = model.budget.recList
+        SmallTitle(title: "Agendados").listPiece()
+        Card {
+            ForEach(list) { r in
                 Button { sheet = .recurring(r.id) } label: {
-                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + (r.freq == .week ? "toda semana" : r.freq == .month ? "todo mês" : "todo ano"))
+                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + (r.freq == .week ? "toda semana" : r.freq == .month ? "todo mês" : "todo ano")).cardRow()
                 }
                 .buttonStyle(.plain)
             }
         }
+        .listPiece()
     }
 }
 
@@ -165,7 +174,7 @@ struct ReconcileSheet: View {
             }
         } content: {
             let colors = CardColor.of(model.accountName(id))
-            Section { AmountPanel(title: "Saldo no banco agora", value: $bank, note: "No app: \(reais(cleared)) conferidos", color: colors.1, water: colors.0, level: typed && diff == 0 ? 0.6 : 0.25) }
+            Section { AmountPanel(title: "Saldo no banco agora", value: $bank, note: "No app: \(reais(cleared)) conferidos", color: colors.1, water: colors.0) }
             Section {
                 Toggle("Saldo negativo", isOn: $negative)
                 if !typed { Button("O saldo é zero") { typed = true } }

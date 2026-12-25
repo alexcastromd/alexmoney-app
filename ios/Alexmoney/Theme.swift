@@ -48,7 +48,8 @@ enum PotIcon {
 enum CardColor {
     private static let known: [([String], UInt32, UInt32)] = [
         (["nubank"], 0x8A2BE2, 0x5B0FA8), (["itau"], 0xC44A00, 0x8A3200), (["inter"], 0xBF5000, 0x853600), (["santander", "bradesco"], 0xE0263C, 0x9C0F2B),
-        (["brasil"], 0x1E5BD8, 0x0D2F86), (["caixa"], 0x1674B0, 0x0B4F8A), (["c6", "black"], 0x3A3A3F, 0x141416),
+        (["brasil"], 0x1E5BD8, 0x0D2F86), (["caixa"], 0x1674B0, 0x0B4F8A), (["c6", "black", "xp"], 0x3A3A3F, 0x141416),
+        (["mercado pago"], 0x1470B8, 0x0B4F8F), (["picpay"], 0x0E7F49, 0x0A5A34), (["pagbank"], 0x14793E, 0x0C5530), (["sicoob"], 0x0A7C74, 0x075450), (["sicredi"], 0x2C7A23, 0x1F5718),
     ]
     /// Cor da água e do fundo de um cartão; texto branco é legível nas duas.
     static func of(_ name: String) -> (Color, Color) {

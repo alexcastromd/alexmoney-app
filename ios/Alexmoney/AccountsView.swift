@@ -6,7 +6,6 @@ struct AccountsView: View {
     @State private var sheet: Sheet?
 
     var body: some View {
-        @Bindable var model = model
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) { band; cash; cards; loans; settings; closed }.padding(.bottom, 24)
@@ -16,7 +15,6 @@ struct AccountsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
             .navigationDestination(for: String.self) { InvoiceView(id: $0) }
-            .navigationDestination(isPresented: $model.showingSettings) { SettingsView() }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Configurações", systemImage: "gearshape") { model.showingSettings = true } } }
         }
         .sheets($sheet)
@@ -40,9 +38,9 @@ struct AccountsView: View {
             .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
     private func header(_ title: String, _ total: Int? = nil) -> some View {
-        GroupTitle(title: title, total: total.map(reais)).padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 10)
+        GroupTitle(title: title, total: total.map(reais)).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
     }
-    private func note(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, 24).padding(.top, 8) }
+    private func note(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8) }
     private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 14) { Image(systemName: symbol).font(.title3).frame(width: 34).accessibilityHidden(true); Text(title).fontWeight(.medium) }.foregroundStyle(Color.brand).cardRow()
@@ -85,7 +83,7 @@ struct AccountsView: View {
                 }
                 .scrollTargetLayout()
             }
-            .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden).contentMargins(.horizontal, 20, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden).contentMargins(.horizontal, side, for: .scrollContent)
             note("A dívida total inclui as parcelas futuras.")
         }
         Card { action("Adicionar cartão", "plus.circle.fill") { sheet = .newAccount(.card) } }.padding(.top, model.activeCards.isEmpty ? 0 : 12)
@@ -173,7 +171,7 @@ private struct AccountFields: View {
                     AmountPanel(title: name.isEmpty ? "Saldo da conta" : "Saldo em \(name)", value: $balance, note: from == model.today ? "O que aparece no banco agora" : "No começo de \(dayShort(from))", color: colors.1, water: colors.0)
                 }
             }
-            if old == nil { Section { BankChips(name: $name) } }
+            if old == nil { Section { BankPicker(card: isCard, chosen: [name]) { name = $0 } } header: { Text("Qual banco?") } footer: { Text("Não achou o seu? Escreva o nome abaixo.") } }
             Section {
                 TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: isCard ? "Nubank" : "Nubank conta")
                 if isCard {

@@ -166,3 +166,14 @@ func statementDetails() {
     let rows = Importer.propose(b, "nuc", [StatementRow(date: "2026-01-10", v: -1000, desc: "Café"), StatementRow(date: "2026-01-06", v: -1000, desc: "Café")], flip: false)
     #expect(rows.map(\.skip) == ["já lançado", "já lançado"])
 }
+
+@Test("frase: \"no mercado\" não escolhe a conta Mercado Pago")
+func marketIsAPlace() {
+    var b = Budget()
+    b.accounts["a"] = Account(id: "a", name: "Nubank", type: .card, close: 1, due: 8, ord: 0)
+    b.accounts["b"] = Account(id: "b", name: "Mercado Pago conta", type: .cash, ord: 1)
+    func acc(_ t: String) -> String { Importer.parseText(b, t, today: "2026-01-15").acc }
+    #expect(acc("50 no mercado") == "a")
+    #expect(acc("aluguel pago 1800") == "a")
+    #expect(acc("padaria 20 no mercado pago") == "b")
+}

@@ -30,6 +30,7 @@ struct RootView: View {
         }
         .overlay(alignment: .bottom) { ToastView() }
         .sheets($sheet)
+        .sheet(isPresented: $model.showingSettings) { SettingsView() }
         .preferredColorScheme(theme.scheme)
         #if DEBUG
         .task { await tour() }
@@ -68,8 +69,10 @@ struct RootView: View {
         case "corrigir": model.change { $0.assign(model.now, "via", 1_400_000) }; sheet = .fix
         case "reserva": model.change { $0.cats["res"]?.target?.cap = 1_500_000 }; sheet = .editPot("res")
         case "lancar": sheet = .say
-        case "configuracoes": model.section = .accounts; model.showingSettings = true
+        case "configuracoes": model.showingSettings = true
         case "cartao": sheet = .newAccount(.card)
+        case "conta": sheet = .newAccount(.cash)
+        case "guia-cartoes": model.photoGuide(.cards)
         case "pagar": sheet = .pay("c1")
         case "editar-pote": sheet = .editPot("mer")
         case "guia-contas": model.photoGuide(.cash)

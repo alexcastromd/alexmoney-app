@@ -20,7 +20,7 @@ struct ImportSheet: View {
         } content: {
             Section {
                 if rows.isEmpty {
-                    Panel(level: 0.35) {
+                    Panel {
                         VStack(spacing: 8) {
                             Image(systemName: "doc.text.magnifyingglass").font(.system(size: 40)).accessibilityHidden(true)
                             Text("Traga o extrato do banco").font(.title3.weight(.bold))
@@ -28,7 +28,7 @@ struct ImportSheet: View {
                         }
                     }
                 } else {
-                    TotalPanel(title: "\(on.count) de \(rows.count) lançamentos", value: on.filter { $0.tx.kind == .expense }.reduce(0) { $0 + $1.tx.v }, note: "Total em gastos", level: waterLevel(on.count, of: rows.count))
+                    TotalPanel(title: "\(on.count) de \(rows.count) lançamentos", value: on.filter { $0.tx.kind == .expense }.reduce(0) { $0 + $1.tx.v }, note: "Total em gastos")
                 }
             }
             Section {

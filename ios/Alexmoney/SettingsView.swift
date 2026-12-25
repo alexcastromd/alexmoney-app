@@ -23,6 +23,7 @@ enum Theme: String, CaseIterable {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Theme.key) private var theme = Theme.auto
+    @Environment(\.dismiss) private var dismiss
     @State private var sheet: Sheet?
     @State private var restoring = false
     @State private var failed = false
@@ -33,13 +34,20 @@ struct SettingsView: View {
     @State private var discarding = false
 
     var body: some View {
+        NavigationStack { list }
+            .overlay(alignment: .bottom) { ToastView(inset: 24) }
+            .presentationDragIndicator(.visible)
+            .preferredColorScheme(theme.scheme)
+    }
+
+    private var list: some View {
         List {
             Group { look; money; if !model.isDemo { data }; if model.hasPrevious && !model.isDemo { previous }; restart }.listRowBackground(Color.card)
         }
         .pageBackground()
         .navigationTitle("Configurações")
         .navigationBarTitleDisplayMode(.inline)
-        .bandBar()
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } } }
         .sheets($sheet)
         .restoring(isPresented: $restoring, failed: $failed)
         .fileExporter(isPresented: $exporting, document: copy, contentType: .json, defaultFilename: "alexmoney-\(model.today)") { result in
