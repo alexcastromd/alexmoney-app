@@ -129,8 +129,8 @@ struct GuideView: View {
         ForEach(guide.cash) { row in
             let r = bind(\.cash, row)
             Section {
-                TextRow(title: "Nome", text: r.name, prompt: "Nubank conta")
-                AmountField(title: guide.fromFirst ? "Saldo no dia 1" : "Saldo de hoje", value: r.v)
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: r.name, prompt: "Nubank conta")
+                AmountField(title: guide.fromFirst ? "Saldo no dia 1" : "Saldo de hoje", symbol: "banknote", value: r.v)
                 Toggle("Está no cheque especial", isOn: r.negative)
             } header: { header("Conta", \.cash, row) }
         }
@@ -141,11 +141,13 @@ struct GuideView: View {
         ForEach(guide.cards) { row in
             let r = bind(\.cards, row)
             Section {
-                TextRow(title: "Nome", text: r.name, prompt: "Nubank")
-                IntField(title: "Dia do fechamento", value: r.close, prompt: "1 a 31")
-                IntField(title: "Dia do vencimento", value: r.due, prompt: "1 a 31")
-                AmountField(title: "Fatura fechada a pagar", value: r.closed)
-                AmountField(title: "Fatura aberta até agora", value: r.open)
+                PlasticCard(name: row.name, close: row.close, due: row.due, caption: "Fatura aberta", value: row.open > 0 ? row.open : nil).heroRow()
+                BankChips(name: r.name)
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: r.name, prompt: "Nubank")
+                DayField(title: "Dia do fechamento", symbol: "calendar", value: r.close)
+                DayField(title: "Dia do vencimento", symbol: "calendar", value: r.due)
+                AmountField(title: "Fatura fechada a pagar", symbol: "doc.text.fill", value: r.closed)
+                AmountField(title: "Fatura aberta até agora", symbol: "doc.text", value: r.open)
             } header: { header("Cartão", \.cards, row) }
         }
         more("Mais um cartão") { $0.cards.append(.init()) }
@@ -156,9 +158,9 @@ struct GuideView: View {
         ForEach(guide.income) { row in
             let r = bind(\.income, row)
             Section {
-                TextRow(title: "De onde vem", text: r.desc, prompt: "Salário")
-                AmountField(title: "Valor", value: r.v)
-                IntField(title: "Dia em que cai", value: r.day, prompt: "1 a 31")
+                TextRow(title: "De onde vem", symbol: "briefcase", text: r.desc, prompt: "Salário")
+                AmountField(title: "Valor", symbol: "banknote", value: r.v)
+                DayField(title: "Dia em que cai", symbol: "calendar", value: r.day)
                 if accounts.count > 1 {
                     Picker("Cai em", selection: Binding { accounts.contains { $0.id == r.wrappedValue.acc } ? r.wrappedValue.acc : accounts[0].id } set: { r.wrappedValue.acc = $0 }) {
                         ForEach(accounts) { Text($0.name).tag($0.id) }
@@ -174,10 +176,10 @@ struct GuideView: View {
         ForEach(guide.loans) { row in
             let r = bind(\.loans, row)
             Section {
-                TextRow(title: "Nome", text: r.name, prompt: "FIES")
-                AmountField(title: "Valor da parcela", value: r.parcel)
-                IntField(title: "Parcelas que faltam", value: r.left)
-                IntField(title: "Dia do vencimento", value: r.day, prompt: "1 a 31")
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: r.name, prompt: "FIES")
+                AmountField(title: "Valor da parcela", symbol: "banknote", value: r.parcel)
+                IntField(title: "Parcelas que faltam", symbol: "square.stack", value: r.left)
+                DayField(title: "Dia do vencimento", symbol: "calendar", value: r.day)
             } header: { header("Empréstimo", \.loans, row) }
         }
         more("Mais um empréstimo") { $0.loans.append(.init()) }
@@ -199,7 +201,7 @@ struct GuideView: View {
         ForEach(guide.extra) { row in
             let r = bind(\.extra, row)
             Section {
-                TextRow(title: "Nome", text: r.name, prompt: "Cachorro")
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: r.name, prompt: "Cachorro")
                 answer("Por mês", r.answer)
             } header: { header("Pote novo", \.extra, row, always: true) }
         }

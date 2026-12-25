@@ -16,7 +16,6 @@ struct LogView: View {
             .searchable(text: $query, prompt: "Nome, pote ou valor")
             .navigationTitle(title)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Novo gasto", systemImage: "plus") { sheet = .say }.disabled(model.activeAccounts.isEmpty) }
                 ToolbarItem(placement: .topBarPinnedTrailing) {
                     Menu("Filtrar", systemImage: model.logFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
                         Picker("Mostrar", selection: $model.logFilter) {
@@ -33,10 +32,46 @@ struct LogView: View {
 
     @ViewBuilder private func content(_ days: [(key: String, value: [Tx])]) -> some View {
         if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
+        if model.logFilter == .all && query.isEmpty && !days.isEmpty { summary }
         if model.logFilter == .all && query.isEmpty && !model.budget.recs.isEmpty { scheduled }
         ForEach(days, id: \.key) { day, txs in
-            Section(dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))")) { ForEach(txs) { row($0) } }
+            let sum = total(txs)
+            Section { ForEach(txs) { row($0) } } header: {
+                HStack {
+                    Text(dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))")).frame(maxWidth: .infinity, alignment: .leading)
+                    if sum != 0 { Text((sum > 0 ? "+" : "") + num(sum)).monospacedDigit().accessibilityLabel("Total do dia: \(reais(sum))") }
+                }
+            }
         }
+    }
+
+    /// O mês em uma olhada: o que entrou e o que saiu.
+    @ViewBuilder private var summary: some View {
+        if let f = Engine.report(model.calc, [model.now]).flow.first {
+            Section {
+                Panel(level: waterLevel(f.income - f.out, of: f.income)) {
+                    HStack(alignment: .top, spacing: 16) {
+                        stat("Entrou em \(monthName(model.now))", f.income, "arrow.down.left")
+                        stat("Saiu", f.out, "arrow.up.right")
+                    }
+                }
+            }
+        }
+    }
+    /// Transferências e saldos iniciais não contam no total do dia.
+    private func total(_ txs: [Tx]) -> Int {
+        var sum = 0
+        for t in txs {
+            if t.kind == .expense { sum -= t.v } else if t.kind == .refund || t.kind == .income { sum += t.v }
+        }
+        return sum
+    }
+    private func stat(_ title: String, _ v: Int, _ symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: symbol).font(.subheadline)
+            Text(reais(v)).font(.title2.weight(.bold)).monospacedDigit()
+        }
+        .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 
     /// O círculo de conferido só aparece ao olhar uma conta; nas outras telas, a marca fica no toque longo e no deslizar.
@@ -127,13 +162,13 @@ struct ReconcileSheet: View {
                 if diff != 0 { b.put(Tx(kind: .adjust, acc: id, v: diff, date: model.today, desc: "Ajuste de conferência", clr: true)) }
             }
         } content: {
+            let colors = CardColor.of(model.accountName(id))
+            Section { AmountPanel(title: "Saldo no banco agora", value: $bank, note: "No app: \(reais(cleared)) conferidos", color: colors.1, water: colors.0, level: typed && diff == 0 ? 0.6 : 0.25) }
             Section {
-                AmountField(title: "Saldo no banco agora", value: $bank, large: true)
                 Toggle("Saldo negativo", isOn: $negative)
                 if !typed { Button("O saldo é zero") { typed = true } }
             } footer: {
                 if typed { Hint(diff == 0 ? "Bateu com o banco." : "Diferença de \(reais(diff)). Se concluir assim, crio um ajuste.", alert: diff != 0) }
-                else { Text("No app: \(reais(cleared)) já conferidos.") }
             }
             Section("O que já aparece no banco") {
                 ForEach(wait) { t in

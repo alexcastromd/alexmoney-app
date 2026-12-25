@@ -55,7 +55,7 @@ private struct PotEditor: View {
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
             Section {
                 HStack(spacing: 12) {
-                    AmountField(title: "Distribuído", value: $assigned)
+                    AmountField(title: "Distribuído", symbol: "drop.fill", value: $assigned)
                     Stepper("Distribuído, de 10 em 10 reais", value: $assigned, step: 1_000).labelsHidden()
                 }
                 level(top: max(goal, saved + need, saved) + 50_000)
@@ -168,6 +168,16 @@ private struct PotFormFields: View {
 
     var body: some View {
         FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0), action: save) {
+            let look = PotIcon.find(PotIcon.key(id ?? "", p))
+            Section {
+                VStack(spacing: 10) {
+                    Jar(level: 0.62, color: look.color, width: 104, moving: true)
+                        .overlay { Image(systemName: look.symbol).font(.system(size: 34, weight: .semibold)).foregroundStyle(.white).offset(y: 26).accessibilityHidden(true) }
+                    Text(p.name.isEmpty ? "Seu pote" : p.name).font(.title2.weight(.bold)).foregroundStyle(p.name.isEmpty ? Color.soft : Color.primary)
+                    Text(kind == nil || value == 0 ? "Sem meta" : "Meta de \(reais(value))").font(.subheadline).foregroundStyle(Color.soft).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 8).animation(.smooth, value: look.key).heroRow()
+            }
             Section {
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
@@ -179,20 +189,20 @@ private struct PotFormFields: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                TextRow(title: "Nome", text: $p.name, prompt: "Mercado")
-                if addingGroup { TextRow(title: "Novo grupo", text: $newGroup, prompt: "Nome do grupo") } else {
-                    Picker("Grupo", selection: $p.group) { ForEach(model.budget.groupList.contains(p.group) ? model.budget.groupList : model.budget.groupList + [p.group], id: \.self) { Text($0) } }
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $p.name, prompt: "Mercado")
+                if addingGroup { TextRow(title: "Novo grupo", symbol: "folder", text: $newGroup, prompt: "Nome do grupo") } else {
+                    Picker(selection: $p.group) { ForEach(model.budget.groupList.contains(p.group) ? model.budget.groupList : model.budget.groupList + [p.group], id: \.self) { Text($0) } } label: { FieldLabel(title: "Grupo", symbol: "folder") }
                     Button("Criar outro grupo") { addingGroup = true }
                 }
             }
             Section {
-                Picker("Meta", selection: $kind) {
+                Picker(selection: $kind) {
                     Text("Sem meta").tag(GoalKind?.none)
                     Text("Guardar todo mês").tag(GoalKind?.some(.month))
                     Text("Completar até").tag(GoalKind?.some(.refill))
                     Text("Juntar até uma data").tag(GoalKind?.some(.by))
-                }
-                if kind != nil { AmountField(title: "Valor", value: $value) }
+                } label: { FieldLabel(title: "Meta", symbol: "target") }
+                if kind != nil { AmountField(title: "Valor", symbol: "banknote", value: $value) }
                 if kind == .by {
                     let from = min(by, model.now)
                     Picker("Até", selection: $by) { ForEach(0..<max(121, Dates.diff(from, by) + 1), id: \.self) { let m = Dates.add(from, $0); Text(monthLong(m)).tag(m) } }
@@ -200,8 +210,8 @@ private struct PotFormFields: View {
                 }
             } footer: { if let kind { Text(help(kind)) } }
             Section {
-                TextRow(title: "Palavras", text: $p.words, prompt: "padaria, feira")
-                TextRow(title: "Anotação", text: $p.note)
+                TextRow(title: "Palavras", symbol: "text.magnifyingglass", text: $p.words, prompt: "padaria, feira")
+                TextRow(title: "Anotação", symbol: "note.text", text: $p.note)
             } footer: { Text("Lançamentos com estas palavras caem neste pote. Separe por vírgula.") }
             if let id, id != model.budget.settings.taxCat, !model.budget.loans.values.contains(where: { $0.cat == id }) {
                 Section {
@@ -267,16 +277,12 @@ struct DistributeSheet: View {
             model.change("Dinheiro distribuído") { $0.add(plan, in: model.month) }
         } content: {
             Section {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(sum < 0 ? "Volta para o livre" : "Vai para os potes").foregroundStyle(Color.soft)
-                    Money(value: abs(sum))
-                    Text(model.free - sum < 0 ? "Passa do livre em \(reais(sum - model.free))" : "Continuam livres \(reais(model.free - sum))").monospacedDigit().foregroundStyle(model.free - sum < 0 ? Color.miss : Color.soft)
-                }
-                .accessibilityElement(children: .combine)
+                TotalPanel(title: sum < 0 ? "Volta para o livre" : "Vai para os potes", value: abs(sum),
+                           note: model.free - sum < 0 ? "Passa do livre em \(reais(sum - model.free))" : "Continuam livres \(reais(model.free - sum))",
+                           level: waterLevel(model.free - sum, of: model.free))
             }
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
             Section {
-                Picker("Como", selection: $mode) { ForEach(AssignMode.allCases, id: \.self) { Text(names[$0]!) } }
+                Chips(items: AssignMode.allCases.map { .init(id: $0.rawValue, name: names[$0]!) }, selection: mode.rawValue) { mode = AssignMode(rawValue: $0) ?? .need }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(help[mode]!)
@@ -284,7 +290,7 @@ struct DistributeSheet: View {
                 }
             }
             Section {
-                ForEach(plan) { a in Row(title: model.potName(a.key), value: (a.value > 0 ? "+" : "") + num(a.value)) { Dot(color: model.color(a.key)) } }
+                ForEach(plan) { a in Row(title: model.potName(a.key), value: (a.value > 0 ? "+" : "") + num(a.value)) { Seal(symbol: model.symbol(a.key), color: model.color(a.key)) } }
                 if plan.isEmpty { Text("Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.").foregroundStyle(Color.soft) }
             }
         }

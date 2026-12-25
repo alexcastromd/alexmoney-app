@@ -27,10 +27,6 @@ struct MonthView: View {
                 if model.month != model.now {
                     ToolbarItem(placement: .topBarLeading) { Button("Hoje") { withAnimation { model.month = model.now } } }
                 }
-                if !model.activeAccounts.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) { Button("Novo gasto", systemImage: "plus") { sheet = .say } }
-                        .visibilityPriority(.high)
-                }
                 ToolbarOverflowMenu {
                     Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
                     Button("Importar extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }

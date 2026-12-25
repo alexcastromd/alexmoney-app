@@ -20,17 +20,21 @@ struct AnalysisView: View {
 
     @ViewBuilder private var spending: some View {
         let r = Engine.report(model.calc, months(span)), spent = r.cats.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }, top = spent.first?.value ?? 1
+        Section { TotalPanel(title: span == 1 ? "Gasto em \(monthName(model.now))" : "Gasto em \(span) meses", value: r.total) }
         Section {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(span == 1 ? "Gasto em \(monthName(model.now))" : "Gasto em \(span) meses").foregroundStyle(Color.soft)
-                Money(value: r.total)
-            }
-            .accessibilityElement(children: .combine)
             Picker("Período", selection: $span.animation()) { Text("Este mês").tag(1); Text("3 meses").tag(3); Text("12 meses").tag(12) }.pickerStyle(.segmented).labelsHidden()
             ForEach(spent, id: \.key) { key, v in
-                VStack(spacing: 6) {
-                    HStack { Text(model.potName(key)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading); Text(num(v)).fontWeight(.semibold).monospacedDigit().fixedSize() }
-                    GeometryReader { g in RoundedRectangle(cornerRadius: 5).fill(model.color(key)).frame(width: max(6, g.size.width * Double(v) / Double(top))) }.frame(height: 14).accessibilityHidden(true)
+                HStack(spacing: 12) {
+                    Seal(symbol: model.symbol(key), color: model.color(key))
+                    VStack(spacing: 6) {
+                        HStack {
+                            Text(model.potName(key)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            Text("\(Int((Double(v) / Double(max(1, r.total)) * 100).rounded()))%").font(.subheadline).foregroundStyle(Color.soft)
+                            Text(num(v)).fontWeight(.semibold).fixedSize()
+                        }
+                        .monospacedDigit()
+                        GeometryReader { g in RoundedRectangle(cornerRadius: 4).fill(model.color(key)).frame(width: max(6, g.size.width * Double(v) / Double(top))) }.frame(height: 8).accessibilityHidden(true)
+                    }
                 }
                 .accessibilityElement(children: .combine)
             }

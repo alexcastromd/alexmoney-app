@@ -16,12 +16,6 @@ struct Seal: View {
     }
 }
 
-/// Ponto na cor do pote; o nome dele está sempre escrito ao lado.
-struct Dot: View {
-    var color: Color
-    var body: some View { Circle().fill(color).frame(width: 12, height: 12).accessibilityHidden(true) }
-}
-
 /// O pote: a água é o dinheiro que sobra nele. No vermelho, fica vazio e coral.
 struct Jar: View {
     var level: Double                // 0 a 1
@@ -229,80 +223,84 @@ struct TxRow: View {
         return p.joined(separator: ", ")
     }
 
-    private var dot: Color {
+    private var mark: (symbol: String, color: Color) {
         switch tx.kind {
-        case .expense, .refund: model.color(line?.cat ?? tx.split?.first?.cat ?? tx.cat ?? noCategory)
-        case .income: .good
-        case .transfer, .start, .adjust: .potGray
+        case .expense, .refund:
+            if line == nil && tx.isSplit { return ("arrow.triangle.branch", .potOrange) }
+            let key = line?.cat ?? tx.cat ?? noCategory
+            return (model.symbol(key), model.color(key))
+        case .income: return ("arrow.down.left", .good)
+        case .transfer: return (model.budget.isCard(tx.to) ? "creditcard.fill" : "arrow.left.arrow.right", .potIndigo)
+        case .start: return ("flag.fill", .potGray)
+        case .adjust: return ("slider.horizontal.3", .potGray)
         }
     }
 
     var body: some View {
         let name = tx.desc.isEmpty ? (tx.isPurchase ? model.potName(line?.cat ?? tx.cat) : Self.title(tx.kind)) : tx.desc
         Row(title: name, detail: subtitle, value: (tx.kind == .income ? "+" : "") + num(amount), valueColor: tx.kind == .income ? .good : .primary) {
-            Dot(color: dot)
+            Seal(symbol: mark.symbol, color: mark.color)
         }
     }
 }
 
 // ---------- campos ----------
-/// Campo de dinheiro em centavos. Aceita "1.234,56" e "12.50".
+/// Campo de dinheiro em centavos. Aceita "1.234,56" e "12.50". O nome nunca é cortado.
 struct AmountField: View {
     var title: String
+    var symbol: String?
     @Binding var value: Int
-    var large = false
     @State private var text = ""
 
     var body: some View {
-        Group {
-            if large {
-                VStack(spacing: 2) {
-                    Text(title).font(.subheadline).foregroundStyle(.secondary)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("R$").font(.title2.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                        field.font(.system(size: 44, weight: .bold)).minimumScaleFactor(0.5).fixedSize(horizontal: text.count < 11, vertical: false)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            } else {
-                LabeledContent(title) { field.multilineTextAlignment(.trailing) }
-            }
+        FieldLine(title: title, symbol: symbol) {
+            TextField("0,00", text: $text).keyboardType(.decimalPad).monospacedDigit().accessibilityLabel(title)
         }
         .onAppear { text = value == 0 ? "" : plainNum(value) }
         .onChange(of: text) { _, new in value = Importer.money(new) ?? 0 }
         .onChange(of: value) { _, new in if (Importer.money(text) ?? 0) != new { text = new == 0 ? "" : plainNum(new) } }
     }
+}
 
-    private var field: some View {
-        TextField("0,00", text: $text).keyboardType(.decimalPad).monospacedDigit().accessibilityLabel(title)
+/// Nome à esquerda, inteiro, e o campo à direita com o espaço que sobra.
+struct FieldLine<Field: View>: View {
+    var title: String
+    var symbol: String?
+    @ViewBuilder var field: Field
+    var body: some View {
+        HStack(spacing: 12) {
+            FieldLabel(title: title, symbol: symbol).layoutPriority(1)
+            field.multilineTextAlignment(.trailing).frame(minWidth: 96, maxWidth: .infinity, alignment: .trailing)
+        }
     }
 }
 
 struct IntField: View {
     var title: String
+    var symbol: String?
     @Binding var value: Int?
     var prompt = "0"
     var body: some View {
-        LabeledContent(title) {
-            TextField(prompt, value: $value, format: .number.grouping(.never)).keyboardType(.numberPad).multilineTextAlignment(.trailing).accessibilityLabel(title)
-        }
+        FieldLine(title: title, symbol: symbol) { TextField(prompt, value: $value, format: .number.grouping(.never)).keyboardType(.numberPad).accessibilityLabel(title) }
     }
 }
 
 struct TextRow: View {
     var title: String
+    var symbol: String?
     @Binding var text: String
     var prompt = "Opcional"
     var body: some View {
-        LabeledContent(title) { TextField(prompt, text: $text).multilineTextAlignment(.trailing).accessibilityLabel(title) }
+        FieldLine(title: title, symbol: symbol) { TextField(prompt, text: $text).accessibilityLabel(title) }
     }
 }
 
 struct DateRow: View {
     var title: String
+    var symbol: String?
     @Binding var date: String
     var body: some View {
-        DatePicker(title, selection: Binding { Dates.date(date) } set: { date = Dates.from($0) }, in: Dates.date("2000-01-01")...Dates.date("2100-12-31"), displayedComponents: .date)
+        DatePicker(selection: Binding { Dates.date(date) } set: { date = Dates.from($0) }, in: Dates.date("2000-01-01")...Dates.date("2100-12-31"), displayedComponents: .date) { FieldLabel(title: title, symbol: symbol) }
     }
 }
 
@@ -323,18 +321,19 @@ struct PotPicker: View {
 
 struct AccountPicker: View {
     var title: String
+    var symbol: String?
     var accounts: [Account]
     @Binding var selection: String
     var body: some View {
-        Picker(title, selection: $selection) {
+        Picker(selection: $selection) {
             if !accounts.contains(where: { $0.id == selection }) { Text("Escolha").tag(selection) }
             ForEach(accounts) { Text($0.name).tag($0.id) }
-        }
+        } label: { FieldLabel(title: title, symbol: symbol) }
     }
 }
 
 // ---------- janelas ----------
-/// Moldura das janelas com formulário: Fechar à esquerda, confirmar à direita, erro no alto.
+/// Moldura das janelas com formulário: Fechar no alto, confirmar embaixo com o erro logo acima.
 struct FormSheet<Content: View>: View {
     var title: String
     var confirm: String? = "Salvar"
@@ -349,11 +348,7 @@ struct FormSheet<Content: View>: View {
     var body: some View {
         NavigationStack {
             Form {
-                Group {
-                    if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss) }
-                    content
-                }
-                .listRowBackground(Color.card)
+                Group { content }.listRowBackground(Color.card)
             }
             .pageBackground()
             .scrollDismissesKeyboard(.interactively)
@@ -366,10 +361,8 @@ struct FormSheet<Content: View>: View {
                             Button("Descartar", role: .destructive) { dismiss() }
                         }
                 }
-                if let confirm {
-                    ToolbarItem(placement: .confirmationAction) { Button(confirm, systemImage: "checkmark", action: submit).buttonStyle(.glassProminent).disabled(!enabled) }
-                }
             }
+            .safeAreaInset(edge: .bottom) { if let confirm { SaveBar(title: confirm, enabled: enabled, error: error, action: submit) } }
         }
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(dirty)
@@ -377,6 +370,7 @@ struct FormSheet<Content: View>: View {
     }
 
     private func submit() {
+        error = nil
         do { try action(); dismiss() } catch let e as Invalid { withAnimation { error = e.message } } catch { self.error = "Não foi possível salvar." }
     }
 }

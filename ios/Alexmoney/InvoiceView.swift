@@ -95,7 +95,8 @@ struct CheckInvoiceSheet: View {
                 if total == i.total { model.toast = .init(text: "A fatura bate com o banco"); return }
                 model.change("Ajuste criado") { $0.put(Tx(kind: .adjust, acc: card, v: total - i.total, date: model.today, desc: "Ajuste de conferência", inv: i.inv)) }
             } content: {
-                Section { AmountField(title: "Total que aparece no banco", value: $total, large: true) } footer: {
+                let colors = CardColor.of(model.accountName(card))
+                Section { AmountPanel(title: "Total que aparece no banco", value: $total, note: "No app: \(reais(i.total))", color: colors.1, water: colors.0, level: total == i.total ? 0.6 : 0.25) } footer: {
                     Text("No app, a fatura que vence em \(dayShort(i.due)) soma \(reais(i.total)). Se for diferente, o melhor é achar o lançamento que falta. Ao salvar, crio um ajuste com a diferença, sem pote.")
                 }
             }
@@ -114,10 +115,11 @@ struct RefinanceSheet: View {
             FormSheet(title: "Parcelei a fatura", dirty: count != nil || parcel != 0) {
                 try model.change("Fatura parcelada") { try $0.refinance(card: card, value: value, parcels: count ?? 0, parcel: parcel, status: c, today: model.today) }
             } content: {
-                Section { AmountField(title: "Valor parcelado pelo banco", value: $value, large: true) }
+                let colors = CardColor.of(c.card.name)
+                Section { AmountPanel(title: "Valor parcelado pelo banco", value: $value, note: "Fatura: \(reais(c.toPay))", color: colors.1, water: colors.0) }
                 Section {
-                    IntField(title: "Número de parcelas", value: $count)
-                    AmountField(title: "Valor de cada parcela", value: $parcel)
+                    IntField(title: "Número de parcelas", symbol: "square.stack", value: $count)
+                    AmountField(title: "Valor de cada parcela", symbol: "banknote", value: $parcel)
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         let extra = min(48, max(0, count ?? 0)) * parcel - value

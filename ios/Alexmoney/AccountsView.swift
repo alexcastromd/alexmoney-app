@@ -11,11 +11,13 @@ struct AccountsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Group { cash; cards; loans; settings; closed }.listRowBackground(Color.card).listRowSeparator(.hidden)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) { band; cash; cards; loans; settings; closed }.padding(.bottom, 24)
             }
-            .pageBackground()
+            .background(Color.page)
             .navigationTitle("Contas")
+            .navigationBarTitleDisplayMode(.inline)
+            .bandBar()
             .navigationDestination(for: String.self) { InvoiceView(id: $0) }
         }
         .sheets($sheet)
@@ -28,60 +30,113 @@ struct AccountsView: View {
         }
     }
 
-    private var cash: some View {
-        Section {
-            ForEach(model.cashAccounts) { a in
-                let v = Engine.accountBalance(model.budget, a.id), wait = v - Engine.clearedBalance(model.budget, a.id)
-                Button { model.logFilter = .account(a.id); model.section = .log } label: {
-                    Row(title: a.name, detail: wait != 0 ? "\(num(wait)) a conferir" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "", value: num(v)) { EmptyView() }
-                }
-                .buttonStyle(.plain).swipeActions { edit(a) }.contextMenu { edit(a) }
+    private var money: Int { model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(model.budget, $1.id) } }
+    private var cardDebt: Int { model.activeCards.reduce(0) { $0 + $1.owed + $1.future } }
+    private var loanDebt: Int { model.budget.loanList.reduce(0) { $0 + Engine.loanStatus(model.budget, $1).balance } }
+
+    private var band: some View {
+        let have = money, debt = cardDebt + loanDebt
+        return Band(level: waterLevel(have, of: have + max(0, debt))) {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) { Text("Patrimônio").font(.subheadline); Money(value: have - debt) }.accessibilityElement(children: .combine)
+                HStack(spacing: 16) { stat("Em contas", have); stat("Em dívidas", debt) }
             }
-            Button("Adicionar conta", systemImage: "plus") { sheet = .newAccount(.cash) }
-        } header: { GroupTitle(title: "Dinheiro", total: reais(model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(model.budget, $1.id) })) }
+        }
+    }
+    private func stat(_ title: String, _ v: Int) -> some View {
+        VStack(alignment: .leading, spacing: 1) { Text(title).font(.subheadline); Text(reais(v)).font(.headline).monospacedDigit() }
+            .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+    }
+    private func header(_ title: String, _ total: Int? = nil) -> some View {
+        GroupTitle(title: title, total: total.map(reais)).padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 10)
+    }
+    private func note(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, 24).padding(.top, 8) }
+    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            HStack(spacing: 14) { Image(systemName: symbol).font(.title3).frame(width: 34).accessibilityHidden(true); Text(title).fontWeight(.medium) }.foregroundStyle(Color.brand).cardRow()
+        }
+        .buttonStyle(.plain)
     }
 
-    private var cards: some View {
-        Section {
-            ForEach(model.activeCards) { c in
-                NavigationLink(value: c.id) {
-                    Row(title: c.card.name, detail: "Fecha dia \(c.card.close), vence dia \(c.card.due)", value: num(-(c.owed + c.future))) { EmptyView() }
+    @ViewBuilder private var cash: some View {
+        header("Dinheiro", model.cashAccounts.count > 1 ? money : nil)
+        Fields {
+            ForEach(model.cashAccounts) { a in
+                let v = Engine.accountBalance(model.budget, a.id), wait = v - Engine.clearedBalance(model.budget, a.id)
+                HStack(spacing: 0) {
+                    Button { model.logFilter = .account(a.id); model.section = .log } label: {
+                        Row(title: a.name, detail: wait != 0 ? "\(num(wait)) a conferir" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "", value: num(v), valueColor: v < 0 ? .miss : .primary) { AccountIcon(account: a) }
+                    }
+                    .buttonStyle(.plain)
+                    Menu {
+                        Button("Conferir com o banco", systemImage: "checkmark.circle") { sheet = .reconcile(a.id) }
+                        Button("Editar conta", systemImage: "pencil") { sheet = .account(a.id) }
+                    } label: { Image(systemName: "ellipsis").foregroundStyle(Color.soft).frame(width: 44, height: 44).contentShape(.rect) }
+                        .accessibilityLabel("Opções de \(a.name)").padding(.trailing, -12)
                 }
-                .swipeActions { edit(c.card) }.contextMenu { edit(c.card) }
+                .cardRow(minHeight: 64)
             }
-            Button("Adicionar cartão", systemImage: "plus") { sheet = .newAccount(.card) }
-        } header: { GroupTitle(title: "Cartões", total: reais(-model.activeCards.reduce(0) { $0 + $1.owed + $1.future })) } footer: {
-            if !model.activeCards.isEmpty { Text("Toda a dívida, com as parcelas futuras.") }
+            action("Adicionar conta", "plus.circle.fill") { sheet = .newAccount(.cash) }
         }
     }
 
-    private var loans: some View {
-        let list = model.budget.loanList.map { (loan: $0, status: Engine.loanStatus(model.budget, $0)) }
-        return Section {
-            ForEach(list, id: \.loan.id) { l in
-                Button { sheet = .loan(l.loan.id) } label: { Row(title: l.loan.name, detail: "\(l.status.left) parcelas de \(num(l.loan.parcel))", value: num(-l.status.balance)) { EmptyView() } }.buttonStyle(.plain)
+    @ViewBuilder private var cards: some View {
+        header("Cartões", model.activeCards.count > 1 ? -cardDebt : nil)
+        if !model.activeCards.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 14) {
+                    ForEach(model.activeCards) { c in
+                        NavigationLink(value: c.id) { PlasticCard(name: c.card.name, close: c.card.close, due: c.card.due, caption: "Dívida total", value: c.owed + c.future) }
+                            .buttonStyle(.plain).containerRelativeFrame(.horizontal) { w, _ in min(320, w * 0.8) }
+                            .contextMenu { Button("Editar cartão", systemImage: "pencil") { sheet = .account(c.id) } }
+                    }
+                }
+                .scrollTargetLayout()
             }
-            Button("Adicionar empréstimo", systemImage: "plus") { sheet = .loan(nil) }
-        } header: { GroupTitle(title: "Empréstimos", total: reais(-list.reduce(0) { $0 + $1.status.balance })) } footer: { if !list.isEmpty { Text("O saldo é uma estimativa.") } }
+            .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden).contentMargins(.horizontal, 20, for: .scrollContent)
+            note("A dívida total inclui as parcelas futuras.")
+        }
+        Card { action("Adicionar cartão", "plus.circle.fill") { sheet = .newAccount(.card) } }.padding(.top, model.activeCards.isEmpty ? 0 : 12)
     }
 
-    private var settings: some View {
-        Section {
-            Button("Importar extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }.disabled(model.activeAccounts.isEmpty)
-            Button("Imposto da PJ: \(percentText(model.budget.settings.taxPct))%", systemImage: "building.columns") { sheet = .taxes }
-            Button("Salvar cópia", systemImage: "square.and.arrow.up") { copy = (try? model.backup()).map { BackupDocument(data: $0) }; exporting = copy != nil }
-            Button("Restaurar cópia", systemImage: "arrow.counterclockwise") { restoring = true }
-        } header: { GroupTitle(title: "Ajustes") } footer: { Text("A cópia serve também na versão web. Ao restaurar, os itens dela substituem os atuais; o que você criou depois continua.") }
+    @ViewBuilder private var loans: some View {
+        let list = model.budget.loanList
+        header("Empréstimos", list.count > 1 ? -loanDebt : nil)
+        Fields {
+            ForEach(list) { l in
+                let s = Engine.loanStatus(model.budget, l)
+                Button { sheet = .loan(l.id) } label: {
+                    VStack(spacing: 8) {
+                        Row(title: l.name, detail: "\(s.left) parcelas de \(num(l.parcel))", value: num(-s.balance)) { Seal(symbol: model.symbol(l.cat), color: model.color(l.cat)) }
+                        ProgressView(value: Double(max(0, l.left - s.left)), total: Double(max(1, l.left))).tint(model.color(l.cat)).accessibilityLabel("Parcelas pagas")
+                    }
+                    .cardRow(minHeight: 68)
+                }
+                .buttonStyle(.plain)
+            }
+            action("Adicionar empréstimo", "plus.circle.fill") { sheet = .loan(nil) }
+        }
+        if !list.isEmpty { note("O saldo é uma estimativa.") }
+    }
+
+    @ViewBuilder private var settings: some View {
+        header("Ajustes")
+        Fields {
+            action("Importar extrato", "square.and.arrow.down") { sheet = .importFile }.disabled(model.activeAccounts.isEmpty)
+            action("Imposto da PJ: \(percentText(model.budget.settings.taxPct))%", "building.columns") { sheet = .taxes }
+            action("Salvar cópia", "square.and.arrow.up") { copy = (try? model.backup()).map { BackupDocument(data: $0) }; exporting = copy != nil }
+            action("Restaurar cópia", "arrow.counterclockwise") { restoring = true }
+        }
+        note("A cópia serve também na versão web. Ao restaurar, os itens dela substituem os atuais; o que você criou depois continua.")
     }
 
     @ViewBuilder private var closed: some View {
         let old = model.budget.accountList.filter(\.archived)
         if !old.isEmpty {
-            Section { ForEach(old) { a in Button { sheet = .account(a.id) } label: { Row(title: a.name) { EmptyView() } }.buttonStyle(.plain) } } header: { GroupTitle(title: "Encerradas") }
+            header("Encerradas")
+            Fields { ForEach(old) { a in Button { sheet = .account(a.id) } label: { Row(title: a.name) { AccountIcon(account: a) }.cardRow() }.buttonStyle(.plain) } }
         }
     }
-
-    private func edit(_ a: Account) -> some View { Button("Editar", systemImage: "pencil") { sheet = .account(a.id) }.tint(.brand) }
 }
 
 struct AccountForm: View {
@@ -115,24 +170,35 @@ private struct AccountFields: View {
     }
 
     private var isCard: Bool { type == .card }
+    private var colors: (Color, Color) { CardColor.of(name) }
 
     var body: some View {
         FormSheet(title: old?.name ?? (isCard ? "Novo cartão" : "Nova conta"), dirty: name != (old?.name ?? "") || balance + closed + open != 0, action: save) {
             Section {
-                TextRow(title: "Nome", text: $name, prompt: isCard ? "Nubank" : "Nubank conta")
                 if isCard {
-                    IntField(title: "Dia do fechamento", value: $close, prompt: "1 a 31")
-                    IntField(title: "Dia do vencimento", value: $due, prompt: "1 a 31")
+                    let owed = old.flatMap { model.card($0.id) }.map { $0.owed + $0.future }
+                    PlasticCard(name: name, close: close, due: due, caption: old == nil ? "Fatura aberta" : "Dívida total", value: owed ?? (open > 0 ? open : nil)).heroRow()
+                } else if let old {
+                    TotalPanel(title: name.isEmpty ? "Sua conta" : name, value: Engine.accountBalance(model.budget, old.id), note: "Saldo atual", color: colors.1, water: colors.0)
+                } else {
+                    AmountPanel(title: name.isEmpty ? "Saldo da conta" : "Saldo em \(name)", value: $balance, note: from == model.today ? "O que aparece no banco agora" : "No começo de \(dayShort(from))", color: colors.1, water: colors.0)
+                }
+            }
+            if old == nil { Section { BankChips(name: $name) } }
+            Section {
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: isCard ? "Nubank" : "Nubank conta")
+                if isCard {
+                    DayField(title: "Dia do fechamento", symbol: "calendar.badge.clock", value: $close)
+                    DayField(title: "Dia do vencimento", symbol: "calendar.badge.exclamationmark", value: $due)
                 }
             }
             if old == nil {
                 Section {
                     if isCard {
-                        AmountField(title: "Fatura fechada a pagar", value: $closed)
-                        AmountField(title: "Fatura aberta até agora", value: $open)
+                        AmountField(title: "Fatura fechada a pagar", symbol: "doc.text.fill", value: $closed)
+                        AmountField(title: "Fatura aberta até agora", symbol: "doc.text", value: $open)
                     } else {
-                        DateRow(title: "Começar em", date: $from)
-                        AmountField(title: "Saldo nesse dia", value: $balance)
+                        DateRow(title: "Começar em", symbol: "calendar", date: $from)
                         Toggle("Está no cheque especial", isOn: $negative)
                     }
                 } footer: {
@@ -213,12 +279,18 @@ private struct LoanFields: View {
                 try $0.saveLoan(id: old?.id, name: name.trimmingCharacters(in: .whitespaces), parcel: parcel, left: left ?? 0, rate: rate ?? 0, day: min(31, max(1, day ?? 1)), today: model.today)
             }
         } content: {
+            let n = min(1200, max(0, left ?? 0)), total = max(old?.left ?? n, n, 1)
+            let owed = Engine.loanStatus(Budget(), Loan(cat: "", parcel: parcel, left: n, rate: rate ?? 0, since: "")).balance
             Section {
-                TextRow(title: "Nome", text: $name, prompt: "FIES")
-                AmountField(title: "Valor da parcela", value: $parcel)
-                IntField(title: "Parcelas que faltam", value: $left)
-                IntField(title: "Dia do vencimento", value: $day, prompt: "1 a 31")
-                PercentField(title: "Juros ao mês, em %", value: $rate)
+                TotalPanel(title: name.isEmpty ? "Falta pagar" : "Falta pagar de \(name)", value: owed, note: n > 0 && parcel > 0 ? "\(n) parcelas de \(num(parcel))" : "Preencha a parcela e quantas faltam",
+                           level: waterLevel(total - n, of: total))
+            }
+            Section {
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: "FIES")
+                AmountField(title: "Valor da parcela", symbol: "banknote", value: $parcel)
+                IntField(title: "Parcelas que faltam", symbol: "square.stack", value: $left)
+                DayField(title: "Dia do vencimento", symbol: "calendar", value: $day)
+                PercentField(title: "Juros ao mês, em %", symbol: "percent", value: $rate)
             } footer: {
                 Text((old != nil ? "O app conta as parcelas pelo total gasto neste pote em cada mês. " : "Vou criar um pote com a parcela como meta mensal. ") + "O saldo é estimado pela tabela Price; o valor do contrato pode variar.")
             }
@@ -229,10 +301,11 @@ private struct LoanFields: View {
 
 struct PercentField: View {
     var title: String
+    var symbol: String?
     @Binding var value: Double?
     var body: some View {
-        LabeledContent(title) {
-            TextField("0", value: $value, format: .number.precision(.fractionLength(0...4))).keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityLabel(title)
+        FieldLine(title: title, symbol: symbol) {
+            TextField("0", value: $value, format: .number.precision(.fractionLength(0...4))).keyboardType(.decimalPad).accessibilityLabel(title)
         }
     }
 }
@@ -245,7 +318,9 @@ struct TaxSheet: View {
             guard let pct, (0...60).contains(pct) else { throw Invalid("Use um valor de 0 a 60.") }
             model.change("Porcentagem salva") { $0.settings.taxPct = pct }
         } content: {
-            Section { PercentField(title: "Separar de cada recebimento, em %", value: $pct) } footer: {
+            let p = min(60, max(0, pct ?? 0))
+            Section { TotalPanel(title: "De cada R$ 1.000 recebidos, separo", value: Int((p * 1_000).rounded()), color: Color(hex: 0x0A4D37), water: Color(hex: 0x12764F), level: 0.08 + p / 100) }
+            Section { PercentField(title: "Imposto, em %", symbol: "percent", value: $pct) } footer: {
                 Text("Inclua imposto e contador. Confirme a porcentagem com seu contador: depende do regime da empresa. Só vale para os próximos recebimentos.")
             }
         }

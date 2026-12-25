@@ -19,7 +19,20 @@ struct ImportSheet: View {
             model.change("\(on.count) lançamentos importados") { b in for r in on { b.put(r.tx) } }
         } content: {
             Section {
-                AccountPicker(title: "Conta ou cartão", accounts: model.activeAccounts, selection: $acc)
+                if rows.isEmpty {
+                    Panel(level: 0.35) {
+                        VStack(spacing: 8) {
+                            Image(systemName: "doc.text.magnifyingglass").font(.system(size: 40)).accessibilityHidden(true)
+                            Text("Traga o extrato do banco").font(.title3.weight(.bold))
+                            Text("O app separa o que já foi lançado e sugere o pote de cada gasto.").font(.subheadline).multilineTextAlignment(.center)
+                        }
+                    }
+                } else {
+                    TotalPanel(title: "\(on.count) de \(rows.count) lançamentos", value: on.filter { $0.tx.kind == .expense }.reduce(0) { $0 + $1.tx.v }, note: "Total em gastos", level: waterLevel(on.count, of: rows.count))
+                }
+            }
+            Section {
+                AccountPicker(title: "Conta ou cartão", symbol: "building.columns", accounts: model.activeAccounts, selection: $acc)
                 Button(raw.isEmpty ? "Escolher arquivo OFX, CSV ou JSON" : "Trocar arquivo", systemImage: "doc.badge.plus") { picking = true }
                 DisclosureGroup("Colar JSON", isExpanded: $pasting) {
                     TextField("Cole aqui", text: $pasted, axis: .vertical).lineLimit(3...8).font(.callout.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never)

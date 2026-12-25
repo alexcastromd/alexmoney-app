@@ -1,107 +1,16 @@
 import AlexmoneyCore
 import SwiftUI
 
-/// Novo gasto: a frase preenche valor, pote e conta, e cada um pode ser trocado à mão.
-struct SaySheet: View {
-    @Environment(AppModel.self) private var model
-    var open: (Sheet) -> Void
-    @State private var text = ""
-    @State private var t = Tx()
-    // O que a pessoa escolheu no toque não é trocado pela frase.
-    @State private var pickedPot = false
-    @State private var pickedAccount = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        let expense = t.kind == .expense
-        FormSheet(title: expense ? "Novo gasto" : "Nova renda", confirm: "Lançar", enabled: t.v > 0, dirty: t.v > 0 || !text.isEmpty) {
-            try model.budget.validate(t, today: model.today)
-            model.change("\(expense ? model.potName(t.cat) : "Renda"): \(reais(t.v))") { $0.put(t) }
-        } content: {
-            Section {
-                TextField("mercado 45,90 no itaú", text: $text, axis: .vertical).focused($focused).accessibilityLabel("O que aconteceu?")
-            } header: { Text("O que aconteceu?") } footer: { Text(understood) }
-            Section { AmountField(title: "Valor", value: $t.v, large: true) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-            if expense {
-                Section { Chips(items: model.pots.map { ($0.id, $0.name) }, selection: t.cat) { t.cat = t.cat == $0 ? nil : $0; pickedPot = true } } header: { Text("Pote") } footer: {
-                    if t.v > 0 && t.cat == nil { Hint("Sem pote por enquanto. Você pode escolher depois.", alert: true) }
-                }
-            }
-            Section {
-                Chips(items: (expense ? model.activeAccounts : model.cashAccounts).map { ($0.id, $0.name) }, selection: t.acc) {
-                    t.acc = $0; pickedAccount = true
-                    if !model.budget.isCard($0) { t.n = 1 }
-                }
-            } header: { Text(expense ? "Conta ou cartão" : "Entrou em") }
-            Section { Button("Mais opções", systemImage: "slider.horizontal.3") { open(.newTx(Sheet.Draft(tx: t))) } } footer: { Text("Data, parcelas, renda, transferência, estorno e repetição.") }
-        }
-        .onAppear {
-            if t.acc.isEmpty { t = Tx(acc: model.activeCards.first?.id ?? model.activeAccounts.first?.id ?? "", date: model.today) }
-            focused = true
-        }
-        .onChange(of: text) { understand() }
-    }
-
-    private func understand() {
-        var x = Importer.parseText(model.budget, text, today: model.today)
-        if x.v == 0 { x.v = t.v }
-        if x.kind == .expense {
-            if pickedPot { x.cat = t.cat } else if let c = x.cat, model.budget.cats[c]?.hidden != false { x.cat = nil }
-        }
-        if pickedAccount, x.kind == .expense || !model.budget.isCard(t.acc) {
-            x.acc = t.acc
-            if !model.budget.isCard(x.acc) { x.n = 1 }
-        }
-        t = x
-    }
-
-    /// O que a frase trouxe além de valor, pote e conta.
-    private var understood: String {
-        if text.isEmpty { return "Escreva como falaria: \u{201C}tênis 600 em 6x nubank\u{201D}." }
-        var p: [String] = []
-        if !t.desc.isEmpty { p.append(t.desc) }
-        if t.n > 1 && t.v > 0 { p.append("\(t.n)x de \(reais(Engine.parcels(t.v, t.n)[1]))") }
-        p.append(t.date == model.today ? "hoje" : dayShort(t.date))
-        return p.joined(separator: ", ")
-    }
-}
-
-/// Opções em uma linha que rola; a escolhida fica à vista.
-private struct Chips: View {
-    var items: [(id: String, name: String)]
-    var selection: String?
-    var pick: (String) -> Void
-    var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(items, id: \.id) { item in
-                        let on = item.id == selection
-                        Button { pick(item.id) } label: {
-                            Text(item.name).font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44)
-                                .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
-                        }
-                        .buttonStyle(.plain).id(item.id).accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }
-            }
-            .scrollIndicators(.hidden).contentMargins(.horizontal, 16, for: .scrollContent)
-            .onChange(of: selection) { _, id in if let id { withAnimation { scroll.scrollTo(id, anchor: .center) } } }
-        }
-        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-        .sensoryFeedback(.selection, trigger: selection)
-    }
-}
-
+/// Registrar e editar: valor no alto, o tipo logo abaixo e uma linha para cada escolha.
 struct TxForm: View {
-    enum Mode { case new(Tx?), edit(String), recurring(String), pay(String), interest(String) }
+    enum Mode { case new, edit(String), recurring(String), pay(String), interest(String) }
     @Environment(AppModel.self) private var model
     var mode: Mode
 
     var body: some View {
-        let acc = model.activeCards.first?.id ?? model.activeAccounts.first?.id ?? "", blank = Tx(acc: acc, date: model.today), b = model.budget
+        let acc = model.activeCards.first?.id ?? model.activeAccounts.first?.id ?? "", b = model.budget
         switch mode {
-        case .new(let draft): TxEditor(initial: draft ?? blank)
+        case .new: TxEditor(initial: Tx(acc: acc, date: model.today), smart: true)
         case .edit(let id): if let t = b.tx[id] { TxEditor(initial: t, isNew: false) }
         case .recurring(let id): if let r = b.recs[id] { TxEditor(initial: r.next(), isNew: false, rec: r) }
         case .pay(let card): TxEditor(initial: Tx(kind: .transfer, acc: model.cashAccounts.first?.id ?? "", to: card, v: model.card(card)?.toPay ?? 0, date: model.today, desc: "Pagamento da fatura"))
@@ -115,45 +24,114 @@ extension Recurring {
     fileprivate func next() -> Tx { var t = tx; t.date = next; return t }
 }
 
+/// O que a pessoa escolhe. Pagar fatura é uma transferência para um cartão.
+private enum Move: CaseIterable {
+    case expense, income, payment, transfer, refund
+    var title: String {
+        switch self {
+        case .expense: "Gasto"
+        case .income: "Renda"
+        case .payment: "Pagamento de fatura"
+        case .transfer: "Transferência"
+        case .refund: "Estorno"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .expense: "minus.square"
+        case .income: "plus.square"
+        case .payment: "creditcard.fill"
+        case .transfer: "arrow.left.arrow.right"
+        case .refund: "arrow.uturn.backward.square"
+        }
+    }
+    var kind: TxKind {
+        switch self {
+        case .expense: .expense
+        case .income: .income
+        case .payment, .transfer: .transfer
+        case .refund: .refund
+        }
+    }
+    /// Fundo e água da faixa; texto branco é legível nos dois.
+    var colors: (Color, Color) {
+        switch self {
+        case .expense: (.band, .water)
+        case .income: (Color(hex: 0x0A4D37), Color(hex: 0x12764F))
+        case .payment, .transfer: (Color(hex: 0x2B3568), Color(hex: 0x4654A0))
+        case .refund: (Color(hex: 0x5C3D0E), Color(hex: 0x8A5F1A))
+        }
+    }
+}
+
 private struct TxEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let initial: Tx
     let isNew: Bool
+    /// O que se escreve em "Onde foi" também preenche valor, pote, conta, data e parcelas.
+    let smart: Bool
     let rec: Recurring?
     @State private var t: Tx
+    @State private var amount: Int
+    @State private var text: String
     @State private var freq: Frequency?
     @State private var pj: Bool
-    @State private var count: Int?
-    @State private var first: Int?
     @State private var negative: Bool
-    @State private var amount: Int
+    @State private var error: String?
+    @State private var asking = false
+    // O que a pessoa escolheu no toque não é trocado pela frase.
+    @State private var parsed = 0                    // último valor que veio da frase
+    @State private var locked = false
+    @State private var pickedKind = false
+    @State private var pickedPot: Bool
+    @State private var pickedAccount = false
+    @State private var pickedDate = false
+    @FocusState private var typing: Bool
     @FocusState private var naming: Bool
 
-    init(initial: Tx, isNew: Bool = true, rec: Recurring? = nil) {
+    init(initial: Tx, isNew: Bool = true, smart: Bool = false, rec: Recurring? = nil) {
         self.initial = initial
         self.isNew = isNew
+        self.smart = smart
         self.rec = rec
         self.t = initial
+        self.amount = abs(initial.v)
+        self.text = initial.desc
         self.freq = rec?.freq
         self.pj = initial.tax > 0
-        self.count = initial.n
-        self.first = initial.first
         self.negative = initial.v < 0
-        self.amount = abs(initial.v)
+        self.pickedPot = initial.cat != nil
     }
 
     private var fixed: Bool { initial.kind == .start || initial.kind == .adjust }
     private var card: Account? { model.budget.accounts[t.acc].flatMap { $0.isCard ? $0 : nil } }
     private var accounts: [Account] { model.budget.accountList.filter { !$0.archived || $0.id == initial.acc || $0.id == initial.to } }
     private var cash: [Account] { accounts.filter { !$0.isCard } }
+    private var move: Move {
+        switch t.kind {
+        case .income: .income
+        case .transfer: model.budget.isCard(t.to) ? .payment : .transfer
+        case .refund: .refund
+        default: .expense
+        }
+    }
+    private var moves: [Move] {
+        Move.allCases.filter {
+            switch $0 {
+            case .payment: move == .payment || (!cash.isEmpty && !model.activeCards.isEmpty)
+            case .transfer: move == .transfer || cash.count > 1
+            case .income: move == .income || !cash.isEmpty
+            default: true
+            }
+        }
+    }
 
     /// O lançamento como vai ser gravado.
     private var result: Tx {
         var x = t
         x.v = negative && fixed ? -amount : amount
-        x.n = card != nil && t.kind == .expense ? count ?? 1 : 1
-        x.first = card != nil && t.kind == .expense ? first ?? 1 : 1
+        if card == nil || t.kind != .expense { x.n = 1; x.first = 1 }
         if !x.isPurchase { x.split = nil; x.cat = nil }
         if card == nil || (t.kind != .expense && t.kind != .refund && !fixed) { x.inv = nil }
         if x.kind != .transfer { x.to = nil }
@@ -162,126 +140,405 @@ private struct TxEditor: View {
         return x
     }
 
+    // ---------- tela ----------
     var body: some View {
-        FormSheet(title: rec != nil ? "Agendado" : isNew ? "Novo lançamento" : "Editar", dirty: result != initial || freq != rec?.freq, action: save) {
-            if !fixed && rec == nil {
-                Picker("Tipo", selection: Binding { t.kind } set: { setKind($0) }) {
-                    Text("Gasto").tag(TxKind.expense); Text("Renda").tag(TxKind.income); Text("Transferir").tag(TxKind.transfer); Text("Estorno").tag(TxKind.refund)
-                }
-                .pickerStyle(.segmented).labelsHidden().listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-            }
-            Section {
-                AmountField(title: t.kind == .expense && (count ?? 1) > 1 ? "Valor total da compra" : "Valor", value: $amount, large: true)
-            } footer: {
-                if fixed { Text("\(TxRow.title(t.kind)) de \(model.accountName(t.acc))") }
-            }
-            if fixed {
-                Section { DateRow(title: "Data", date: $t.date); Toggle("Valor negativo", isOn: $negative) }
-            } else {
-                main
-                if t.isPurchase && t.split != nil { splitting }
-                if t.isPurchase && card != nil && rec == nil { invoice }
-                if t.kind == .income && model.budget.settings.taxCat != nil { tax }
-                if t.kind != .refund && t.split == nil && (isNew || rec != nil) {
-                    Picker("Repetir", selection: $freq) {
-                        if rec == nil { Text("Não repete").tag(Frequency?.none) }
-                        Text("Toda semana").tag(Frequency?.some(.week)); Text("Todo mês").tag(Frequency?.some(.month)); Text("Todo ano").tag(Frequency?.some(.year))
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    hero
+                    if naming && smart && move == .expense { suggestions }
+                    if fixed { fixedFields } else { main; cardFields; splitting; extras }
+                    if !isNew {
+                        Fields { Button(rec != nil ? "Parar de repetir" : "Apagar lançamento", systemImage: "trash", role: .destructive, action: delete).foregroundStyle(Color.miss).cardRow() }
                     }
                 }
+                .padding(.bottom, 24)
             }
-            if !isNew { Button(rec != nil ? "Parar de repetir" : "Apagar lançamento", role: .destructive, action: delete) }
+            .background(Color.page)
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .bandBar(move.colors.0)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { if dirty { asking = true } else { dismiss() } }
+                        .confirmationDialog("Descartar o que você digitou?", isPresented: $asking, titleVisibility: .visible) {
+                            Button("Descartar", role: .destructive) { dismiss() }
+                        }
+                }
+            }
+            .safeAreaInset(edge: .bottom) { SaveBar(title: "Salvar", enabled: amount > 0 || initial.kind == .start, error: error, action: submit) }
         }
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(dirty)
+        .sensoryFeedback(.error, trigger: error) { $1 != nil }
+        .onAppear { if smart { typing = true } }
+        .onChange(of: result) { error = nil }
         .onChange(of: amount) { if pj { suggestTax() } }
         .onChange(of: pj) { _, on in if on { suggestTax() } }
         .onChange(of: t.acc) { if !fixed { t.inv = nil } }
         .onChange(of: t.date) { if !fixed { t.inv = nil } }
-        .onChange(of: naming) { _, on in
-            if !on && t.isPurchase && t.cat == nil && t.split == nil, let c = Importer.guessCat(model.budget, t.desc), model.budget.cats[c]?.hidden == false { t.cat = c }
-        }
+        .onChange(of: t.to) { old, _ in fillPayment(before: old) }
+        .onChange(of: text) { understand() }
+        .onChange(of: naming) { _, on in if !on { tidy() } }
     }
 
+    private var dirty: Bool { result != initial || freq != rec?.freq }
+    private var title: String { rec != nil ? "Agendado" : fixed ? TxRow.title(initial.kind) : isNew ? "Registrar" : "Editar" }
+
+    private var hero: some View {
+        let i = impact
+        return Band(level: i.level, color: move.colors.0, water: move.colors.1) {
+            VStack(spacing: 12) {
+                CentsField(title: t.kind == .expense && t.n > 1 ? "Valor total da compra" : "Valor", value: $amount, focus: $typing)
+                if fixed { Text(model.accountName(t.acc)).font(.subheadline.weight(.semibold)) } else if rec != nil { kindLabel } else {
+                    Menu {
+                        Picker("Tipo", selection: Binding { move } set: { choose($0) }) { ForEach(moves, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) } }
+                    } label: { kindLabel }
+                    .buttonStyle(.plain).accessibilityLabel("Tipo: \(move.title)")
+                }
+                if !i.note.isEmpty {
+                    HStack(spacing: 6) {
+                        if i.over { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
+                        Text(i.note).monospacedDigit().contentTransition(.numericText())
+                    }
+                    .font(.subheadline.weight(.medium))
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+    private var kindLabel: some View {
+        HStack(spacing: 8) {
+            Image(systemName: move.symbol)
+            Text(move.title)
+            if rec == nil { Image(systemName: "chevron.up.chevron.down").font(.footnote) }
+        }
+        .font(.headline).padding(.horizontal, 18).frame(minHeight: 44).background(.black.opacity(0.22), in: .capsule).contentShape(.capsule)
+    }
+
+    /// O efeito no pote enquanto se digita: a água da faixa é o que ainda sobra nele.
+    private var impact: (note: String, level: Double, over: Bool) {
+        if fixed || rec != nil { return ("", 0.25, false) }
+        switch move {
+        case .income: return ("Entra no dinheiro livre", 0.45, false)
+        case .transfer: return ("Não muda os potes", 0.3, false)
+        case .payment: return (model.card(t.to ?? "").map { "Fatura de \(reais($0.toPay)), vence \(dayShort($0.next.due))" } ?? "", 0.4, false)
+        case .expense, .refund: break
+        }
+        guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", 0.2, false) }
+        let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.out }
+        let before = model.calc.envelope(line.month, cat).avail + old, after = before - line.out, name = model.potName(cat)
+        if after < 0 { return ("Passa \(reais(-after)) do pote \(name)", 0.05, true) }
+        return ("Sobram \(reais(after)) em \(name)", waterLevel(after, of: max(before, after)), false)
+    }
+
+    // ---------- linhas ----------
     private var main: some View {
-        Section {
-            LabeledContent(t.kind == .income ? "De onde veio" : "Descrição") { TextField("Opcional", text: $t.desc).multilineTextAlignment(.trailing).focused($naming) }
-            if t.isPurchase && t.split == nil {
-                PotPicker(title: "Pote", selection: $t.cat)
-            }
+        Fields {
+            FieldRow(title: t.isPurchase ? "Onde foi" : t.kind == .income ? "De onde veio" : "Descrição") { FieldIcon(symbol: t.isPurchase ? "storefront" : "text.alignleft") } content: {
+                TextField(smart && move == .expense ? "Mercado 45,90 no Itaú" : t.kind == .income ? "Salário" : "Opcional", text: $text)
+                    .focused($naming).submitLabel(.done).accessibilityLabel("Descrição")
+            } trailing: { EmptyView() }
+            if t.isPurchase && t.split == nil { potRow }
             if t.kind == .transfer {
-                AccountPicker(title: "De", accounts: cash, selection: $t.acc)
-                AccountPicker(title: "Para", accounts: accounts, selection: Binding { t.to ?? "" } set: { t.to = $0.isEmpty ? nil : $0 })
+                accountRow("Sai de", cash, $t.acc)
+                accountRow(move == .payment ? "Cartão" : "Vai para", accounts.filter { $0.isCard == (move == .payment) && $0.id != t.acc }, Binding { t.to ?? "" } set: { t.to = $0 })
             } else {
-                AccountPicker(title: t.kind == .income ? "Entrou em" : "Conta ou cartão", accounts: t.kind == .income ? cash : accounts, selection: $t.acc)
+                accountRow(t.kind == .income ? "Entrou em" : "Conta ou cartão", t.kind == .income ? cash : accounts, Binding { t.acc } set: { t.acc = $0; pickedAccount = true })
             }
-            DateRow(title: rec != nil ? "Próxima vez" : "Data", date: $t.date)
-            if t.kind == .expense && t.split == nil && rec == nil {
-                Button("Dividir em vários potes") { withAnimation { t.split = [SplitPart(cat: t.cat, v: amount), SplitPart()] } }
+            dateRow
+        }
+    }
+
+    private var potRow: some View {
+        NavigationLink {
+            PotChooser(month: Dates.month(t.date), selection: Binding { t.cat } set: { t.cat = $0; pickedPot = true })
+        } label: {
+            FieldRow(title: "Pote") {
+                if let c = t.cat { Seal(symbol: model.symbol(c), color: model.color(c)) } else { FieldIcon(symbol: "tray") }
+            } content: {
+                Text(t.cat == nil ? "Escolher" : model.potName(t.cat)).foregroundStyle(t.cat == nil ? Color.soft : Color.primary).lineLimit(1)
+            } trailing: { Chevron() }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func accountRow(_ title: String, _ list: [Account], _ selection: Binding<String>) -> some View {
+        let a = model.budget.accounts[selection.wrappedValue]
+        return NavigationLink { AccountChooser(title: title, accounts: list, selection: selection) } label: {
+            FieldRow(title: title) {
+                if let a { AccountIcon(account: a) } else { FieldIcon(symbol: "building.columns") }
+            } content: { Text(a?.name ?? "Escolher").foregroundStyle(a == nil ? Color.soft : Color.primary).lineLimit(1) } trailing: { Chevron() }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var dateRow: some View {
+        FieldRow(title: rec != nil ? "Próxima vez" : "Data") { FieldIcon(symbol: "calendar") } content: {
+            Text(t.date == model.today ? "Hoje" : t.date == Dates.add(days: -1, to: model.today) ? "Ontem" : dayLong(t.date).capitalizedFirst).lineLimit(1)
+        } trailing: {
+            DatePicker("Data", selection: Binding { Dates.date(t.date) } set: { t.date = Dates.from($0); pickedDate = true }, in: Dates.date("2000-01-01")...Dates.date("2100-12-31"), displayedComponents: .date).labelsHidden()
+        }
+    }
+
+    private var fixedFields: some View {
+        Fields {
+            dateRow
+            Toggle("Valor negativo", isOn: $negative).cardRow()
+        }
+    }
+
+    @ViewBuilder private var cardFields: some View {
+        if let card, t.isPurchase, rec == nil {
+            let auto = Engine.invoiceOf(card, t.date), options = Set([-1, 0, 1].map { Dates.add(auto, $0) } + [t.inv ?? auto]).sorted()
+            VStack(alignment: .leading, spacing: 8) {
+                Fields {
+                    if t.kind == .expense {
+                        menu("Parcelas", "square.stack") {
+                            Picker("Parcelas", selection: Binding { t.n } set: { t.n = $0; t.first = min(t.first, $0) }) {
+                                Text("À vista").tag(1)
+                                ForEach(2...48, id: \.self) { n in Text(amount > 0 ? "\(n)x de \(num(Engine.parcels(amount, n)[1]))" : "\(n)x").tag(n) }
+                            }
+                        }
+                        if t.n > 1 {
+                            menu("Começar na parcela", "forward.end") { Picker("Começar na parcela", selection: $t.first) { ForEach(1...t.n, id: \.self) { Text("\($0) de \(t.n)").tag($0) } } }
+                        }
+                    }
+                    menu("Fatura", "doc.text") {
+                        Picker("Fatura", selection: Binding { t.inv ?? auto } set: { t.inv = $0 == auto ? nil : $0 }) {
+                            ForEach(options, id: \.self) { Text("Vence \(dayShort(Engine.dueDate(card, $0)))").tag($0) }
+                        }
+                    }
+                }
+                if t.kind == .expense && t.n > 1 { Text("Cada mês do orçamento recebe só a sua parcela.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, 36) }
             }
         }
     }
 
-    private var splitting: some View {
-        let left = amount - (t.split ?? []).reduce(0) { $0 + $1.v }
-        return Section {
-            ForEach((t.split ?? []).indices, id: \.self) { i in
-                PotPicker(title: "Pote \(i + 1)", selection: part(i).cat)
-                AmountField(title: "Valor \(i + 1)", value: part(i).v)
+    private func menu<P: View>(_ title: String, _ symbol: String, @ViewBuilder _ picker: () -> P) -> some View {
+        HStack(spacing: 14) {
+            FieldIcon(symbol: symbol).frame(width: 34)
+            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+            picker().labelsHidden().pickerStyle(.menu).fixedSize()
+        }
+        .cardRow(minHeight: 56)
+    }
+
+    private var canSplit: Bool { t.kind == .expense && t.split == nil && rec == nil }
+    private var canTax: Bool { t.kind == .income && model.budget.settings.taxCat != nil }
+    private var canRepeat: Bool { t.kind != .refund && t.split == nil && (isNew || rec != nil) }
+
+    @ViewBuilder private var extras: some View {
+        if canSplit || canTax || canRepeat {
+            Fields {
+                if canTax {
+                    Toggle(isOn: $pj) { HStack(spacing: 14) { FieldIcon(symbol: "building.columns").frame(width: 34); Text("Veio da PJ") } }.cardRow(minHeight: 56)
+                    if pj { AmountField(title: "Separar para impostos", value: $t.tax).padding(.leading, 48).cardRow(minHeight: 56) }
+                }
+                if canRepeat {
+                    menu("Repetir", "repeat") {
+                        Picker("Repetir", selection: $freq) {
+                            if rec == nil { Text("Nunca").tag(Frequency?.none) }
+                            Text("Toda semana").tag(Frequency?.some(.week)); Text("Todo mês").tag(Frequency?.some(.month)); Text("Todo ano").tag(Frequency?.some(.year))
+                        }
+                    }
+                }
+                if canSplit {
+                    Button { withAnimation { t.split = [SplitPart(cat: t.cat, v: amount), SplitPart()]; freq = nil } } label: {
+                        HStack(spacing: 14) { FieldIcon(symbol: "arrow.triangle.branch").frame(width: 34); Text("Dividir em vários potes") }.cardRow(minHeight: 56)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            Button("Mais um pote") { withAnimation { t.split?.append(SplitPart(v: max(0, left))) } }
-            Button("Não dividir") { withAnimation { t.cat = t.split?.first?.cat; t.split = nil } }
-        } header: { Text("Dividir em potes") } footer: {
-            Hint(left == 0 ? "Tudo dividido" : left > 0 ? "Falta dividir \(reais(left))" : "Passou \(reais(-left))", alert: left != 0)
+        }
+    }
+
+    @ViewBuilder private var splitting: some View {
+        if t.isPurchase, let parts = t.split {
+            let left = amount - parts.reduce(0) { $0 + $1.v }
+            VStack(alignment: .leading, spacing: 8) {
+                Fields {
+                    ForEach(parts.indices, id: \.self) { i in
+                        VStack(spacing: 4) {
+                            LabeledContent("Pote \(i + 1)") { PotPicker(title: "Pote \(i + 1)", selection: part(i).cat).labelsHidden().pickerStyle(.menu) }
+                            AmountField(title: "Valor", value: part(i).v)
+                        }
+                        .cardRow()
+                    }
+                    Button("Mais um pote", systemImage: "plus") { withAnimation { t.split?.append(SplitPart(v: max(0, left))) } }.cardRow()
+                    Button("Não dividir", systemImage: "xmark") { withAnimation { t.cat = t.split?.first?.cat; t.split = nil } }.cardRow()
+                }
+                Hint(left == 0 ? "Tudo dividido" : left > 0 ? "Falta dividir \(reais(left))" : "Passou \(reais(-left))", alert: left != 0).font(.footnote).padding(.horizontal, 36)
+            }
         }
     }
     private func part(_ i: Int) -> Binding<SplitPart> {
         Binding { t.split.flatMap { i < $0.count ? $0[i] : nil } ?? SplitPart() } set: { if let n = t.split?.count, i < n { t.split?[i] = $0 } }
     }
 
-    @ViewBuilder private var invoice: some View {
-        if let card {
-            let auto = Engine.invoiceOf(card, t.date), options = Set([-1, 0, 1].map { Dates.add(auto, $0) } + [t.inv ?? auto]).sorted(), n = count ?? 1
-            Section {
-                if t.kind == .expense {
-                    IntField(title: "Parcelas", value: $count, prompt: "1")
-                    if n > 1 { IntField(title: "Começar na parcela", value: $first, prompt: "1") }
-                }
-                Picker("Fatura", selection: Binding { t.inv ?? auto } set: { t.inv = $0 == auto ? nil : $0 }) {
-                    ForEach(options, id: \.self) { Text("Vence \(dayShort(Engine.dueDate(card, $0)))").tag($0) }
-                }
-            } footer: {
-                if t.kind == .expense && (2...48).contains(n) && amount > 0 { Text("\(n) parcelas de \(reais(Engine.parcels(amount, n)[1])). Cada mês do orçamento recebe só a sua.") }
+    // ---------- frase e sugestões ----------
+    @ViewBuilder private var suggestions: some View {
+        let list = past
+        if !list.isEmpty {
+            Chips(items: list.map { .init(id: $0.id, name: $0.desc, color: model.color($0.cat ?? noCategory)) }, selection: nil) { id in
+                if let x = list.first(where: { $0.id == id }) { reuse(x) }
             }
+            .padding(.horizontal, 16)
         }
     }
-
-    private var tax: some View {
-        Section {
-            Toggle("Veio da PJ", isOn: $pj)
-            if pj { AmountField(title: "Separar para impostos", value: $t.tax) }
+    /// Os últimos lugares, sem repetir; ao digitar, só os que combinam.
+    private var past: [Tx] {
+        let q = Importer.plain(t.desc)
+        var seen = Set<String>(), list: [Tx] = []
+        for x in model.budget.txList.reversed() where x.kind == .expense && !x.isSplit && !x.desc.isEmpty {
+            let name = Importer.plain(x.desc)
+            if name == q || (!q.isEmpty && !name.contains(q)) || !seen.insert(name).inserted { continue }
+            list.append(x)
+            if list.count == 8 { break }
         }
+        return list
+    }
+    private func reuse(_ x: Tx) {
+        locked = true
+        if let c = visible(x.cat) { t.cat = c; pickedPot = true }
+        if model.activeAccounts.contains(where: { $0.id == x.acc }) { t.acc = x.acc; pickedAccount = true }
+        t.desc = x.desc; text = x.desc
+        naming = false
+        if amount == 0 { typing = true }
     }
 
+    private func visible(_ c: String?) -> String? { c.flatMap { model.budget.cats[$0]?.hidden == false ? $0 : nil } }
+
+    private func understand() {
+        let byHand = amount != 0 && amount != parsed
+        if !smart || locked || byHand || t.kind == .transfer {
+            t.desc = text
+            if t.isPurchase && t.split == nil && isNew && !pickedPot { t.cat = visible(Importer.guessCat(model.budget, text)) }
+            return
+        }
+        let x = Importer.parseText(model.budget, text, today: model.today)
+        parsed = x.v; amount = x.v
+        t.desc = x.desc
+        if !pickedKind && t.split == nil { t.kind = x.kind }
+        if !pickedDate { t.date = x.date }
+        if t.isPurchase && !pickedPot { t.cat = visible(x.cat) }
+        if !pickedAccount && (t.isPurchase || !model.budget.isCard(x.acc)) { t.acc = x.acc }
+        if t.kind == .income && card != nil { t.acc = model.cashAccounts.first?.id ?? "" }
+        t.n = card != nil && t.kind == .expense ? x.n : 1
+        t.first = 1
+    }
+    /// Ao sair do campo, fica só o nome: o resto da frase já foi para as outras linhas.
+    private func tidy() {
+        if smart && !locked && parsed != 0 && amount == parsed { locked = true; text = t.desc }
+        if t.isPurchase && t.cat == nil && t.split == nil && !pickedPot { t.cat = visible(Importer.guessCat(model.budget, t.desc)) }
+    }
+
+    // ---------- ações ----------
+    private func choose(_ m: Move) {
+        pickedKind = true
+        withAnimation { t.kind = m.kind }
+        if (t.kind == .income || t.kind == .transfer) && card != nil { t.acc = model.cashAccounts.first?.id ?? "" }
+        if m == .payment && !model.budget.isCard(t.to) { t.to = model.activeCards.first?.id }
+        if m == .transfer && (t.to == nil || t.to == t.acc || model.budget.isCard(t.to)) { t.to = model.cashAccounts.first { $0.id != t.acc }?.id }
+        if m != .payment && m != .transfer { t.to = nil }
+        if m != .expense { t.split = nil }
+        if m == .refund { freq = nil }
+    }
+    /// O pagamento já vem com o total da fatura, até a pessoa digitar outro valor.
+    private func fillPayment(before old: String?) {
+        guard isNew else { return }
+        let was = old.flatMap { model.card($0)?.toPay }
+        if move == .payment { if amount == 0 || amount == was { amount = max(0, model.card(t.to ?? "")?.toPay ?? 0) } }
+        else if let was, amount == was { amount = 0 }
+    }
     private func suggestTax() { t.tax = Int((Double(amount) * model.budget.settings.taxPct / 100).rounded()) }
 
-    private func setKind(_ k: TxKind) {
-        t.kind = k
-        if (k == .income || k == .transfer) && card != nil { t.acc = model.cashAccounts.first?.id ?? "" }
-        if k == .transfer && t.to == nil { t.to = model.activeCards.first?.id }
-        if k == .refund || k == .income || k == .transfer { t.split = nil }
-        if k == .refund { freq = nil }
+    private func submit() {
+        tidy()
+        do { try save(); dismiss() } catch let e as Invalid { withAnimation { error = e.message } } catch { self.error = "Não foi possível salvar." }
     }
-
     private func save() throws {
-        let x = result
+        var x = result
+        if isNew && move == .payment && x.desc.isEmpty { x.desc = "Pagamento da fatura" }
         if let f = freq {
             try model.change("Agendado") { try $0.schedule(x, f, id: rec?.id, today: model.today) }
             return
         }
         try model.budget.validate(x, today: model.today)
-        model.change(isNew ? "Lançado" : "Alterado") { $0.put(x) }
+        model.change(!isNew ? "Alterado" : x.kind == .expense && !x.isSplit ? "\(model.potName(x.cat)): \(reais(x.v))" : "\(move.title): \(reais(x.v))") { $0.put(x) }
     }
-
     private func delete() {
         if let rec { model.change("Não repete mais") { $0.recs[rec.id] = nil } } else { model.change("Apagado") { $0.tx[initial.id] = nil } }
         dismiss()
+    }
+}
+
+/// Escolher o pote vendo quanto tem em cada um.
+private struct PotChooser: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var month: String
+    @Binding var selection: String?
+    @State private var query = ""
+
+    var body: some View {
+        let q = Importer.plain(query)
+        let all = model.budget.catList.filter { (!$0.hidden || $0.id == selection) && (q.isEmpty || Importer.plain($0.name).contains(q)) }
+        List {
+            Group {
+                ForEach(model.budget.groupList.filter { g in all.contains { $0.group == g } }, id: \.self) { g in
+                    Section(g) { ForEach(all.filter { $0.group == g }) { row($0) } }
+                }
+                if q.isEmpty { Button("Deixar sem pote", systemImage: "tray") { selection = nil; dismiss() } }
+            }
+            .listRowBackground(Color.card)
+        }
+        .pageBackground()
+        .searchable(text: $query, prompt: "Buscar pote")
+        .navigationTitle("Pote")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    private func row(_ p: Pot) -> some View {
+        let v = model.calc.envelope(month, p.id).avail
+        return Button { selection = p.id; dismiss() } label: {
+            HStack(spacing: 8) {
+                Row(title: p.name, value: num(v), valueColor: v < 0 ? .miss : v > 0 ? .good : .soft) { Seal(symbol: model.symbol(p.id), color: model.color(p.id)) }
+                if p.id == selection { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Color.brand).accessibilityHidden(true) }
+            }
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(p.id == selection ? .isSelected : [])
+    }
+}
+
+private struct AccountChooser: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var title: String
+    var accounts: [Account]
+    @Binding var selection: String
+
+    var body: some View {
+        List {
+            Group {
+                let cash = accounts.filter { !$0.isCard }, cards = accounts.filter(\.isCard)
+                if !cash.isEmpty { Section("Contas") { ForEach(cash) { row($0) } } }
+                if !cards.isEmpty { Section("Cartões") { ForEach(cards) { row($0) } } }
+            }
+            .listRowBackground(Color.card)
+        }
+        .pageBackground()
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    private func row(_ a: Account) -> some View {
+        let c = model.card(a.id)
+        return Button { selection = a.id; dismiss() } label: {
+            HStack(spacing: 8) {
+                Row(title: a.name, detail: c.map { "Vence \(dayShort($0.next.due))" } ?? "Saldo", value: num(c?.toPay ?? Engine.accountBalance(model.budget, a.id))) { AccountIcon(account: a) }
+                if a.id == selection { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Color.brand).accessibilityHidden(true) }
+            }
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(a.id == selection ? .isSelected : [])
     }
 }

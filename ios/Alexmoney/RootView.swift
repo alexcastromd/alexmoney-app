@@ -21,6 +21,10 @@ struct RootView: View {
                     Tab("Análise", systemImage: "chart.bar.fill", value: .analysis) { AnalysisView() }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
+                .tabViewBottomAccessory(isEnabled: !model.activeAccounts.isEmpty) {
+                    Button { sheet = .say } label: { Label("Registrar", systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect) }
+                        .buttonStyle(.plain).foregroundStyle(Color.brand)
+                }
             }
         }
         .overlay(alignment: .bottom) { ToastView() }
@@ -42,6 +46,9 @@ struct RootView: View {
         case "pote": sheet = .pot("mer")
         case "distribuir": sheet = .distribute
         case "lancar": sheet = .say
+        case "cartao": sheet = .newAccount(.card)
+        case "pagar": sheet = .pay("c1")
+        case "editar-pote": sheet = .editPot("mer")
         case "guia-contas": model.photoGuide(.cash)
         case "guia-potes": model.photoGuide(.pots)
         case "guia-distribuir": model.photoGuide(.give)
@@ -78,7 +85,7 @@ private struct ToastView: View {
                 }
                 .font(.subheadline).padding(.horizontal, 18).frame(minHeight: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .padding(.bottom, 72)
+                .padding(.bottom, 128)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: t.id) {
                     AccessibilityNotification.Announcement(t.text).post()
@@ -175,7 +182,6 @@ extension View {
 // ---------- janelas do app ----------
 enum Sheet: Identifiable, Hashable {
     case say, distribute, importFile, taxes
-    case newTx(Draft?)
     case tx(String), recurring(String)
     case pay(String), interest(String)
     case pot(String), editPot(String?)
@@ -183,25 +189,17 @@ enum Sheet: Identifiable, Hashable {
     case loan(String?)
     case reconcile(String), checkInvoice(String), refinance(String)
 
-    /// Rascunho que vem da frase.
-    struct Draft: Hashable {
-        var tx: Tx
-        static func == (a: Draft, b: Draft) -> Bool { a.tx == b.tx }
-        func hash(into h: inout Hasher) { h.combine(tx.desc); h.combine(tx.v) }
-    }
     var id: Self { self }
 }
 
 struct SheetContent: View {
     var sheet: Sheet
-    var open: (Sheet) -> Void
     var body: some View {
         switch sheet {
-        case .say: SaySheet(open: open)
+        case .say: TxForm(mode: .new)
         case .distribute: DistributeSheet()
         case .importFile: ImportSheet()
         case .taxes: TaxSheet()
-        case .newTx(let d): TxForm(mode: .new(d?.tx))
         case .tx(let id): TxForm(mode: .edit(id))
         case .recurring(let id): TxForm(mode: .recurring(id))
         case .pay(let c): TxForm(mode: .pay(c))
@@ -220,6 +218,6 @@ struct SheetContent: View {
 
 extension View {
     func sheets(_ item: Binding<Sheet?>) -> some View {
-        sheet(item: item) { s in SheetContent(sheet: s) { item.wrappedValue = $0 } }
+        sheet(item: item) { SheetContent(sheet: $0) }
     }
 }
