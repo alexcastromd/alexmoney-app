@@ -16,17 +16,12 @@ struct Seal: View {
     }
 }
 
-/// Ponto na cor do pote; o nome dele está sempre escrito ao lado.
-struct Dot: View {
-    var color: Color
-    var body: some View { Circle().fill(color).frame(width: 12, height: 12).accessibilityHidden(true) }
-}
-
 /// O pote: a água é o dinheiro que sobra nele. No vermelho, fica vazio e coral.
 struct Jar: View {
     var level: Double                // 0 a 1
     var color: Color
     var over = false
+    var symbol: String?              // o ícone fica dentro do pote: branco onde há água, na cor do pote onde não há
     var width = 34.0
     var moving = false
     var body: some View {
@@ -36,13 +31,21 @@ struct Jar: View {
             ZStack {
                 Color.card
                 tint.opacity(0.2)
-                if level > 0 && !over { Water(level: min(0.88, max(0.1, level * 0.88)), color: color, wave: width * 0.05, length: width * 0.24, moving: moving) }
+                icon.foregroundStyle(tint)
+                if level > 0 && !over {
+                    water(color)
+                    icon.foregroundStyle(.white).mask { water(.black) }
+                }
             }
             .frame(width: width, height: width * 1.1)
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: width * 0.26, bottomLeadingRadius: width * 0.34, bottomTrailingRadius: width * 0.34, topTrailingRadius: width * 0.26))
         }
         .animation(.smooth(duration: 0.5), value: level)
         .accessibilityHidden(true)
+    }
+    private func water(_ c: Color) -> some View { Water(level: min(0.88, max(0.1, level * 0.88)), color: c, wave: width * 0.05, length: width * 0.24, moving: moving) }
+    private var icon: some View {
+        ZStack { if let symbol { Image(systemName: symbol).font(.system(size: width * 0.42, weight: .semibold)) } }.frame(width: width, height: width * 1.1)
     }
 }
 
@@ -86,7 +89,7 @@ struct Water: View {
     var body: some View {
         GeometryReader { g in
             Group {
-                if moving && !still {
+                if moving && !still && !PhotoTour.on {
                     TimelineView(.animation(minimumInterval: 1 / 30)) { t in
                         Wave(phase: t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 0.8, height: wave, length: length).fill(color)
                     }
@@ -101,23 +104,27 @@ struct Water: View {
     }
 }
 
-/// Faixa do topo, de ponta a ponta, que continua a cor da barra de navegação.
+/// Faixa do topo, de ponta a ponta, que continua a cor da barra de navegação. Só tem água quando ela mede dinheiro.
 struct Band<Content: View>: View {
-    var level: Double
+    var level: Double?
     var color = Color.band
     var water = Color.water
     @ViewBuilder var content: Content
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
+            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, 16)
             .foregroundStyle(.white)
-            .background { Water(level: level, color: water).background(color) }
+            .background { ZStack { color; if let level { Water(level: level, color: water) } } }
             .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26))
             .background(alignment: .top) { color.frame(height: 700).offset(y: -699) }      // ao puxar a tela para baixo
             .animation(.smooth(duration: 0.6), value: level)
     }
 }
+
+/// Margem lateral de blocos e títulos, igual em todas as telas. Textos pequenos alinham com o conteúdo dos cartões.
+let side = 20.0
+let inner = 36.0
 
 /// Cartão branco que agrupa linhas fora de uma lista.
 struct Card<Content: View>: View {
@@ -127,7 +134,19 @@ struct Card<Content: View>: View {
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity)
             .background(Color.card, in: .rect(cornerRadius: 22))
-            .padding(.horizontal, 20)
+            .padding(.horizontal, side)
+    }
+}
+
+/// Nome pequeno acima de um cartão, com o total à direita quando houver.
+struct SmallTitle: View {
+    var title: String
+    var total = ""
+    var body: some View {
+        HStack { Text(title).frame(maxWidth: .infinity, alignment: .leading); if !total.isEmpty { Text(total).monospacedDigit() } }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft)
+            .padding(.horizontal, inner).padding(.top, 16).padding(.bottom, 6)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -146,14 +165,33 @@ struct GroupTitle: View {
 }
 
 extension View {
+    /// Linha de uma lista que parece parte de um `Card`: dá para deslizar o dedo nela, o que um `Card` não permite.
+    func listCard(first: Bool, last: Bool) -> some View {
+        padding(.top, first ? 4 : 0).padding(.bottom, last ? 4 : 0)
+            .background(Color.card, in: UnevenRoundedRectangle(topLeadingRadius: first ? 22 : 0, bottomLeadingRadius: last ? 22 : 0, bottomTrailingRadius: last ? 22 : 0, topTrailingRadius: first ? 22 : 0))
+            .padding(.horizontal, side).listPiece()
+    }
+    /// Linha de lista de ponta a ponta, sem margem nem traço.
+    func listPiece() -> some View { listRowInsets(EdgeInsets()).listRowBackground(Color.page).listRowSeparator(.hidden) }
     /// Barra de navegação na cor da faixa, com texto claro.
     func bandBar(_ color: Color = .band) -> some View {
         toolbarBackground(color, for: .navigationBar)
             .toolbarBackgroundVisibility(.visible, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
     }
-    /// Fundo claro de petróleo nas listas e formulários.
-    func pageBackground() -> some View { scrollContentBackground(.hidden).background(Color.page) }
+    /// Faixa escura atrás do relógio, nas telas sem barra de navegação.
+    func bandStrip() -> some View { overlay(alignment: .top) { Color.band.frame(height: 0).background(Color.band, ignoresSafeAreaEdges: .top) } }
+    /// Fundo claro de petróleo e a margem do app nas listas e formulários.
+    func pageBackground() -> some View { contentMargins(.horizontal, side, for: .scrollContent).scrollContentBackground(.hidden).background(Color.page) }
+}
+
+extension ToolbarItemPlacement {
+    /// Botão do topo que nunca vai para o menu. As fotos usam o Xcode 26, que ainda não tem esse lugar.
+    #if FOTOS26
+    static var pinned: ToolbarItemPlacement { .topBarTrailing }
+    #else
+    static var pinned: ToolbarItemPlacement { .topBarPinnedTrailing }
+    #endif
 }
 
 struct HeroButton: View {
@@ -229,80 +267,84 @@ struct TxRow: View {
         return p.joined(separator: ", ")
     }
 
-    private var dot: Color {
+    private var mark: (symbol: String, color: Color) {
         switch tx.kind {
-        case .expense, .refund: model.color(line?.cat ?? tx.split?.first?.cat ?? tx.cat ?? noCategory)
-        case .income: .good
-        case .transfer, .start, .adjust: .potGray
+        case .expense, .refund:
+            if line == nil && tx.isSplit { return ("arrow.triangle.branch", .potOrange) }
+            let key = line?.cat ?? tx.cat ?? noCategory
+            return (model.symbol(key), model.color(key))
+        case .income: return ("arrow.down.left", .good)
+        case .transfer: return (model.budget.isCard(tx.to) ? "creditcard.fill" : "arrow.left.arrow.right", .potIndigo)
+        case .start: return ("flag.fill", .potGray)
+        case .adjust: return ("slider.horizontal.3", .potGray)
         }
     }
 
     var body: some View {
         let name = tx.desc.isEmpty ? (tx.isPurchase ? model.potName(line?.cat ?? tx.cat) : Self.title(tx.kind)) : tx.desc
         Row(title: name, detail: subtitle, value: (tx.kind == .income ? "+" : "") + num(amount), valueColor: tx.kind == .income ? .good : .primary) {
-            Dot(color: dot)
+            Seal(symbol: mark.symbol, color: mark.color)
         }
     }
 }
 
 // ---------- campos ----------
-/// Campo de dinheiro em centavos. Aceita "1.234,56" e "12.50".
+/// Campo de dinheiro em centavos. Aceita "1.234,56" e "12.50". O nome nunca é cortado.
 struct AmountField: View {
     var title: String
+    var symbol: String?
     @Binding var value: Int
-    var large = false
     @State private var text = ""
 
     var body: some View {
-        Group {
-            if large {
-                VStack(spacing: 2) {
-                    Text(title).font(.subheadline).foregroundStyle(.secondary)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("R$").font(.title2.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                        field.font(.system(size: 44, weight: .bold)).minimumScaleFactor(0.5).fixedSize(horizontal: text.count < 11, vertical: false)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            } else {
-                LabeledContent(title) { field.multilineTextAlignment(.trailing) }
-            }
+        FieldLine(title: title, symbol: symbol) {
+            TextField("0,00", text: $text).keyboardType(.decimalPad).monospacedDigit().accessibilityLabel(title)
         }
         .onAppear { text = value == 0 ? "" : plainNum(value) }
         .onChange(of: text) { _, new in value = Importer.money(new) ?? 0 }
         .onChange(of: value) { _, new in if (Importer.money(text) ?? 0) != new { text = new == 0 ? "" : plainNum(new) } }
     }
+}
 
-    private var field: some View {
-        TextField("0,00", text: $text).keyboardType(.decimalPad).monospacedDigit().accessibilityLabel(title)
+/// Nome à esquerda, inteiro, e o campo à direita com o espaço que sobra.
+struct FieldLine<Field: View>: View {
+    var title: String
+    var symbol: String?
+    @ViewBuilder var field: Field
+    var body: some View {
+        HStack(spacing: 12) {
+            FieldLabel(title: title, symbol: symbol).layoutPriority(1)
+            field.multilineTextAlignment(.trailing).frame(minWidth: 96, maxWidth: .infinity, alignment: .trailing)
+        }
     }
 }
 
 struct IntField: View {
     var title: String
+    var symbol: String?
     @Binding var value: Int?
     var prompt = "0"
     var body: some View {
-        LabeledContent(title) {
-            TextField(prompt, value: $value, format: .number.grouping(.never)).keyboardType(.numberPad).multilineTextAlignment(.trailing).accessibilityLabel(title)
-        }
+        FieldLine(title: title, symbol: symbol) { TextField(prompt, value: $value, format: .number.grouping(.never)).keyboardType(.numberPad).accessibilityLabel(title) }
     }
 }
 
 struct TextRow: View {
     var title: String
+    var symbol: String?
     @Binding var text: String
     var prompt = "Opcional"
     var body: some View {
-        LabeledContent(title) { TextField(prompt, text: $text).multilineTextAlignment(.trailing).accessibilityLabel(title) }
+        FieldLine(title: title, symbol: symbol) { TextField(prompt, text: $text).accessibilityLabel(title) }
     }
 }
 
 struct DateRow: View {
     var title: String
+    var symbol: String?
     @Binding var date: String
     var body: some View {
-        DatePicker(title, selection: Binding { Dates.date(date) } set: { date = Dates.from($0) }, in: Dates.date("2000-01-01")...Dates.date("2100-12-31"), displayedComponents: .date)
+        DatePicker(selection: Binding { Dates.date(date) } set: { date = Dates.from($0) }, in: Dates.date("2000-01-01")...Dates.date("2100-12-31"), displayedComponents: .date) { FieldLabel(title: title, symbol: symbol) }
     }
 }
 
@@ -323,18 +365,19 @@ struct PotPicker: View {
 
 struct AccountPicker: View {
     var title: String
+    var symbol: String?
     var accounts: [Account]
     @Binding var selection: String
     var body: some View {
-        Picker(title, selection: $selection) {
+        Picker(selection: $selection) {
             if !accounts.contains(where: { $0.id == selection }) { Text("Escolha").tag(selection) }
             ForEach(accounts) { Text($0.name).tag($0.id) }
-        }
+        } label: { FieldLabel(title: title, symbol: symbol) }
     }
 }
 
 // ---------- janelas ----------
-/// Moldura das janelas com formulário: Fechar à esquerda, confirmar à direita, erro no alto.
+/// Moldura das janelas com formulário: Fechar no alto, confirmar embaixo com o erro logo acima.
 struct FormSheet<Content: View>: View {
     var title: String
     var confirm: String? = "Salvar"
@@ -349,11 +392,7 @@ struct FormSheet<Content: View>: View {
     var body: some View {
         NavigationStack {
             Form {
-                Group {
-                    if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss) }
-                    content
-                }
-                .listRowBackground(Color.card)
+                Group { content }.listRowBackground(Color.card)
             }
             .pageBackground()
             .scrollDismissesKeyboard(.interactively)
@@ -366,10 +405,8 @@ struct FormSheet<Content: View>: View {
                             Button("Descartar", role: .destructive) { dismiss() }
                         }
                 }
-                if let confirm {
-                    ToolbarItem(placement: .confirmationAction) { Button(confirm, systemImage: "checkmark", action: submit).buttonStyle(.glassProminent).disabled(!enabled) }
-                }
             }
+            .safeAreaInset(edge: .bottom) { if let confirm { SaveBar(title: confirm, enabled: enabled, error: error, action: submit) } }
         }
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(dirty)
@@ -377,6 +414,7 @@ struct FormSheet<Content: View>: View {
     }
 
     private func submit() {
+        error = nil
         do { try action(); dismiss() } catch let e as Invalid { withAnimation { error = e.message } } catch { self.error = "Não foi possível salvar." }
     }
 }

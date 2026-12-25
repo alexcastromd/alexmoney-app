@@ -20,7 +20,7 @@ struct InvoiceView: View {
         .navigationBarTitleDisplayMode(.inline)
         .bandBar(CardColor.of(model.accountName(id)).1)
         .toolbar {
-            ToolbarItem(placement: .topBarPinnedTrailing) {
+            ToolbarItem(placement: .pinned) {
                 Menu("Mais ações", systemImage: "ellipsis") {
                     Button("Parcelei a fatura", systemImage: "square.split.2x1") { sheet = .refinance(id) }
                     Button("Lançar juros", systemImage: "percent") { sheet = .interest(id) }
@@ -35,8 +35,9 @@ struct InvoiceView: View {
     @ViewBuilder private func content(_ c: CardStatus) -> some View {
         let inv = selected ?? c.next.inv, isNext = inv == c.next.inv, colors = CardColor.of(c.card.name)
         let i = c.list.first { $0.inv == inv } ?? Invoice(inv: inv, close: Engine.closeDate(c.card, inv), due: Engine.dueDate(c.card, inv))
-        Band(level: isNext ? (c.toPay > 0 ? min(1, max(0, Double(c.set) / Double(c.toPay))) * 0.8 : 0.8) : 0.08, color: colors.1, water: colors.0) {
-            VStack(alignment: .leading, spacing: 20) {
+        let water: Double? = isNext && c.toPay > 0 ? min(1, max(0, Double(c.set) / Double(c.toPay))) * 0.8 : nil       // o que já foi separado
+        Band(level: water, color: colors.1, water: colors.0) {
+            VStack(alignment: .leading, spacing: 14) {
                 MonthStrip(selection: inv, lists: [c.list]) { m in withAnimation { selected = m } }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Vence \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")).font(.subheadline)
@@ -54,9 +55,9 @@ struct InvoiceView: View {
         }
         if isNext && c.rolled > 0 {
             Label("Inclui \(reais(c.rolled)) de fatura vencida em aberto", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss)
-                .padding(.horizontal, 20).padding(.top, 20)
+                .padding(.horizontal, side).padding(.top, 20)
         }
-        GroupTitle(title: "Compras", total: reais(i.total)).padding(.horizontal, 36).padding(.top, 28).padding(.bottom, 8)
+        GroupTitle(title: "Compras", total: reais(i.total)).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
         Card {
             ForEach(i.items.reversed()) { l in
                 Button { sheet = .tx(l.tx.id) } label: {
@@ -69,6 +70,7 @@ struct InvoiceView: View {
         Card {
             LabeledContent("Dívida até a fatura aberta", value: reais(c.owed)).cardRow()
             LabeledContent("Parcelas depois dela", value: reais(c.future)).cardRow()
+            if c.uncovered > 0 { LabeledContent("Dívida sem dinheiro separado") { Text(reais(c.uncovered)).foregroundStyle(Color.miss) }.cardRow() }
             if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
         }
         .padding(.top, 20)
@@ -95,7 +97,8 @@ struct CheckInvoiceSheet: View {
                 if total == i.total { model.toast = .init(text: "A fatura bate com o banco"); return }
                 model.change("Ajuste criado") { $0.put(Tx(kind: .adjust, acc: card, v: total - i.total, date: model.today, desc: "Ajuste de conferência", inv: i.inv)) }
             } content: {
-                Section { AmountField(title: "Total que aparece no banco", value: $total, large: true) } footer: {
+                let colors = CardColor.of(model.accountName(card))
+                Section { AmountPanel(title: "Total que aparece no banco", value: $total, note: "No app: \(reais(i.total))", color: colors.1, water: colors.0) } footer: {
                     Text("No app, a fatura que vence em \(dayShort(i.due)) soma \(reais(i.total)). Se for diferente, o melhor é achar o lançamento que falta. Ao salvar, crio um ajuste com a diferença, sem pote.")
                 }
             }
@@ -114,10 +117,11 @@ struct RefinanceSheet: View {
             FormSheet(title: "Parcelei a fatura", dirty: count != nil || parcel != 0) {
                 try model.change("Fatura parcelada") { try $0.refinance(card: card, value: value, parcels: count ?? 0, parcel: parcel, status: c, today: model.today) }
             } content: {
-                Section { AmountField(title: "Valor parcelado pelo banco", value: $value, large: true) }
+                let colors = CardColor.of(c.card.name)
+                Section { AmountPanel(title: "Valor parcelado pelo banco", value: $value, note: "Fatura: \(reais(c.toPay))", color: colors.1, water: colors.0) }
                 Section {
-                    IntField(title: "Número de parcelas", value: $count)
-                    AmountField(title: "Valor de cada parcela", value: $parcel)
+                    IntField(title: "Número de parcelas", symbol: "square.stack", value: $count)
+                    AmountField(title: "Valor de cada parcela", symbol: "banknote", value: $parcel)
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         let extra = min(48, max(0, count ?? 0)) * parcel - value

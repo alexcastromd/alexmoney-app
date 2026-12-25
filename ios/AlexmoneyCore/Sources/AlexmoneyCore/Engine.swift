@@ -66,8 +66,16 @@ public struct CardStatus: Identifiable, Sendable {
     public var list: [Invoice]
     public var next: Invoice
     public var rolled: Int, toPay: Int, set: Int, missing: Int, owed: Int, future: Int, spare: Int
+    /// Já é dívida e ninguém separou o dinheiro, mesmo que a próxima fatura esteja coberta.
+    public var uncovered: Int
     public var id: String { card.id }
 }
+
+/// Um pote de onde dá para tirar dinheiro. `locked`: já tem compromisso.
+public struct Source: Equatable, Identifiable, Sendable { public var key: String; public var value: Int; public var locked: Bool; public var id: String { key } }
+
+/// Fim do mês anterior: sobra que passou nos potes, estouro que saiu do livre e estouro que ficou no cartão.
+public struct Turnover: Equatable, Sendable { public var kept: Int, cash: Int, card: Int }
 
 public enum AssignMode: String, CaseIterable, Sendable { case need, last, spent, avg, zero }
 
@@ -214,12 +222,18 @@ public enum Engine {
     /// `coming`: gastos agendados que ainda vão cair neste mês.
     public static func targetNeed(_ cat: Pot, _ calc: Calc, _ m: String, current: String? = nil, coming: Int = 0) -> Need {
         let current = current ?? m, row = calc.envelope(m, cat.id), over = max(0, coming - row.avail)
+        // A fatia de imposto da PJ também já foi separada: conta como distribuída.
+        func put(_ e: Envelope) -> Int { e.assigned + e.inflow }
         guard let t = cat.target, cat.snooze != m, m >= (t.since ?? m) else { return Need(need: over, due: nil, ask: 0) }
         var need = 0, due: String?, ask = t.v
         switch t.t {
-        case .month: need = t.v - row.assigned
-        case .refill: need = t.v - (m > current ? 0 : row.carry) - row.assigned
+        case .month:
+            // Com um total a juntar, pede a parcela do mês até o saldo chegar lá. Se usar o dinheiro, volta a pedir.
+            if let cap = t.cap, cap > 0 { ask = max(0, min(t.v, cap - row.carry)) }
+            need = ask - put(row)
+        case .refill: need = t.v - (m > current ? 0 : row.carry) - put(row)
         case .by:
+            ask = 0
             guard var d = t.by else { break }
             if let rep = t.rep, rep > 0 { while d < m { d = Dates.add(d, rep) } }
             due = d
@@ -227,16 +241,27 @@ public enum Engine {
                 // Conta o que foi distribuído no período, não o saldo: pagar o IPVA em 3 vezes não reabre a meta.
                 let since = t.since ?? m, begin = t.rep.map { max(since, Dates.add(d, 1 - $0)) } ?? since
                 var got = begin > current ? 0 : calc.envelope(begin, cat.id).carry, k = begin
-                while k < m { got += calc.envelope(k, cat.id).assigned; k = Dates.add(k, 1) }
+                while k < m { got += put(calc.envelope(k, cat.id)); k = Dates.add(k, 1) }
                 let left = Dates.diff(m, d) + 1
                 ask = (max(0, t.v - got) + left - 1) / left
-                need = ask - row.assigned
+                need = ask - put(row)
             }
         }
         return Need(need: max(0, need, over), due: due, ask: ask)
     }
 
     // ---------- faturas ----------
+    /// Fechamento ou vencimento mudou: as compras de faturas já fechadas ficam onde estavam. Devolve lançamento → fatura.
+    public static func pinInvoices(_ b: Budget, _ card: Account, today: String) -> [String: String] {
+        guard let old = b.accounts[card.id], old.isCard else { return [:] }
+        var out: [String: String] = [:]
+        for t in b.tx.values where t.acc == card.id && t.kind != .transfer && t.inv == nil {
+            let was = invoiceOf(old, t.date)
+            if closeDate(old, was) <= today && invoiceOf(card, t.date) != was { out[t.id] = was }
+        }
+        return out
+    }
+
     public static func invoices(_ b: Budget, _ cardId: String, today: String) -> Invoices {
         guard let card = b.accounts[cardId] else { return Invoices(list: [], rolled: 0, credit: 0) }
         var map: [String: Invoice] = [:], pool = 0
@@ -279,11 +304,12 @@ public enum Engine {
         // Dívida lançada: tudo até a fatura aberta. Parcelas de faturas futuras ficam em `future`.
         let owed = r.list.filter { $0.inv <= limit }.reduce(0) { $0 + $1.open } - r.credit
         let future = r.list.filter { $0.inv > limit }.reduce(0) { $0 + $1.open }
-        // Sobra: reserva maior que tudo o que já entrou no orçamento até este mês (ex.: depois de um estorno).
+        // Dívida deste mês e dos anteriores contra a reserva. `spare`: reserva maior que tudo o que já entrou no orçamento até este mês (ex.: depois de um estorno).
         let booked = r.list.flatMap(\.items).reduce(0) { $0 + ($1.month <= month ? $1.out : 0) }
             - b.tx.values.reduce(0) { $0 + ($1.kind == .transfer && $1.to == id ? $1.v : 0) }
-        return CardStatus(card: card, list: r.list, next: next, rolled: r.rolled, toPay: toPay, set: set, missing: max(0, toPay - set),
-                          owed: owed, future: future, spare: max(0, set - max(0, booked)))
+        let debt = max(0, booked), missing = max(0, toPay - set)
+        return CardStatus(card: card, list: r.list, next: next, rolled: r.rolled, toPay: toPay, set: set, missing: missing,
+                          owed: owed, future: future, spare: max(0, set - debt), uncovered: max(missing, debt - set))
     }
 
     /// Quanto um lançamento muda o saldo de uma conta.
@@ -296,21 +322,95 @@ public enum Engine {
     }
 
     // ---------- empréstimos ----------
-    public static func loanPayments(_ b: Budget, _ loan: Loan) -> Int {
-        b.tx.values.filter { $0.kind == .expense && $0.cat == loan.cat && $0.date >= loan.since }.count
-    }
-    /// Saldo devedor estimado pelas parcelas que faltam (tabela Price).
+    /// Saldo devedor estimado pela tabela Price.
+    /// Cada mês com pagamento conta o total pago dividido pela parcela: multa pequena não conta, estorno desconta, atrasadas pagas juntas contam todas.
+    /// O que passa das parcelas já vencidas é amortização: sai inteiro do saldo, sem juros, e encurta o prazo.
     public static func loanStatus(_ b: Budget, _ loan: Loan) -> (left: Int, balance: Int) {
-        let left = max(0, loan.left - loanPayments(b, loan)), r = loan.rate / 100, p = Double(loan.parcel)
-        return (left, Int((r > 0 ? p * (1 - pow(1 + r, Double(-left))) / r : p * Double(left)).rounded()))
+        var by: [String: Int] = [:]
+        for t in b.tx.values where t.isPurchase && t.date >= loan.since {
+            let parts = t.isSplit ? t.split ?? [] : [SplitPart(cat: t.cat, v: t.v)]
+            for p in parts where p.cat == loan.cat { by[Dates.month(t.date), default: 0] += t.kind == .refund ? -p.v : p.v }
+        }
+        let parcel = Double(max(1, loan.parcel)), r = loan.rate / 100
+        func owe(_ n: Double) -> Double { r > 0 ? parcel * (1 - pow(1 + r, -n)) / r : parcel * n }
+        var n = Double(loan.left), done = 0
+        for m in by.keys.sorted() {
+            let paid = Double(by[m] ?? 0), whole = Int((paid / parcel + 0.5).rounded(.down))
+            let due = loan.since.isEmpty ? whole : Dates.diff(Dates.month(loan.since), m) + 1 - done, k = min(whole, due)
+            n -= Double(k); done += k
+            if whole > k && n > 0 {
+                let rest = owe(n) - (paid - Double(k) * parcel)
+                n = rest <= 0 ? 0 : r > 0 ? -log(1 - rest * r / parcel) / log(1 + r) : rest / parcel
+            }
+        }
+        n = max(0, min(Double(loan.left), n))
+        return (Int((n - 1e-6).rounded(.up)), Int(owe(n).rounded()))
+    }
+    /// Total de parcelas a guardar para que, com o que já foi pago, faltem `left`.
+    public static func loanTotal(_ b: Budget, _ loan: Loan, left: Int) -> Int {
+        if loanStatus(b, loan).left == left { return loan.left }
+        var l = loan
+        l.left = left
+        while l.left < 1200 && loanStatus(b, l).left < left { l.left += 1 }
+        return l.left
     }
 
     // ---------- sugestões ----------
-    /// De onde tirar para cobrir um estouro: o maior saldo entre potes sem compromisso marcado.
-    public static func coverSource(_ b: Budget, _ calc: Calc, _ m: String, _ key: String) -> Pot? {
-        let locked = Set([key] + [b.settings.taxCat].compactMap { $0 } + b.loans.values.map(\.cat))
-        func spare(_ c: Pot) -> Int { calc.envelope(m, c.id).avail }
-        return b.catList.filter { !locked.contains($0.id) && $0.target?.t != .by && spare($0) > 0 }.max { spare($0) < spare($1) }
+    /// De onde tirar dinheiro, do que faz menos falta para o que faz mais: potes sem meta, com meta e, por último (`locked`), os que já têm compromisso
+    /// (imposto, empréstimo, meta com data, total a juntar). `soon`: agendados do mês, que ficam guardados.
+    public static func sources(_ b: Budget, _ calc: Calc, _ m: String, for key: String? = nil, soon: [String: Int] = [:]) -> [Source] {
+        let loans = Set(b.loans.values.map(\.cat))
+        var out: [(source: Source, rank: Int, at: Int)] = []
+        for (i, c) in b.catList.enumerated() where c.id != key {
+            let locked = c.id == b.settings.taxCat || loans.contains(c.id) || c.target?.t == .by || (c.target?.cap ?? 0) > 0
+            let v = calc.envelope(m, c.id).avail - (soon[c.id] ?? 0)
+            if v > 0 { out.append((Source(key: c.id, value: v, locked: locked), locked ? 2 : c.target != nil ? 1 : 0, i)) }
+        }
+        return out.sorted { ($0.rank, -$0.source.value, $0.at) < ($1.rank, -$1.source.value, $1.at) }.map(\.source)
+    }
+    /// Distribuiu mais do que tem: quanto tirar de cada pote para o livre voltar a zero. Valores negativos.
+    public static func takeBack(_ b: Budget, _ calc: Calc, _ m: String, today: String) -> [Allocation] {
+        var lack = -free(calc, m), plan: [Allocation] = []
+        for s in sources(b, calc, m, soon: upcoming(b, m, today: today)) {
+            if lack <= 0 { break }
+            let v = min(lack, s.value)
+            plan.append(Allocation(s.key, -v)); lack -= v
+        }
+        return plan
+    }
+
+    // ---------- mês e metas ----------
+    /// Como o mês anterior terminou.
+    public static func turnover(_ calc: Calc, _ m: String) -> Turnover? {
+        guard let p = calc.months[Dates.add(m, -1)] else { return nil }
+        let kept = p.cats.reduce(0) { $0 + (cardId($1.key) == nil ? max(0, $1.value.avail) : 0) }
+        return Turnover(kept: kept, cash: p.overCash, card: p.overCard)
+    }
+    /// Quanto as metas pedem no mês.
+    public static func goalTotal(_ b: Budget, _ calc: Calc, _ m: String, current: String? = nil) -> Int {
+        b.catList.filter { !$0.hidden && $0.target != nil }.reduce(0) { $0 + targetNeed($1, calc, m, current: current).ask }
+    }
+    private static func past(_ calc: Calc, _ m: String) -> [Report.Flow] {
+        report(calc, [3, 2, 1].map { Dates.add(m, -$0) }.filter { calc.months[$0] != nil }).flow
+    }
+    private static func mean(_ l: [Int]) -> Int { l.isEmpty ? 0 : Int((Double(l.reduce(0, +)) / Double(l.count)).rounded()) }
+    /// Renda de um mês comum: a média dos últimos 3 meses com renda ou os agendados, o que for maior.
+    public static func usualIncome(_ b: Budget, _ calc: Calc, _ m: String) -> Int {
+        var sched = 0.0
+        for r in b.recs.values where r.tx.kind == .income {
+            let v = Double(r.tx.v)
+            sched += r.freq == .week ? v * 52 / 12 : r.freq == .year ? v / 12 : v
+        }
+        return max(Int(sched.rounded()), mean(past(calc, m).map(\.income).filter { $0 > 0 }))
+    }
+    /// Gasto de um mês comum: a média dos últimos 3 meses com gasto; sem histórico, o que as metas mensais pedem.
+    public static func usualCost(_ b: Budget, _ calc: Calc, _ m: String) -> Int {
+        let had = past(calc, m).map(\.out).filter { $0 > 0 }
+        if !had.isEmpty { return mean(had) }
+        return b.catList.reduce(0) { sum, c in
+            guard !c.hidden, let t = c.target, t.t != .by, t.cap == nil else { return sum }
+            return sum + t.v
+        }
     }
 
     /// Distribui o dinheiro livre por prioridade. Devolve o que somar em cada pote, sem mudar o orçamento.
@@ -324,17 +424,27 @@ public enum Engine {
             if let i = plan.firstIndex(where: { $0.key == key }) { plan[i].value += v } else { plan.append(Allocation(key, v)) }
             calc = compute(s, until: until)
         }
-        let cats = b.catList.filter { !$0.hidden }
+        let cats = b.catList.filter { !$0.hidden }, ids = Set(cats.map(\.id))
+        func need(_ c: Pot, _ coming: Int = 0) -> Need { targetNeed(c, calc, m, current: now, coming: coming) }
         for c in cats { give(c.id, -calc.envelope(m, c.id).avail) }                             // 1. estouros
-        if m == now {                                                                          // 2. faturas, pelo vencimento
-            let cs = b.accountList.filter { $0.isCard && !$0.archived }.compactMap { cardStatus(s, calc, $0.id, today: today) }
-            for c in cs.sorted(by: { $0.next.due < $1.next.due }) { give(cardKey(c.id), cardStatus(s, calc, c.id, today: today)?.missing ?? 0) }
+        var queue: [(date: String, key: String, want: () -> Int)] = [], sum: [String: Int] = [:]   // 2. o que tem data, na ordem em que vence
+        for u in comingList(b, m, today: today) where ids.contains(u.cat) {
+            let total = sum[u.cat, default: 0] + u.v
+            sum[u.cat] = total
+            queue.append((u.date, u.cat, { total - calc.envelope(m, u.cat).avail }))
         }
-        let loans = Set(b.loans.values.map(\.cat))                                              // 3. empréstimos, metas com data, mensais
-        let ranked = cats.enumerated().map { i, c in
-            (c: c, rank: loans.contains(c.id) ? 0 : c.target?.t == .by ? 1 : 2, due: targetNeed(c, calc, m, current: now).due ?? "9", i: i)
-        }.sorted { ($0.rank, $0.due, $0.i) < ($1.rank, $1.due, $1.i) }
-        for x in ranked { give(x.c.id, targetNeed(x.c, calc, m, current: now, coming: soon[x.c.id] ?? 0).need) }
+        for l in b.loans.values.sorted(by: { $0.id < $1.id }) {
+            if let c = cats.first(where: { $0.id == l.cat }) { queue.append((Dates.dayIn(m, max(1, l.day)), c.id, { need(c).need })) }
+        }
+        if m == now {
+            for a in b.accountList where a.isCard && !a.archived {
+                guard let st = cardStatus(s, calc, a.id, today: today) else { continue }
+                queue.append((st.rolled > 0 ? "" : st.next.due, cardKey(a.id), { cardStatus(s, calc, a.id, today: today)?.missing ?? 0 }))
+            }
+        }
+        for c in cats { if let due = need(c).due, due >= m { queue.append((due + "-31", c.id, { need(c).need })) } }
+        for q in queue.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) { give(q.element.key, q.element.want()) }
+        for c in cats { give(c.id, need(c, soon[c.id] ?? 0).need) }                             // 3. as metas sem data
         return plan
     }
 
@@ -345,11 +455,12 @@ public enum Engine {
         return keys.compactMap { k in
             if cardId(k) != nil && mode != .last && mode != .zero { return nil }
             var want = 0
+            let came = calc.envelope(m, k).inflow          // imposto da PJ já entrou
             switch mode {
             case .last: want = calc.envelope(past[0], k).assigned
-            case .spent: want = max(0, calc.envelope(past[0], k).spent)
+            case .spent: want = max(0, calc.envelope(past[0], k).spent - came)
             case .avg:
-                if !had.isEmpty { want = max(0, Int((Double(had.reduce(0) { $0 + calc.envelope($1, k).spent }) / Double(had.count)).rounded())) }
+                if !had.isEmpty { want = max(0, Int((Double(had.reduce(0) { $0 + calc.envelope($1, k).spent }) / Double(had.count)).rounded()) - came) }
             case .zero, .need: break
             }
             let now = calc.envelope(m, k).assigned
@@ -379,17 +490,21 @@ public enum Engine {
         }
         return count
     }
-    public static func upcoming(_ b: Budget, _ m: String, today: String) -> [String: Int] {
-        var out: [String: Int] = [:]
+    /// Gastos agendados que ainda vão cair no mês, por data.
+    private static func comingList(_ b: Budget, _ m: String, today: String) -> [(cat: String, date: String, v: Int)] {
+        var out: [(cat: String, date: String, v: Int)] = []
         for r in b.recs.values where r.tx.kind == .expense {
             guard let cat = r.tx.cat else { continue }
             var d = r.next, i = 0
             while Dates.month(d) <= m && i < 400 {
-                if Dates.month(d) == m && d > today { out[cat, default: 0] += r.tx.v }
+                if Dates.month(d) == m && d > today { out.append((cat, d, r.tx.v)) }
                 d = nextDate(r.freq, day: r.day, after: d); i += 1
             }
         }
-        return out
+        return out.sorted { ($0.date, $0.cat, $0.v) < ($1.date, $1.cat, $1.v) }
+    }
+    public static func upcoming(_ b: Budget, _ m: String, today: String) -> [String: Int] {
+        comingList(b, m, today: today).reduce(into: [:]) { $0[$1.cat, default: 0] += $1.v }
     }
 
     // ---------- relatórios ----------
@@ -434,18 +549,19 @@ public enum Engine {
         if s.isEmpty { return 0 }
         let parts = Rx.math.part.all(s).map(\.text)
         if parts.isEmpty || parts.joined() != s { return nil }
-        let rel = s.hasPrefix("+") || (s.hasPrefix("-") && current >= 0)
-        var v = rel ? Double(current) : 0
+        let rel = "+*/".contains(s.first!) || (s.hasPrefix("-") && current >= 0)
+        var sum = 0.0, v = rel ? Double(current) : 0        // vezes e dividir vêm antes de mais e menos
         for p in parts {
             let op = "+-*/".contains(p.first!) ? p.first! : "+"
             guard let n = Importer.money("+-*/".contains(p.first!) ? String(p.dropFirst()) : p).map(Double.init), !(op == "/" && n == 0) else { return nil }
             switch op {
-            case "+": v += n
-            case "-": v -= n
+            case "+": sum += v; v = n
+            case "-": sum += v; v = -n
             case "*": v = v * n / 100
             default: v = v * 100 / n
             }
         }
+        v += sum
         return abs(v) <= Double(maxAmount) ? Int((v + 0.5).rounded(.down)) : nil
     }
 }

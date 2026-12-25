@@ -17,11 +17,19 @@ final class AppModel {
     /// O arquivo existe mas não pôde ser lido: nada é gravado por cima dele.
     private(set) var unreadable = false
     private(set) var saveError: String?
+    /// Há um orçamento guardado antes de "Apagar tudo".
+    private(set) var hasPrevious = false
     var toast: Toast?
     var section = Section.month
+    var showingSettings = false
     var logFilter = LogFilter.all
     var month: String { didSet { if month != oldValue { recalc() } } }
     private var previous: Budget?
+    /// Respostas do guia do começo, enquanto ele está aberto.
+    var guide: Guide?
+    private(set) var guidePlan: Guide.Preview?
+    private(set) var hasDraft = false
+    private var finished: Guide?                      // para o "Desfazer" devolver o rascunho
 
     enum LogFilter: Hashable { case all, noPot, account(String) }
 
@@ -40,6 +48,8 @@ final class AppModel {
     func envelope(_ key: String) -> Envelope { calc.envelope(month, key) }
     func card(_ id: String) -> CardStatus? { cards.first { $0.id == id } }
     func need(_ p: Pot) -> Need { Engine.targetNeed(p, calc, month, current: now, coming: coming[p.id] ?? 0) }
+    var goalTotal: Int { Engine.goalTotal(budget, calc, now) }
+    var usualIncome: Int { Engine.usualIncome(budget, calc, now) }
     func accountName(_ id: String?) -> String { id.flatMap { budget.accounts[$0]?.name } ?? "Conta removida" }
     func potName(_ id: String?) -> String {
         guard let id, id != noCategory else { return "Sem pote" }
@@ -53,7 +63,7 @@ final class AppModel {
         var b = budget
         try edit(&b)
         Engine.postDue(&b, today: today)
-        previous = budget
+        previous = budget; finished = nil
         budget = b
         recalc(); save()
         toast = message.map { Toast(text: $0, canUndo: true) }
@@ -63,6 +73,8 @@ final class AppModel {
         guard let p = previous else { return }
         budget = p; previous = nil; toast = nil
         recalc(); save()
+        if let g = finished { saveDraft(g); finished = nil }
+        else if guide != nil && !p.isEmpty { guide = nil; guidePlan = nil; hasDraft = false; try? FileManager.default.removeItem(at: Self.draft); discardPrevious() }   // desfez o "Apagar tudo"
     }
 
     /// O dia virou com o app aberto: as datas andam e os agendados entram.
@@ -72,6 +84,7 @@ final class AppModel {
         let followed = month == now
         today = d
         if followed { month = now }
+        if var g = guide { g.resume(today: d); guide = g }
         if !unreadable && !budget.isEmpty { change { _ in } } else { recalc() }
     }
 
@@ -83,12 +96,15 @@ final class AppModel {
 
     // ---------- disco ----------
     private static let file = URL.applicationSupportDirectory.appending(path: "alexmoney.json")
+    private static let old = URL.applicationSupportDirectory.appending(path: "alexmoney-anterior.json")
 
     private func load() {
         isDemo = false; previous = nil; unreadable = false; budget = Budget()
         if FileManager.default.fileExists(atPath: Self.file.path) {
             do { budget = try Backup.load(Data(contentsOf: Self.file)) } catch { unreadable = true }
         }
+        hasDraft = FileManager.default.fileExists(atPath: Self.draft.path)
+        hasPrevious = FileManager.default.fileExists(atPath: Self.old.path)
         if budget.isEmpty { recalc() } else { change { _ in } }
         previous = nil
     }
@@ -109,11 +125,103 @@ final class AppModel {
     /// Restaurar uma cópia também é a saída quando o arquivo está ilegível.
     func restore(_ data: Data) throws {
         let copy = try Backup(data)
+        let broken = unreadable
+        if broken {                                   // o arquivo que não abriu fica guardado, com outro nome
+            let stamp = Int(Date.now.timeIntervalSince1970)
+            try FileManager.default.moveItem(at: Self.file, to: .applicationSupportDirectory.appending(path: "alexmoney-ilegivel-\(stamp).json"))
+        }
         unreadable = false
         change("Cópia restaurada") { copy.apply(to: &$0) }
+        if broken { previous = nil; toast = Toast(text: "Cópia restaurada") }   // não há orçamento anterior para voltar
     }
 
+    /// Tira os dados do app e abre o guia. O orçamento fica em outro arquivo, para a pessoa poder recuperar depois.
+    func reset() {
+        if isDemo { return }
+        do {
+            try backup().write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])
+            hasPrevious = true
+            for f in [Self.file, Self.draft] where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
+        } catch { toast = Toast(text: "Não consegui apagar. Tente de novo."); return }
+        previous = budget; finished = nil; budget = Budget(); saveError = nil
+        logFilter = .all; showingSettings = false; section = .month; month = now
+        recalc()
+        openGuide()
+        toast = Toast(text: "Tudo apagado", canUndo: true)
+    }
+
+    /// Volta ao orçamento de antes do "Apagar tudo". O atual, se houver, toma o lugar dele no arquivo guardado.
+    func recover() {
+        do {
+            let b = try Backup.load(Data(contentsOf: Self.old))
+            let current: Data? = try budget.isEmpty ? nil : backup()
+            guide = nil; guidePlan = nil; showingSettings = false; section = .month; month = now; logFilter = .all
+            change { $0 = b }
+            previous = nil; toast = Toast(text: "Orçamento recuperado")      // a volta é por Configurações
+            if saveError != nil { return }
+            if let current { try current.write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen]) } else { discardPrevious() }
+        } catch { toast = Toast(text: "Não consegui recuperar. Tente de novo.") }
+    }
+    func discardPrevious() {
+        try? FileManager.default.removeItem(at: Self.old)
+        hasPrevious = FileManager.default.fileExists(atPath: Self.old.path)
+    }
+
+    // ---------- guia do começo ----------
+    private var suggested: [String: Int]?             // última divisão sugerida, para não apagar os ajustes da pessoa
+    private static let draft = URL.applicationSupportDirectory.appending(path: "alexmoney-guia.json")
+    var guideBase: Budget { isDemo || budget.isEmpty ? Seed.starter() : budget }
+
+    func openGuide() {
+        var g = (try? Data(contentsOf: Self.draft)).flatMap { try? JSONDecoder().decode(Guide.self, from: $0) } ?? Guide(today: today)
+        g.resume(today: today)
+        guide = g
+        go(to: g.step)
+    }
+    func guideNext() { if let g = guide, let s = Guide.Step(rawValue: g.step.rawValue + 1) { go(to: s) } }
+    func guideBack() {
+        guard let g = guide else { return }
+        if let s = Guide.Step(rawValue: g.step.rawValue - 1) { go(to: s) } else { saveDraft(g); guide = nil }
+    }
+    private func go(to step: Guide.Step) {
+        guard var g = guide else { return }
+        g.step = step
+        if step == .give {
+            let p = g.preview(on: guideBase, today: today)
+            guidePlan = p
+            let fresh = p.rows.reduce(into: [String: Int]()) { $0[$1.id] = $1.plan }
+            let same = suggested.map { $0 == fresh } ?? (!g.give.isEmpty && Set(g.give.keys) == Set(fresh.keys))
+            if !same || g.give.isEmpty { g.give = fresh }     // só refaz se as respostas mudaram
+            suggested = fresh
+        }
+        guide = g
+        saveDraft(g)
+    }
+    func finishGuide() {
+        guard let g = guide, !isDemo else { return }
+        let base = guideBase
+        change("Orçamento montado") { $0 = g.finish(on: base, today: today) }
+        finished = g; guide = nil; guidePlan = nil; month = now; section = .month
+        if saveError != nil { saveDraft(g); return }          // sem gravar o orçamento, as respostas continuam guardadas
+        hasDraft = false
+        try? FileManager.default.removeItem(at: Self.draft)
+    }
+    /// O app saiu da tela: o que foi digitado na etapa atual não se perde.
+    func pause() { if let g = guide { saveDraft(g) } }
+    /// O rascunho fica em outro arquivo: o orçamento só muda ao concluir.
+    private func saveDraft(_ g: Guide) {
+        if isDemo { return }
+        do {
+            try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+            try JSONEncoder().encode(g).write(to: Self.draft, options: [.atomic, .completeFileProtectionUnlessOpen])
+            hasDraft = true
+        } catch { hasDraft = false }
+    }
+    #if DEBUG
+    func photoGuide(_ step: Guide.Step) { guide = .sample(today: today, step: step); go(to: step) }
+    #endif
+
     func begin() { change { $0 = Seed.starter() } }
-    func startDemo() { isDemo = true; previous = nil; budget = Seed.demo(today: today); month = now; section = .month; change { _ in } }
-    func leaveDemo() { toast = nil; month = now; section = .month; load() }
+    func startDemo() { guide = nil; showingSettings = false; isDemo = true; previous = nil; budget = Seed.demo(today: today); month = now; section = .month; change { _ in } }
+    func leaveDemo() { guide = nil; showingSettings = false; toast = nil; month = now; section = .month; load() }
 }

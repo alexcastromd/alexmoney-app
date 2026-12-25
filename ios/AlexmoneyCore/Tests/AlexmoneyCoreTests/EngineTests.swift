@@ -178,6 +178,20 @@ func loan() throws {
     #expect(Engine.loanStatus(b, l).balance == 600_000)
 }
 
+@Test("empréstimo: conta parcelas pelo valor pago no mês")
+func loanByValue() {
+    let l = Loan(id: "l", name: "FIES", cat: "fin", parcel: 42_000, left: 10, since: "2026-01-01")
+    func paid(_ t: Tx...) -> Int { l.left - Engine.loanStatus(mk(t), l).left }
+    func p(_ v: Int, _ d: String = "2026-02-10", _ kind: TxKind = .expense) -> Tx { buy("cc", "fin", v, d, kind: kind) }
+    #expect(paid(p(84_000)) == 2 && paid(p(42_000), p(1000)) == 1)
+    #expect(paid(p(21_000), p(21_000, "2026-02-20")) == 1 && paid(p(43_500), p(43_500, "2026-03-10")) == 2)
+    #expect(paid(p(42_000), p(42_000, "2026-02-12", .refund)) == 0 && paid(p(42_000, "2025-12-10")) == 0)
+    var s = p(50_000)
+    s.cat = nil
+    s.split = [SplitPart(cat: "fin", v: 42_000), SplitPart(cat: "mer", v: 8000)]
+    #expect(paid(s) == 1)
+}
+
 @Test("o dinheiro sempre fecha: 400 históricos aleatórios")
 func invariant() {
     var seed = 7
@@ -255,6 +269,7 @@ func assignModes() {
 func misc() {
     #expect(["+50", "-20", "100+50", "1200/12", "10*3", "", "x"].map { Engine.mathAmount($0, current: 1000) } == [6000, -1000, 15_000, 10_000, 3000, 0, nil])
     #expect(Engine.mathAmount("-5", current: -1000) == -500)
+    #expect(["100+50*2", "200-100/2", "+10*2", "/2", "*3", "100/3*3"].map { Engine.mathAmount($0, current: 1000) } == [20_000, 15_000, 3000, 500, 3000, 10_000])
     #expect(Engine.mathAmount("1.200,50", current: 0) == 120_050)
     let b = mk([start(10_000), buy("cc", "mer", 2_000, "2026-01-11", clr: true), buy("cc", "mer", 1_000, "2026-01-21"), income(7_000, "2026-01-05")])
     #expect(Engine.clearedBalance(b, "cc") == 8_000)
@@ -302,4 +317,126 @@ func actions() throws {
     #expect(b.cats["via"] == nil)
     #expect(throws: Invalid.self) { try b.validate(income(100, "2026-02-01"), today: "2026-01-15") }
     #expect(throws: Invalid.self) { try b.validate(buy("nu", "mer", 0, "2026-01-10"), today: "2026-01-15") }
+}
+
+@Test("fatura coberta com dívida sem dinheiro separado")
+func uncovered() {
+    let b = mk([start(100_000), buy("nu", "mer", 100_000, "2026-01-02"), buy("nu", "laz", 100_000, "2026-01-04")], ["2026-01": ["mer": 100_000]])
+    let c = Engine.cardStatus(b, Engine.compute(b, until: "2026-02"), "nu", today: "2026-01-05")!
+    #expect(c.toPay == 100_000 && c.set == 100_000 && c.missing == 0 && c.uncovered == 100_000)
+    let p = mk([start(100_000), buy("nu", "mer", 120_000, "2026-01-02", n: 12)], ["2026-01": ["mer": 10_000]])
+    #expect(Engine.cardStatus(p, Engine.compute(p, until: "2026-02"), "nu", today: "2026-01-05")!.uncovered == 0)
+}
+
+@Test("empréstimo: amortizar tira o extra inteiro do saldo e encurta o prazo")
+func loanExtra() {
+    let l = Loan(id: "l", name: "Carro", cat: "fin", parcel: 100_000, left: 48, rate: 2, since: "2026-01-01")
+    func st(_ t: Tx...) -> (left: Int, balance: Int) { Engine.loanStatus(mk(t), l) }
+    #expect(st().left == 48 && st().balance == 3_067_312)
+    let a = st(buy("cc", "fin", 1_100_000, "2026-01-10"))
+    #expect(a.left == 27 && a.balance == 2_028_658)
+    #expect(st(buy("cc", "fin", 200_000, "2026-02-10")).left == 46)
+    #expect(st(buy("cc", "fin", 9_000_000, "2026-01-10")).balance == 0)
+    let b = mk([buy("cc", "fin", 1_100_000, "2026-01-10")])
+    #expect(Engine.loanTotal(b, l, left: 27) == 48)
+    var e = l
+    e.left = Engine.loanTotal(b, l, left: 20)
+    #expect(Engine.loanStatus(b, e).left == 20)
+}
+
+@Test("pote da PJ: o imposto que entrou direto conta como distribuído")
+func taxCounts() {
+    var b = mk([income(1_000_000, "2026-01-05", tax: 100_000, "imp")], [:], [Pot(id: "imp", name: "Impostos", target: Goal(t: .month, v: 162_000, since: "2026-01"))])
+    let calc = Engine.compute(b, until: "2026-02")
+    #expect(Engine.targetNeed(b.cats["imp"]!, calc, "2026-01").need == 62_000)
+    let g = Pot(id: "imp", name: "Impostos", target: Goal(t: .by, v: 300_000, by: "2026-03", since: "2026-01"))
+    #expect(Engine.targetNeed(g, calc, "2026-01").need == 0)
+    #expect(Engine.targetNeed(g, calc, "2026-02").need == 100_000)
+    b.put(buy("cc", "imp", 90_000, "2025-12-10"))
+    #expect(!Engine.assignLike(b, Engine.compute(b, until: "2026-02"), "2026-01", .spent).contains { $0.key == "imp" })
+}
+
+@Test("mudar o fechamento não mexe nas faturas já fechadas")
+func pinned() {
+    var b = mk([buy("nu", "mer", 1000, "2026-01-02"), buy("nu", "mer", 2000, "2026-01-05"), buy("nu", "mer", 3000, "2026-02-04")])
+    var card = b.accounts["nu"]!
+    #expect(Engine.pinInvoices(b, card, today: "2026-03-10").isEmpty)
+    card.close = 1
+    b.saveAccount(card, today: "2026-01-10")
+    #expect(b.txList.map(\.inv) == ["2026-01", nil, nil] && b.accounts["nu"]?.close == 1)
+}
+
+@Test("distribuir na ordem de vencimento")
+func byDueDate() {
+    var b = mk([start(0), start(40_000, "nu", "2026-01-04")], [:], [
+        Pot(id: "mer", name: "Mercado", ord: 0, target: Goal(t: .month, v: 50_000, since: "2026-01")), Pot(id: "alu", name: "Aluguel", ord: 1),
+        Pot(id: "fin", name: "FIES", ord: 2, target: Goal(t: .month, v: 20_000, since: "2026-01")), Pot(id: "ipva", name: "IPVA", ord: 3, target: Goal(t: .by, v: 30_000, by: "2026-01", since: "2026-01")),
+    ])
+    b.recs["r"] = Recurring(id: "r", tx: Tx(acc: "cc", cat: "alu", v: 100_000), freq: .month, next: "2026-01-20")
+    b.loans["l"] = Loan(id: "l", name: "FIES", cat: "fin", parcel: 20_000, left: 10, day: 15, since: "2026-01-01")
+    func plan(_ v: Int) -> [String: Int] { b.tx["t1000"]?.v = v; return map(Engine.autoAssign(b, "2026-01", today: "2026-01-05")) }
+    #expect(plan(20_000) == ["fin": 20_000])
+    #expect(plan(130_000) == ["fin": 20_000, "alu": 100_000, "ipva": 10_000])
+    #expect(plan(200_000) == ["fin": 20_000, "alu": 100_000, "ipva": 30_000, "card:nu": 40_000, "mer": 10_000])
+    b.tx["t1001"]?.date = "2025-12-04"; b.tx["t1001"]?.inv = "2025-12"
+    #expect(plan(40_000) == ["card:nu": 40_000])
+}
+
+@Test("agendado do dia 31 editado em fevereiro continua no dia 31")
+func keepsDay() throws {
+    var b = mk([])
+    b.recs["r"] = Recurring(id: "r", tx: Tx(acc: "cc", cat: "mer", v: 1000), freq: .month, day: 31, next: "2026-02-28")
+    try b.schedule(Tx(acc: "cc", cat: "mer", v: 2000, date: "2026-02-28"), .month, id: "r", today: "2026-02-10")
+    #expect(b.recs["r"]?.day == 31 && b.recs["r"]?.tx.v == 2000)
+    try b.schedule(Tx(acc: "cc", cat: "mer", v: 2000, date: "2026-02-20"), .month, id: "r", today: "2026-02-10")
+    #expect(b.recs["r"]?.day == 20)
+}
+
+@Test("de onde tirar: sem meta, com meta e, por último, o que já tem compromisso")
+func takeFrom() {
+    var b = mk([start(100_000)], ["2026-01": ["a": 10_000, "b": 30_000, "c": 20_000, "d": 5_000]], [
+        Pot(id: "a", name: "A", ord: 2), Pot(id: "b", name: "B", ord: 3, target: Goal(t: .refill, v: 30_000, since: "2026-01")),
+        Pot(id: "c", name: "C", ord: 4, target: Goal(t: .by, v: 90_000, by: "2026-06", since: "2026-01")), Pot(id: "d", name: "D", ord: 5),
+    ])
+    b.recs["r"] = Recurring(id: "r", tx: Tx(acc: "cc", cat: "a", v: 4_000), freq: .month, next: "2026-01-20")
+    let c = Engine.compute(b, until: "2026-02")
+    #expect(Engine.sources(b, c, "2026-01", for: "d") == [Source(key: "a", value: 10_000, locked: false), Source(key: "b", value: 30_000, locked: false), Source(key: "c", value: 20_000, locked: true)])
+    #expect(Engine.takeBack(b, c, "2026-01", today: "2026-01-05").isEmpty)
+    b.tx["t1000"]?.v = 25_000
+    #expect(Engine.takeBack(b, Engine.compute(b, until: "2026-02"), "2026-01", today: "2026-01-05") == [Allocation("a", -6_000), Allocation("d", -5_000), Allocation("b", -29_000)])
+}
+
+@Test("virada do mês, metas do mês e renda de um mês comum")
+func monthTurn() {
+    var b = mk([start(100_000), buy("cc", "mer", 30_000, "2026-01-10"), buy("nu", "laz", 5_000, "2026-01-10"), buy("cc", "x", 2_000, "2026-01-12"), income(60_000, "2026-01-05")],
+               ["2026-01": ["mer": 50_000]], [Pot(id: "mer", name: "Mercado", target: Goal(t: .refill, v: 40_000, since: "2026-01")), Pot(id: "x", name: "X", ord: 3, target: Goal(t: .by, v: 30_000, by: "2026-03", since: "2026-02"))])
+    let c = Engine.compute(b, until: "2026-04")
+    #expect(Engine.turnover(c, "2026-02") == Turnover(kept: 20_000, cash: 2_000, card: 5_000))
+    #expect(Engine.turnover(c, "2026-01") == nil)
+    #expect(Engine.goalTotal(b, c, "2026-02") == 55_000)
+    #expect(Engine.goalTotal(b, c, "2026-04") == 40_000)
+    #expect(Engine.usualIncome(b, c, "2026-02") == 60_000)
+    b.recs["r"] = Recurring(id: "r", tx: Tx(kind: .income, acc: "cc", v: 30_000), freq: .week, next: "2026-03-01")
+    b.recs["y"] = Recurring(id: "y", tx: Tx(kind: .income, acc: "cc", v: 12_000), freq: .year, next: "2026-05-01")
+    #expect(Engine.usualIncome(b, c, "2026-02") == 131_000)
+    #expect(Engine.usualCost(b, c, "2026-02") == 37_000)
+    #expect(Engine.usualCost(b, c, "2026-01") == 40_000)
+}
+
+@Test("guardar todo mês até juntar um total; se usar, volta a pedir")
+func savingsCap() throws {
+    let pot = Pot(id: "res", name: "Reserva", target: Goal(t: .month, v: 30_000, since: "2026-01", cap: 70_000))
+    var b = mk([start(500_000), buy("cc", "res", 20_000, "2026-03-10")], ["2026-01": ["res": 30_000], "2026-02": ["res": 30_000]], [pot])
+    func need(_ m: String) -> [Int] { let n = Engine.targetNeed(pot, Engine.compute(b, until: m), m); return [n.need, n.ask] }
+    let feb = need("2026-02"), mar = need("2026-03")
+    #expect(feb == [0, 30_000])
+    #expect(mar == [10_000, 10_000])
+    b.assign("2026-03", "res", 10_000)
+    let done = need("2026-03"), apr = need("2026-04")
+    #expect(done == [0, 10_000])
+    #expect(apr == [20_000, 20_000])
+    b.assign("2026-04", "res", 20_000)
+    let may = need("2026-05")
+    #expect(may == [0, 0])
+    #expect(try JSONDecoder().decode(Goal.self, from: JSONEncoder().encode(pot.target)) == pot.target)
 }

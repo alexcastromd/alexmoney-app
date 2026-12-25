@@ -37,24 +37,36 @@ Cada cartão tem um pote de pagamento.
 
 ## 5. Adaptações ao Brasil (não existem no YNAB)
 
-- **Fatura:** compra antes do dia do fechamento entra na fatura que está fechando; no dia do fechamento ou depois, na seguinte. Dá para trocar a fatura em cada lançamento.
+- **Fatura:** compra antes do dia do fechamento entra na fatura que está fechando; no dia do fechamento ou depois, na seguinte. Dá para trocar a fatura em cada lançamento. Mudar o fechamento ou o vencimento vale da fatura aberta em diante; as compras de faturas fechadas ficam onde estavam.
 - **Parcelas:** 12x ocupa uma parcela por mês no orçamento e uma por fatura. Os centavos que sobram ficam na primeira.
 - **Pagamento parcial:** pagamentos quitam a fatura mais antiga primeiro. O que venceu em aberto soma na próxima. Juros não são adivinhados: lance quando aparecerem.
 - **Fatura parcelada pelo banco:** tira o valor da fatura atual e cria as parcelas novas, já com juros, nas próximas.
-- **Renda PJ:** uma porcentagem vai direto para o pote de impostos. Mudar a porcentagem não altera recebimentos antigos.
-- **Empréstimos:** saldo estimado pela tabela Price com as parcelas que faltam.
+- **Dívida sem dinheiro separado:** dívida deste mês e dos anteriores menos a reserva do cartão. Aparece mesmo com a próxima fatura coberta.
+- **Renda PJ:** uma porcentagem vai direto para o pote de impostos e conta como distribuída na meta dele. Mudar a porcentagem não altera recebimentos antigos.
+- **Empréstimos:** saldo estimado pela tabela Price com as parcelas que faltam. As pagas são contadas pelo total do mês dividido pela parcela: atrasadas pagas juntas contam todas, multa pequena não conta, estorno desconta. O que passa das parcelas já vencidas é amortização: sai inteiro do saldo, sem juros, e encurta o prazo.
+- **Conta no campo:** vezes e dividir vêm antes de mais e menos; `/2` usa o valor atual.
 
 ## 6. Metas
 
 - **Guardar mais X todo mês:** falta = X − distribuído no mês.
+- **Guardar X todo mês até juntar T** (reserva): falta = o menor entre X e T − saldo que veio, menos o distribuído. Ao chegar em T, para de pedir; se o dinheiro for usado, volta a pedir. A sugestão de T é 3 ou 6 vezes o gasto de um mês comum.
 - **Completar até X:** falta = X − (saldo que veio + distribuído). Em mês futuro, o saldo que viria não conta, porque ainda pode ser gasto.
-- **Juntar X até uma data:** (X − já juntado no período) ÷ meses que restam, incluindo este. Conta o que foi distribuído, não o saldo, para que pagar uma parte antes não reabra a meta. Se repete todo ano, o período novo começa no mês seguinte ao vencimento e aproveita o saldo que sobrou.
+- **Juntar X até uma data:** (X − já juntado no período) ÷ meses que restam, incluindo este. Conta o que foi distribuído, não o saldo, para que pagar uma parte antes não reabra a meta. Se repete todo ano, o período novo começa no mês seguinte ao vencimento e aproveita o saldo que sobrou. Trocar uma data que já passou recomeça a contagem.
 - Se o pote estourou, falta pelo menos o valor do estouro.
 
-**Distribuir** segue esta ordem, sem passar do dinheiro livre: estouros, faturas por vencimento, empréstimos, metas com data, metas mensais.
+**Distribuir** segue esta ordem, sem passar do dinheiro livre:
+
+1. Potes no vermelho.
+2. O que tem data, na ordem em que vence: agendados do mês, empréstimos pelo dia, faturas pelo vencimento e metas com data no fim do mês delas. Fatura vencida em aberto vem antes de todas.
+3. As outras metas.
+
+**Cobrir** e **Corrigir** tiram dinheiro nesta ordem, sempre do maior saldo para o menor: potes sem meta, potes com meta e, por último, os que já têm compromisso (imposto, empréstimo, meta com data, reserva com total). Corrigir aparece quando o livre fica negativo e preserva os agendados do mês.
 
 ### Outros recursos
 
+- **Virada do mês:** até o dia 10, o app mostra como o mês anterior terminou: sobra que continua nos potes, estouro que saiu do livre e estouro que ficou no cartão.
+- **Metas e renda:** soma o que as metas pedem no mês e compara com a renda comum, que é o maior valor entre a média dos últimos 3 meses com renda e as rendas agendadas (semanal × 52 ÷ 12, anual ÷ 12). Meta adiada ou com data vencida não conta.
+- **Gasto de um mês comum:** média dos últimos 3 meses com gasto; sem histórico, a soma das metas mensais.
 - **Compra dividida:** cada parte vai para o seu pote e tem as suas parcelas. As partes precisam somar o total.
 - **Agendados:** entram quando a data chega e o app é aberto. O identificador é fixo por data, então dois aparelhos não duplicam. Dia 31 vira o último dia nos meses curtos. Um gasto que ainda vai cair no mês conta no que falta para o pote.
 - **Distribuir:** "O que falta" nunca passa do dinheiro livre. As opções por mês passado, gasto ou média podem passar, e a tela avisa.
@@ -62,10 +74,20 @@ Cada cartão tem um pote de pagamento.
 - **Conferência:** o saldo conferido soma só o que foi marcado como visto no banco. Se houver diferença, o app cria um ajuste.
 - **Idade do dinheiro:** média das 10 últimas saídas das contas, usando primeiro o dinheiro que entrou primeiro.
 
+- **Importar, transferências:** Pix, TED ou transferência de mesmo valor em duas contas suas, com até 3 dias de diferença, vira uma transferência só.
+- **Lançar por texto:** o nome do lugar fica como foi escrito. Valor digitado à mão não é trocado pela frase.
+
+### Começar no meio do mês
+
+- O saldo inicial de uma conta tem data. O que é de antes dela já está no valor informado, então a importação deixa desmarcado. No mesmo dia, entra com aviso.
+- No cartão, vale para as faturas informadas ao cadastrar e as anteriores. De uma compra parcelada em andamento, entram só as parcelas seguintes.
+- Pagamento de fatura feito antes do começo do cartão entra como gasto, sem abater a dívida informada depois.
+- Para ver o mês inteiro: conta com a data e o saldo do dia 1, cartão sem valor inicial, e importar extrato e faturas.
+
 ## 7. Diferenças em relação ao YNAB
 
 - Cartão com crédito a favor (você pagou a mais): o YNAB soma esse crédito ao dinheiro livre e trata o cartão como conta comum até o crédito acabar. Aqui o crédito abate as próximas faturas e não vira dinheiro livre; a reserva que sobrar aparece como "separados a mais", e você decide quando tirar.
-- **Distribuir** põe as faturas antes das metas. O YNAB deixa os cartões por último.
+- **Distribuir** segue a ordem de vencimento, com as faturas na mesma fila das outras contas. O YNAB deixa os cartões por último.
 - Ajuste em cartão muda a dívida, sem mexer no dinheiro livre.
 
 ## 8. Fontes

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(Theme.key) private var theme = Theme.auto
     @State private var sheet: Sheet?
 
     var body: some View {
@@ -11,6 +12,7 @@ struct RootView: View {
         VStack(spacing: 0) {
             NoticeBar()
             if model.unreadable { UnreadableView() }
+            else if model.guide != nil { GuideView() }
             else if model.budget.isEmpty { WelcomeView() }
             else {
                 TabView(selection: $model.section) {
@@ -20,30 +22,77 @@ struct RootView: View {
                     Tab("Análise", systemImage: "chart.bar.fill", value: .analysis) { AnalysisView() }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
+                .tabViewBottomAccessory(isEnabled: !model.activeAccounts.isEmpty) {
+                    Button { sheet = .say } label: { Label("Registrar", systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect) }
+                        .buttonStyle(.plain).foregroundStyle(Color.brand)
+                }
             }
         }
         .overlay(alignment: .bottom) { ToastView() }
         .sheets($sheet)
+        .sheet(isPresented: $model.showingSettings) { SettingsView() }
+        .preferredColorScheme(theme.scheme)
         #if DEBUG
-        .task { showForPhoto() }
+        .task { await tour() }
         #endif
     }
 
     #if DEBUG
-    /// Fotos das telas no GitHub Actions: o app abre com `-tela <nome>`, sempre na demonstração.
-    private func showForPhoto() {
-        guard let name = UserDefaults.standard.string(forKey: "tela") else { return }
+    /// Fotos das telas no GitHub Actions: com `-fotos mes,contas`, o app passa por cada tela, avisa em Documents/pronto e espera o arquivo sumir.
+    private func tour() async {
+        guard PhotoTour.on, let names = UserDefaults.standard.string(forKey: "fotos") else { return }
+        let ready = URL.documentsDirectory.appending(path: "pronto")
+        UIView.setAnimationsEnabled(false)
+        for name in names.split(separator: ",").map(String.init) + ["fim"] {
+            if name != "fim" {
+                sheet = nil; model.showingSettings = false; PhotoTour.shared.screen = ""
+                try? await Task.sleep(for: .milliseconds(400))       // a janela anterior fecha antes de abrir outra
+                theme = name.hasSuffix("-escuro") ? .dark : .light
+                show(name.replacing("-escuro", with: ""))
+                try? await Task.sleep(for: .milliseconds(name == "lancar" ? 2500 : 1000))   // o teclado demora mais
+            }
+            try? Data(name.utf8).write(to: ready, options: .atomic)
+            while FileManager.default.fileExists(atPath: ready.path) && name != "fim" { try? await Task.sleep(for: .milliseconds(50)) }
+        }
+    }
+    private func show(_ name: String) {
+        if name == "inicio" { model.leaveDemo(); return }
         model.startDemo()
+        PhotoTour.shared.screen = name
         switch name {
         case "movimentos": model.section = .log
         case "contas": model.section = .accounts
         case "analise": model.section = .analysis
         case "pote": sheet = .pot("mer")
         case "distribuir": sheet = .distribute
+        case "cobrir": sheet = .cover("mer")
+        case "corrigir": model.change { $0.assign(model.now, "via", 1_400_000) }; sheet = .fix
+        case "reserva": model.change { $0.cats["res"]?.target?.cap = 1_500_000 }; sheet = .editPot("res")
         case "lancar": sheet = .say
+        case "configuracoes": model.showingSettings = true
+        case "cartao": sheet = .newAccount(.card)
+        case "conta": sheet = .newAccount(.cash)
+        case "guia-cartoes": model.photoGuide(.cards)
+        case "pagar": sheet = .pay("c1")
+        case "editar-pote": sheet = .editPot("mer")
+        case "guia-contas": model.photoGuide(.cash)
+        case "guia-potes": model.photoGuide(.pots)
+        case "guia-distribuir": model.photoGuide(.give)
         default: break
         }
     }
+    #endif
+}
+
+/// Fotos das telas: `on` também para a água, que em movimento sobrecarrega o simulador.
+@MainActor @Observable
+final class PhotoTour {
+    static let shared = PhotoTour()
+    var screen = ""
+    #if DEBUG
+    static let on = UserDefaults.standard.string(forKey: "fotos") != nil
+    #else
+    static let on = false
     #endif
 }
 
@@ -51,7 +100,7 @@ private struct NoticeBar: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         if let e = model.saveError { bar(e, "Tentar de novo") { model.retry() } }
-        else if model.isDemo { bar("Dados fictícios, nada é salvo", "Usar os meus") { model.leaveDemo() } }
+        else if model.isDemo && (!PhotoTour.on || PhotoTour.shared.screen == "analise") { bar("Dados fictícios, nada é salvo", "Usar os meus") { model.leaveDemo() } }
     }
     private func bar(_ text: String, _ button: String, _ action: @escaping () -> Void) -> some View {
         HStack {
@@ -63,8 +112,9 @@ private struct NoticeBar: View {
     }
 }
 
-private struct ToastView: View {
+struct ToastView: View {
     @Environment(AppModel.self) private var model
+    var inset = 128.0
     var body: some View {
         ZStack {
             if let t = model.toast {
@@ -74,7 +124,7 @@ private struct ToastView: View {
                 }
                 .font(.subheadline).padding(.horizontal, 18).frame(minHeight: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .padding(.bottom, 72)
+                .padding(.bottom, inset)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: t.id) {
                     AccessibilityNotification.Announcement(t.text).post()
@@ -103,14 +153,17 @@ private struct WelcomeView: View {
                 .padding(.top, 60)
                 Text("Cada real no seu pote").font(.largeTitle.weight(.bold))
                 Text("Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.").foregroundStyle(.secondary)
-                Button { model.begin() } label: { Text("Começar").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
-                Button { picking = true } label: { Text("Trazer minha cópia da versão web").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
+                Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar de onde parei" : "Montar meu orçamento").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
+                Button { picking = true } label: { Text("Importar uma cópia").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
+                if model.hasPrevious { Button("Recuperar o orçamento anterior") { model.recover() }.frame(minHeight: 44) }
                 Button("Ver com dados fictícios") { model.startDemo() }.frame(minHeight: 44)
+                Button("Começar sem o guia") { model.begin() }.frame(minHeight: 44)
                 Text("Seus dados ficam só neste iPhone. Não guarde senhas nem números de cartão aqui.").font(.footnote).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center).padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
         }
         .background(Color.page)
+        .bandStrip()
         .restoring(isPresented: $picking, failed: $failed)
     }
 }
@@ -131,6 +184,7 @@ private struct UnreadableView: View {
             Button("Exportar o arquivo") { exporting = true }
             Button("Restaurar uma cópia") { picking = true }
         }
+        .bandStrip()
         .restoring(isPresented: $picking, failed: $failed)
         .fileExporter(isPresented: $exporting, document: BackupDocument(data: model.unreadableFile() ?? Data()), contentType: .json, defaultFilename: "alexmoney-original") { _ in }
     }
@@ -154,13 +208,18 @@ private struct Restoring: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var isPresented: Bool
     @Binding var failed: Bool
+    @State private var reason = ""
     func body(content: Content) -> some View {
         content
             .fileImporter(isPresented: $isPresented, allowedContentTypes: [.json]) { result in
                 guard case .success(let url) = result else { return }
-                do { try model.restore(readFile(url)) } catch { failed = true }
+                do { try model.restore(readFile(url)) } catch BackupError.newer {
+                    reason = "Esta cópia é de uma versão mais nova do app. Atualize antes de restaurar."; failed = true
+                } catch is BackupError {
+                    reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true
+                } catch { reason = "Não consegui restaurar. Tente de novo."; failed = true }
             }
-            .alert("Este arquivo não é uma cópia do Alexmoney", isPresented: $failed) { Button("OK") {} }
+            .alert(reason, isPresented: $failed) { Button("OK") {} }
     }
 }
 extension View {
@@ -169,8 +228,8 @@ extension View {
 
 // ---------- janelas do app ----------
 enum Sheet: Identifiable, Hashable {
-    case say, distribute, importFile, taxes
-    case newTx(Draft?)
+    case say, distribute, fix, importFile, taxes
+    case cover(String)
     case tx(String), recurring(String)
     case pay(String), interest(String)
     case pot(String), editPot(String?)
@@ -178,25 +237,19 @@ enum Sheet: Identifiable, Hashable {
     case loan(String?)
     case reconcile(String), checkInvoice(String), refinance(String)
 
-    /// Rascunho que vem da frase.
-    struct Draft: Hashable {
-        var tx: Tx
-        static func == (a: Draft, b: Draft) -> Bool { a.tx == b.tx }
-        func hash(into h: inout Hasher) { h.combine(tx.desc); h.combine(tx.v) }
-    }
     var id: Self { self }
 }
 
 struct SheetContent: View {
     var sheet: Sheet
-    var open: (Sheet) -> Void
     var body: some View {
         switch sheet {
-        case .say: SaySheet(open: open)
+        case .say: TxForm(mode: .new)
         case .distribute: DistributeSheet()
+        case .fix: DistributeSheet(fixing: true)
+        case .cover(let k): CoverSheet(key: k)
         case .importFile: ImportSheet()
         case .taxes: TaxSheet()
-        case .newTx(let d): TxForm(mode: .new(d?.tx))
         case .tx(let id): TxForm(mode: .edit(id))
         case .recurring(let id): TxForm(mode: .recurring(id))
         case .pay(let c): TxForm(mode: .pay(c))
@@ -215,6 +268,6 @@ struct SheetContent: View {
 
 extension View {
     func sheets(_ item: Binding<Sheet?>) -> some View {
-        sheet(item: item) { s in SheetContent(sheet: s) { item.wrappedValue = $0 } }
+        sheet(item: item) { SheetContent(sheet: $0) }
     }
 }

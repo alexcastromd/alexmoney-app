@@ -90,3 +90,18 @@ export function createStore(onChange) {
     },
   };
 }
+
+// Patch que traz de volta uma cópia exportada. `replace`: apaga o que existe aqui e não está nela.
+export function restorePatch(cur, copy, replace) {
+  const out = structuredClone(copy), home = {};
+  for (const [doc, d] of Object.entries(copy)) for (const [id, t] of Object.entries(d?.tx || {})) if (t) home[id] = doc;
+  const drop = (doc, field, id) => { const d = (out[doc] ||= {}); (d[field] ||= {})[id] = null; };
+  for (const [doc, d] of Object.entries(cur)) {
+    for (const field of doc === 'base' ? ['accounts', 'cats', 'loans', 'recs'] : ['tx', 'assigned']) for (const [id, x] of Object.entries(d?.[field] || {})) {
+      if (x === null || copy[doc]?.[field]?.[id] !== undefined) continue;
+      if (replace || (field === 'tx' && home[id])) drop(doc, field, id);   // lançamento que mudou de mês não fica em dobro
+    }
+  }
+  out.base.guide = null;
+  return out;
+}

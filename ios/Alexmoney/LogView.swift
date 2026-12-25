@@ -10,14 +10,18 @@ struct LogView: View {
         @Bindable var model = model
         let days = Dictionary(grouping: rows, by: \.date).sorted { $0.key > $1.key }
         NavigationStack {
-            List { content(days).listRowBackground(Color.card).listRowSeparator(.hidden) }
-            .pageBackground()
+            List { content(days) }
+            .listStyle(.plain).environment(\.defaultMinListRowHeight, 0).contentMargins(.top, 0, for: .scrollContent).contentMargins(.bottom, 24, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            // Ao puxar a tela para baixo, aparece a cor da faixa. As linhas têm fundo próprio.
+            .background { VStack(spacing: 0) { if overview && !days.isEmpty { Color.band.frame(height: 200) }; Color.page }.ignoresSafeArea() }
             .overlay { if days.isEmpty { if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) } } }
             .searchable(text: $query, prompt: "Nome, pote ou valor")
             .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .bandBar()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Novo gasto", systemImage: "plus") { sheet = .say }.disabled(model.activeAccounts.isEmpty) }
-                ToolbarItem(placement: .topBarPinnedTrailing) {
+                ToolbarItem(placement: .pinned) {
                     Menu("Filtrar", systemImage: model.logFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
                         Picker("Mostrar", selection: $model.logFilter) {
                             Text("Tudo").tag(AppModel.LogFilter.all)
@@ -33,10 +37,47 @@ struct LogView: View {
 
     @ViewBuilder private func content(_ days: [(key: String, value: [Tx])]) -> some View {
         if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
-        if model.logFilter == .all && query.isEmpty && !model.budget.recs.isEmpty { scheduled }
+        if overview && !days.isEmpty { summary }
+        if overview && !model.budget.recs.isEmpty { scheduled }
         ForEach(days, id: \.key) { day, txs in
-            Section(dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))")) { ForEach(txs) { row($0) } }
+            let sum = total(txs)
+            SmallTitle(title: dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))"), total: sum == 0 ? "" : (sum > 0 ? "+" : "") + num(sum)).listPiece()
+            ForEach(txs) { t in row(t, first: t.id == txs.first?.id, last: t.id == txs.last?.id) }
         }
+    }
+
+    /// Lista inteira, sem filtro nem busca.
+    private var overview: Bool { model.logFilter == .all && query.isEmpty }
+
+    /// O mês em uma olhada: o que entrou e o que saiu. A água é o que ainda não saiu.
+    @ViewBuilder private var summary: some View {
+        if let f = Engine.report(model.calc, [model.now]).flow.first {
+            Band(level: f.income > 0 ? waterLevel(f.income - f.out, of: f.income) : nil) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(monthLong(model.now).capitalizedFirst).font(.subheadline)
+                    HStack(alignment: .top, spacing: 16) {
+                        stat("Entrou", f.income, "arrow.down.left")
+                        stat("Saiu", f.out, "arrow.up.right")
+                    }
+                }
+            }
+            .listPiece()
+        }
+    }
+    /// Transferências e saldos iniciais não contam no total do dia.
+    private func total(_ txs: [Tx]) -> Int {
+        var sum = 0
+        for t in txs {
+            if t.kind == .expense { sum -= t.v } else if t.kind == .refund || t.kind == .income { sum += t.v }
+        }
+        return sum
+    }
+    private func stat(_ title: String, _ v: Int, _ symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) { Image(systemName: symbol); Text(title) }.font(.subheadline)
+            Text(reais(v)).font(.title2.weight(.bold)).monospacedDigit()
+        }
+        .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 
     /// O círculo de conferido só aparece ao olhar uma conta; nas outras telas, a marca fica no toque longo e no deslizar.
@@ -64,7 +105,7 @@ struct LogView: View {
         }
     }
 
-    private func row(_ t: Tx) -> some View {
+    private func row(_ t: Tx, first: Bool, last: Bool) -> some View {
         HStack(spacing: 4) {
             Button { sheet = .tx(t.id) } label: { TxRow(tx: t) }.buttonStyle(.plain)
             if checking {
@@ -76,6 +117,7 @@ struct LogView: View {
                 .accessibilityLabel("Conferido com o banco").accessibilityAddTraits(t.clr ? .isSelected : [])
             }
         }
+        .cardRow().listCard(first: first, last: last)
         .swipeActions(edge: .leading) { check(t).tint(Color.good) }
         .contextMenu { check(t) }
         .swipeActions(edge: .trailing) {
@@ -88,22 +130,26 @@ struct LogView: View {
     private func toggle(_ t: Tx) { model.change { $0.tx[t.id]?.clr.toggle() } }
 
     private func balance(_ id: String) -> some View {
-        Section {
-            LabeledContent("Saldo", value: reais(Engine.accountBalance(model.budget, id)))
-            LabeledContent("Conferido", value: reais(Engine.clearedBalance(model.budget, id)))
-            Button("Conferir com o banco") { sheet = .reconcile(id) }
+        Card {
+            LabeledContent("Saldo", value: reais(Engine.accountBalance(model.budget, id))).cardRow()
+            LabeledContent("Conferido", value: reais(Engine.clearedBalance(model.budget, id))).cardRow()
+            Button { sheet = .reconcile(id) } label: { Text("Conferir com o banco").fontWeight(.medium).foregroundStyle(Color.brand).cardRow() }.buttonStyle(.plain)
         }
+        .padding(.top, 16).listPiece()
     }
 
-    private var scheduled: some View {
-        Section("Agendados") {
-            ForEach(model.budget.recList) { r in
+    @ViewBuilder private var scheduled: some View {
+        let list = model.budget.recList
+        SmallTitle(title: "Agendados").listPiece()
+        Card {
+            ForEach(list) { r in
                 Button { sheet = .recurring(r.id) } label: {
-                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + (r.freq == .week ? "toda semana" : r.freq == .month ? "todo mês" : "todo ano"))
+                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + (r.freq == .week ? "toda semana" : r.freq == .month ? "todo mês" : "todo ano")).cardRow()
                 }
                 .buttonStyle(.plain)
             }
         }
+        .listPiece()
     }
 }
 
@@ -127,13 +173,13 @@ struct ReconcileSheet: View {
                 if diff != 0 { b.put(Tx(kind: .adjust, acc: id, v: diff, date: model.today, desc: "Ajuste de conferência", clr: true)) }
             }
         } content: {
+            let colors = CardColor.of(model.accountName(id))
+            Section { AmountPanel(title: "Saldo no banco agora", value: $bank, note: "No app: \(reais(cleared)) conferidos", color: colors.1, water: colors.0) }
             Section {
-                AmountField(title: "Saldo no banco agora", value: $bank, large: true)
                 Toggle("Saldo negativo", isOn: $negative)
                 if !typed { Button("O saldo é zero") { typed = true } }
             } footer: {
                 if typed { Hint(diff == 0 ? "Bateu com o banco." : "Diferença de \(reais(diff)). Se concluir assim, crio um ajuste.", alert: diff != 0) }
-                else { Text("No app: \(reais(cleared)) já conferidos.") }
             }
             Section("O que já aparece no banco") {
                 ForEach(wait) { t in

@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import * as I from './import.js';
-import { createStore } from './store.js';
+import * as G from './guide.js';
+import { createStore, restorePatch } from './store.js';
 import { starter, demo } from './seed.js';
 import { icon, catIcon, cardColors, CATICONS, COLOR } from './icons.js';
 
@@ -91,6 +92,8 @@ function render() {
   const ok = info.mode !== 'loading' && ready();
   $('dock').hidden = !ok || !E.accList(S).length;
   if (info.mode === 'loading') { paint($('main'), '<p class="load">Abrindo seu orçamento…</p>'); return; }
+  $('dock').hidden ||= !!guide;
+  if (guide) { paint($('main'), guideView()); return; }
   if (!ok) { paint($('main'), welcome()); return; }
   if (!{ mes, log, more, data, bill }[ui.tab]) ui.tab = 'mes';
   coming = E.upcoming(S, ui.month, today());
@@ -116,8 +119,64 @@ const band = (inner, pct = 0, style = '') => `<header class="band" ${style ? `st
 
 const welcome = () => `<div class="hello"><div class="jars" aria-hidden="true">${[[62, 'orange'], [88, 'mint'], [35, 'pink']].map(([h, c]) => `<i style="--c:${COLOR[c]}"><b style="height:${h}%"></b></i>`).join('')}</div>
 <h1>Cada real no seu pote</h1><p>Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.</p>
-<button class="save" data-do="begin">Começar</button><button class="ghost" data-do="demo">Ver com dados fictícios</button>
+<button class="save" data-do="guide">${S.guide ? 'Continuar de onde parei' : 'Montar meu orçamento'}</button><button class="ghost" data-do="sheet" data-v="restore">Importar uma cópia</button><button class="ghost" data-do="demo">Ver com dados fictícios</button><button class="ghost" data-do="begin">Começar sem o guia</button>
 <p class="foot">Só a sua conta abre estes dados. Não guarde senhas nem números de cartão aqui.</p></div>`;
+
+// ---------- guia do começo ----------
+// Respostas em andamento. Só viram orçamento na última etapa; o rascunho é salvo a cada etapa.
+let guide = null;
+const guideDocs = () => { const d = store.docs(); return ready() ? d : { ...d, base: { ...starter(today()).base } }; };
+const gin = (path, id, label, v, attrs = '') => field(id, label, v, `data-g="${path}" ${attrs}`);
+const gsw = (path, id, label, on) => sw(id, label, on).replace('class="sw"', `class="sw" data-g="${path}"`);
+const MONEY = 'inputmode="decimal" placeholder="0,00"', DAY = 'inputmode="numeric" placeholder="1 a 31"';
+function gRows(list, title, more, draw) {
+  return guide[list].map((r, i) => { const f = (k, label, attrs) => gin(`${list}.${i}.${k}`, `g-${r.id}-${k}`, label, r[k], attrs), s = (k, label) => gsw(`${list}.${i}.${k}`, `g-${r.id}-${k}`, label, r[k]);
+    return `<section id="g-${r.id}"><h2>${esc(title)} ${guide[list].length > 1 ? i + 1 : ''}${guide[list].length > 1 || list === 'extra' ? `<button type="button" class="rm" data-do="gdel" data-v="${list}" data-a="${i}" aria-label="Tirar ${esc(title.toLowerCase())} ${i + 1}">Tirar</button>` : ''}</h2>${box(...draw(f, s, r, i))}</section>`; }).join('') + `<button type="button" class="ghost" data-do="gadd" data-v="${list}">${more}</button>`;
+}
+const gChoice = (v, name, sub2) => `<button type="button" class="choice" data-do="gfrom" data-v="${v}" aria-pressed="${guide.from === v}"><b>${name}</b><span>${sub2}</span></button>`;
+// Bancos mais comuns no Brasil. O nome da conta diz que é conta, para não se confundir com o cartão do mesmo banco.
+const BANKS = ['Nubank', 'Itaú', 'Bradesco', 'Caixa', 'Banco do Brasil', 'Santander', 'Inter', 'C6', 'Mercado Pago', 'PicPay', 'Sicoob', 'Sicredi'], WALLET = 'Carteira';
+const banks = (card, used, act) => `<p class="foot">${act === 'gbank' ? 'Marque os que você usa.' : 'Qual banco?'} Não achou o seu? Escreva o nome abaixo.</p><div class="chips all">${[...BANKS, ...(card ? ['XP'] : ['PagBank', WALLET])].map((b, i) => { const n = card || b === WALLET ? b : `${b} conta`; return `<button type="button" data-do="${act}" data-v="${n}" data-a="${card ? 'cards' : 'cash'}" aria-pressed="${used.includes(n)}"><i style="background:${b === WALLET ? COLOR.green : cardColors(b, i)[0]}"></i>${b}</button>`; }).join('')}</div>`;
+const GUIDE = [
+  () => [`Estamos em ${mLong(now())}`, 'Escolha de quando você quer acompanhar o seu dinheiro.',
+    gChoice('today', `De hoje, ${dShort(today())}`, 'Você informa o que tem agora e segue daqui para frente. É o mais simples.')
+    + gChoice('month', `Do dia 1 de ${MES[+now().slice(5) - 1]}`, 'Você informa o saldo do começo do dia 1 e depois importa o extrato e as faturas do mês.')],
+  () => ['Quanto você tem em cada conta?', guide.from === 'month' ? 'Use o saldo do começo do dia 1.' : 'Use o saldo que aparece no banco agora. Dinheiro na carteira também conta.',
+    banks(false, guide.cash.map((r) => r.name), 'gbank') + gRows('cash', 'Conta', 'Mais uma conta', (f, s) => [f('name', 'Nome', 'placeholder="Nubank conta"'), f('v', guide.from === 'month' ? 'Saldo no dia 1' : 'Saldo de hoje', MONEY), s('neg', 'Está no cheque especial')])],
+  () => ['Quais cartões você usa?', `Se não usa cartão, siga em frente. ${guide.from === 'month' ? 'Deixe os valores em branco se for importar as faturas.' : 'Pegue os valores no app do banco.'}`,
+    banks(true, guide.cards.map((r) => r.name), 'gbank') + gRows('cards', 'Cartão', 'Mais um cartão', (f) => [f('name', 'Nome', 'placeholder="Nubank"'), f('close', 'Dia do fechamento', DAY), f('due', 'Dia do vencimento', DAY), f('prev', 'Fatura fechada a pagar', MONEY), f('open', 'Fatura aberta até agora', MONEY)])],
+  () => ['O que entra todo mês?', 'Salário, bolsa, aluguel recebido. O app lança sozinho quando o dia chegar; até lá, não conta como dinheiro seu.',
+    gRows('income', 'Renda', 'Mais uma renda', (f, s, r, i) => { const l = G.rows(guide, 'cash'); return [f('desc', 'De onde vem', 'placeholder="Salário"'), f('v', 'Valor', MONEY), f('day', 'Dia em que cai', DAY), l.length > 1 ? pick(`g-${r.id}-acc`, 'Cai em', options(l, r.acc), `data-g="income.${i}.acc"`) : '', s('pj', `É da PJ (separa ${String(guideDocs().base.settings?.taxPct ?? 0).replace('.', ',')}% de imposto)`)]; })],
+  () => ['Tem empréstimo ou financiamento?', 'FIES, carro, casa. Se não tem, siga em frente. Compras parceladas no cartão não entram aqui.',
+    gRows('loans', 'Empréstimo', 'Mais um empréstimo', (f) => [f('name', 'Nome', 'placeholder="FIES"'), f('parcel', 'Valor da parcela', MONEY), f('left', 'Parcelas que faltam', 'inputmode="numeric" placeholder="0"'), f('day', 'Dia do vencimento', DAY)])],
+  () => { const base = guideDocs().base, l = G.askable(base).map(([id, c]) => ({ ...c, id })), gs = [...new Set(l.map((c) => c.group))];
+    const one = (path, id, label, p, ic) => `<div class="gpot">${ic}${gin(`${path}.v`, `g-${id}-v`, label, p?.v || '', MONEY)}<label><input type="checkbox" id="g-${id}-done" data-g="${path}.done" ${p?.done ? 'checked' : ''}>Já paguei</label></div>`;
+    return ['Quanto você gasta por mês?', `Uma ideia já serve, e dá para mudar depois. Deixe em branco o que não usa. Marque "Já paguei" no que está resolvido em ${mLong(now()).split(' ')[0]}.`,
+      gs.map((g) => `<section><h2>${esc(g)}</h2><div class="grp">${l.filter((c) => c.group === g).map((c) => one(`pots.${c.id}`, c.id, esc(c.name), guide.pots[c.id], `<span class="seal" style="--c:${COLOR[CATICONS[catIcon(c.id, c)] || 'mint']}">${icon(catIcon(c.id, c))}</span>`)).join('')}</div></section>`).join('')
+      + gRows('extra', 'Pote novo', 'Criar outro pote', (f, s) => [f('name', 'Nome', 'placeholder="Cachorro"'), f('v', 'Por mês', MONEY), s('done', 'Já paguei este mês')])]; },
+  () => { const p = guide.view, name = (k) => (k.startsWith('card:') ? 'Fatura ' + p.state.accounts[k.slice(5)].name : p.state.cats[k].name);
+    return ['Dê um destino a cada real', `Você tem ${fmt(p.money)}. Já sugeri uma divisão: primeiro o que vence antes, depois os outros potes. Mude o que quiser.`,
+      `<p class="gleft" id="gleft" role="status">${gLeft()}</p>${p.coming ? note(`Ainda entram ${fmt(p.coming)} este mês. Distribua esse dinheiro quando ele cair.`) : ''}
+${p.keys.length ? box(...p.keys.map((k, i) => { const goal = k.startsWith('card:') ? E.cardStatus(p.state, E.compute(p.state, E.addM(now(), 1)), k.slice(5), today()).toPay : p.state.cats[k].target?.v || 0, done = p.state.cats[k]?.snooze === now(); return gin(`give.${k}`, `g-give-${i}`, `${esc(name(k))}<small>${done ? 'Já pago este mês' : goal ? `Precisa de ${num(goal)}` : 'Nada a pagar'}</small>`, guide.give[k] || '', MONEY); })) : note('Você ainda não disse quanto cada pote precisa. Volte uma etapa ou conclua e distribua depois.')}
+${guide.from === 'month' ? note('Depois de concluir, vá em Contas e use "Importar extrato" para trazer o que aconteceu desde o dia 1.') : ''}`]; },
+];
+const gSum = () => Object.values(guide.give).reduce((a, x) => a + (I.money(x) || 0), 0);
+const gLeft = () => { const d = guide.view.money - gSum(); return d < 0 && gSum() > 0 ? `<b class="miss">Passou ${fmt(-d)} do que você tem</b>` : d < 0 ? `<b class="miss">Suas contas estão ${fmt(-d)} no vermelho</b>` : `<b>${fmt(d)}</b> ainda sem destino`; };
+function guideView() {
+  const n = guide.step, last = G.STEPS.length - 1, [title, text, body] = GUIDE[n]();
+  return band(`<div class="pivot"><button data-do="gback" class="bk" aria-label="${n ? 'Etapa anterior' : 'Sair do guia'}">${icon('left')}</button><button aria-current="step">${G.STEPS[n]}</button></div><div class="steps" role="img" aria-label="Etapa ${n + 1} de ${last + 1}">${G.STEPS.map((_, i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div><h1>${title}</h1><p class="sm">${text}</p>`, 6)
+    + `<form class="page guide" data-submit="guide" id="gs${n}" novalidate>${body}${err}<div class="gend"><button class="save">${n === last ? 'Concluir' : 'Continuar'}</button></div></form>`;
+}
+function guideStep(n) {
+  guide.step = n;
+  if (n === G.STEPS.length - 1) {
+    guide.view = G.preview(guide, guideDocs(), today());
+    guide.give = Object.fromEntries(guide.view.keys.map((k) => [k, guide.view.plan[k] ? plainNum(guide.view.plan[k]) : '']));
+  }
+  const { view, give, ...draft } = guide;
+  store.commit({ base: { guide: JSON.parse(JSON.stringify(draft)) } });
+  render(); scrollTo(0, 0);
+}
 
 // Linha dos meses: o peso das faturas de cada mês, e também a navegação.
 function horizon(sel, lists, pickDo) {
@@ -136,7 +195,7 @@ function subText(c, m) {
   if (x?.avail < 0) return `<span class="miss">${x.overCash ? 'Sai do mês que vem' : 'Sem cobertura na fatura'}</span>`;
   if (n.need) return `<span class="miss">Falta ${num(n.need)}</span>${n.due ? `, para ${mShort(n.due)}` : ''}`;
   if (c.target && c.snooze === m) return 'Meta adiada';
-  return c.target ? 'Meta cumprida' : '';
+  return c.target?.cap && x?.avail < c.target.cap ? `Juntou ${num(x?.avail || 0)} de ${num(c.target.cap)}` : c.target ? 'Meta cumprida' : '';
 }
 // Uma linha da tabela: o fundo é o nível do pote; o distribuído se edita aqui mesmo.
 function line(key, name, sub, cells, pct, go) {
@@ -146,16 +205,16 @@ function line(key, name, sub, cells, pct, go) {
 function mes() {
   const m = ui.month, r = calc.months[m]?.cats || {}, fr = E.free(calc, m), cards = accs('card');
   const lists = cards.map((a) => E.invoices(S, a.id, today()).list), due = lists.flat().filter((i) => i.inv === m).reduce((a, i) => a + Math.max(0, i.total), 0);
-  if (!E.accList(S).length) return band(pivot() + '<h1>Primeiro, suas contas</h1>', 14) + `<div class="page">${block('', row({ ic: mark('bank', 'mint'), name: 'Adicionar conta', sub: 'Com o saldo de hoje', attr: 'data-do="sheet" data-v="acc" data-a="cash"' }) + row({ ic: mark('card', 'indigo'), name: 'Adicionar cartão', sub: 'Com o que já está na fatura', attr: 'data-do="sheet" data-v="acc" data-a="card"' }), 'Cadastre todas antes de distribuir o dinheiro.')}</div>`;
+  if (!E.accList(S).length) return band(pivot() + '<h1>Primeiro, suas contas</h1>', 14) + `<div class="page"><button class="save" data-do="guide">${S.guide ? 'Continuar o guia' : 'Montar com o guia'}</button>${block('Ou adicione uma por uma', row({ ic: mark('bank', 'mint'), name: 'Adicionar conta', sub: 'Com o saldo de hoje', attr: 'data-do="sheet" data-v="acc" data-a="cash"' }) + row({ ic: mark('card', 'indigo'), name: 'Adicionar cartão', sub: 'Com o que já está na fatura', attr: 'data-do="sheet" data-v="acc" data-a="card"' }), 'Cadastre todas antes de distribuir o dinheiro.')}</div>`;
   const cash = calc.months[m]?.cash || 0, pct = fr > 0 && cash > 0 ? 14 + Math.min(1, fr / cash) * 46 : 8;
   const cs = m === now() ? Object.fromEntries(cardStates().map((c) => [c.card.id, c])) : {};
   const cardRows = cards.map((a, i) => {
     const c = cs[a.id], inv = lists[i].find((x) => x.inv === m), x = r[E.cardKey(a.id)] || {}, owe = c ? c.toPay : Math.max(0, inv?.total || 0);
-    const sub = c ? (c.missing ? `<span class="miss">Falta ${num(c.missing)}</span>` : 'Coberta') : m > now() ? (owe ? 'Já comprometido' : 'Nada ainda') : inv?.open ? `Ficou ${num(inv.open)} em aberto` : 'Paga';
+    const sub = c ? (c.missing ? `<span class="miss">Falta ${num(c.missing)}</span>` : c.uncovered ? `Coberta. <span class="miss">Faltam ${num(c.uncovered)} para as próximas</span>` : 'Coberta') : m > now() ? (owe ? 'Já comprometido' : 'Nada ainda') : inv?.open ? `Ficou ${num(inv.open)} em aberto` : 'Paga';
     return { need: c?.missing, over: x.avail < 0, has: x.avail > 0, html: line(E.cardKey(a.id), esc(a.name), (c ? `Vence ${dShort(c.next.due)}<br>` : '') + sub, [num(owe), pill(x)], owe ? ((x.avail || 0) / owe) * 100 : 0, ['card', a.id]) };
   });
   const catRow = (c) => {
-    const x = r[c.id] || {}, full = Math.max(c.target?.v || 0, (x.carry || 0) + (x.assigned || 0) + (x.inflow || 0));
+    const x = r[c.id] || {}, full = Math.max(c.target?.cap || c.target?.v || 0, (x.carry || 0) + (x.assigned || 0) + (x.inflow || 0));
     return { need: needOf(c, m).need, over: x.avail < 0, has: x.avail > 0, html: line(c.id, esc(c.name), subText(c, m), [num(x.spent || 0), pill(x)], full ? ((x.avail || 0) / full) * 100 : 0, ['env', c.id]) };
   };
   const keep = (l) => l.filter((x) => !ui.f || (ui.f === 'need' ? x.need > 0 : ui.f === 'over' ? x.over : x.has)).map((x) => x.html).join('');
@@ -165,11 +224,19 @@ function mes() {
   const table = (g, html, l) => (html ? `<section class="tbl"><h2>${g}<span class="sums"><span>${num(l.reduce((a, k) => a + (r[k]?.assigned || 0), 0))}</span><span></span><span>${num(l.reduce((a, k) => a + (r[k]?.avail || 0), 0))}</span></span></h2><ul>${html}</ul></section>` : '');
   const body = table('Faturas', keep(cardRows), cards.map((a) => E.cardKey(a.id))) + names.map((g) => { const l = all.filter((c) => c.group === g); return table(esc(g), keep(l.map(catRow)), l.map((c) => c.id)); }).join('');
   return band(`${pivot()}${horizon(m, lists, 'month')}
-<div class="free ${fr < 0 ? 'neg' : ''}"><div><p>${fr < 0 ? 'Distribuído a mais em' : 'Livre em'} ${mLong(m)}</p>${big(fr)}<p class="sm">${due ? `Faturas do mês: ${fmt(due)}` : 'Nenhuma fatura neste mês'}</p></div><button class="pour" data-do="sheet" data-v="auto">Distribuir</button></div>`, pct)
-    + `<div class="page">${r[E.NONE]?.spent ? `<button class="alert" data-do="nocat">${icon('warn')}<span>${fmt(r[E.NONE].spent)} em gastos sem pote</span><b>Escolher</b></button>` : ''}
+<div class="free ${fr < 0 ? 'neg' : ''}"><div><p>${fr < 0 ? 'Distribuído a mais em' : 'Livre em'} ${mLong(m)}</p>${big(fr)}<p class="sm">${due ? `Faturas do mês: ${fmt(due)}` : 'Nenhuma fatura neste mês'}</p></div><button class="pour" data-do="sheet" data-v="auto" ${fr < 0 ? 'data-a="fix"' : ''}>${fr < 0 ? 'Corrigir' : 'Distribuir'}</button></div>`, pct)
+    + `<div class="page">${turned(m, fr)}${r[E.NONE]?.spent ? `<button class="alert" data-do="nocat">${icon('warn')}<span>${fmt(r[E.NONE].spent)} em gastos sem pote</span><b>Escolher</b></button>` : ''}
 <div class="chips">${FILTERS.map(([k, t]) => `<button data-do="filter" data-v="${k}" aria-pressed="${(ui.f || '') === k}">${t}${k === 'over' && over.length ? ` <b class="n">${over.length}</b>` : ''}</button>`).join('')}</div>
 <div class="cols" aria-hidden="true"><span>Distribuído</span><span>Gasto</span><span>Disponível</span></div>
 ${body || '<p class="none">Nenhum pote neste filtro</p>'}<button class="ghost" data-do="sheet" data-v="cat">Novo pote</button></div>`;
+}
+
+// Nos primeiros dias do mês, conta como o anterior terminou. Some depois de vista.
+const seen = { get: () => { try { return localStorage.getItem('virada'); } catch { return ui.turned; } }, set: (m) => { ui.turned = m; try { localStorage.setItem('virada', m); } catch { /* sem armazenamento, vale até recarregar */ } } };
+function turned(m, fr) {
+  const t = m === now() && +today().slice(8) <= 10 && seen.get() !== m && E.turnover(calc, m); if (!t) return '';
+  const li = (name, v, c = '') => (v ? `<li><span>${name}</span><b class="${c}">${fmt(v)}</b></li>` : '');
+  return `<section class="turn"><h2>${cap(mLong(E.addM(m, -1)).split(' ')[0])} terminou</h2><ul class="facts">${li('Sobrou nos potes e continua neles', t.kept)}${li('Estouro que saiu do dinheiro livre', t.cash, 'miss')}${li('Estouro que ficou no cartão', t.card, 'miss')}${li('Livre para distribuir agora', Math.max(0, fr))}</ul><button class="ghost" data-do="turned">Entendi</button></section>`;
 }
 
 const invTitle = { open: 'aberta', closed: 'fechada', late: 'vencida em aberto', past: 'paga', future: 'futura' };
@@ -183,7 +250,7 @@ function bill() {
     + `<div class="page"><div class="tools">${act2('envelope', 'Separar', `data-do="env" data-v="${E.cardKey(ui.card)}"`)}${act2('split', 'Parcelei', 'data-do="sheet" data-v="refi"')}${act2('percent', 'Juros', 'data-do="sheet" data-v="tx" data-a="interest"')}${act2('check', 'Conferir', 'data-do="sheet" data-v="check"')}</div>
 ${isNext && c.rolled ? `<p class="alert">${icon('warn')}<span>Inclui ${fmt(c.rolled)} de fatura vencida em aberto</span></p>` : ''}
 <section><h2>Fatura de ${mLong(i.inv)}<span>${fmt(i.total)}</span></h2><ul class="lines">${i.items.slice().reverse().map((l) => txRow(l.tx, { v: l.out, cat: l.cat, sub: `${dShort(l.date)}${l.n > 1 ? `, parcela ${l.k} de ${l.n}` : ''}` })).join('') || '<li class="none">Nada lançado</li>'}</ul></section>
-<ul class="facts"><li><span>Dívida até a fatura aberta</span><b>${fmt(c.owed)}</b></li><li><span>Parcelas depois dela</span><b>${fmt(c.future)}</b></li>${c.spare ? `<li><span>Separado a mais</span><b>${fmt(c.spare)}</b></li>` : ''}</ul></div>`;
+<ul class="facts"><li><span>Dívida até a fatura aberta</span><b>${fmt(c.owed)}</b></li><li><span>Parcelas depois dela</span><b>${fmt(c.future)}</b></li>${c.uncovered ? `<li><span>Dívida sem dinheiro separado</span><b class="miss">${fmt(c.uncovered)}</b></li>` : ''}${c.spare ? `<li><span>Separado a mais</span><b>${fmt(c.spare)}</b></li>` : ''}</ul></div>`;
 }
 
 const KIND = { start: 'Saldo inicial', adjust: 'Ajuste', income: 'Renda', transfer: 'Transferência' };
@@ -222,7 +289,7 @@ function more() {
     + `<div class="page wide2">${block('Contas', cash.map((a) => { const v = E.accountBalance(S, a.id), d = v - E.clearedBalance(S, a.id); return row({ ic: mark('bank', 'mint'), name: esc(a.name), sub: d ? `${num(d)} a conferir` : a.checked ? `Conferida em ${dShort(a.checked)}` : '', val: num(v), attr: `data-do="open" data-v="${a.id}"` }); }).join('') + add('Conta', 'acc', 'cash'))}
 ${block('Cartões', debt.map(([a, c]) => row({ ic: seal(E.cardKey(a.id)), name: esc(a.name), sub: `Fecha dia ${a.close}, vence dia ${a.due}`, val: num(-(c.owed + c.future)), attr: `data-do="card" data-v="${a.id}"` })).join('') + add('Cartão', 'acc', 'card'), debt.length ? 'Toda a dívida, com as parcelas futuras.' : '')}
 ${block('Empréstimos', loans.map((l) => { const s = E.loanStatus(S, l); return row({ ic: seal(l.cat), name: esc(l.name), sub: `${s.left} parcelas de ${num(l.parcel)}`, val: num(-s.balance), attr: `data-do="sheet" data-v="loan" data-a="${l.id}"` }); }).join('') + add('Empréstimo', 'loan'), loans.length ? 'O saldo é uma estimativa.' : '')}
-<section><h2>Ajustes</h2><div class="tools grid">${[['down', 'Importar extrato', 'data-do="sheet" data-v="import"'], ['bank', `Imposto PJ ${String(S.settings.taxPct ?? 0).replace('.', ',')}%`, 'data-do="sheet" data-v="pj"'], ['card', 'Editar contas', 'data-do="sheet" data-v="accs"'], ['doc', 'Baixar cópia', 'data-do="backup"'], ['box', 'Restaurar cópia', 'data-do="sheet" data-v="restore"']].map(([i, t, a]) => `<button ${a}>${icon(i)}${t}</button>`).join('')}</div></section>
+<section><h2>Ajustes</h2><div class="tools grid">${[['down', 'Importar extrato', 'data-do="sheet" data-v="import"'], ['bank', `Imposto PJ ${String(S.settings.taxPct ?? 0).replace('.', ',')}%`, 'data-do="sheet" data-v="pj"'], ['card', 'Editar contas', 'data-do="sheet" data-v="accs"'], ['doc', 'Exportar tudo', 'data-do="backup"'], ['box', 'Importar cópia', 'data-do="sheet" data-v="restore"']].map(([i, t, a]) => `<button ${a}>${icon(i)}${t}</button>`).join('')}</div><p class="foot">"Exportar tudo" gera um arquivo com contas, potes, metas e lançamentos. Com ele, "Importar cópia" traz tudo de volta.</p></section>
 ${old.length ? block('Encerradas', old.map((a) => row({ ic: mark('box', 'gray'), name: esc(a.name), attr: `data-do="sheet" data-v="acc" data-a="${a.id}"` })).join('')) : ''}</div>`;
 }
 
@@ -230,9 +297,11 @@ function data() {
   const n = ui.span || 1, ms = Array.from({ length: n }, (_, i) => E.addM(now(), i - n + 1)), r = E.report(calc, ms), age = E.moneyAge(S);
   const six = E.report(calc, Array.from({ length: 6 }, (_, i) => E.addM(now(), i - 5))).flow, top = Math.max(1, ...six.flatMap((x) => [x.in, x.out]));
   const list = Object.entries(r.cats).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), max = list[0]?.[1] || 1;
+  const goals = E.goalTotal(S, calc, now()), usual = E.usualIncome(S, calc, now());
   const cash = E.accList(S).filter((a) => a.type === 'cash').reduce((a, x) => a + E.accountBalance(S, x.id), 0), cards = accs('card').reduce((a, x) => { const c = E.cardStatus(S, calc, x.id, today()); return a + c.owed + c.future; }, 0), loans = Object.values(S.loans).reduce((a, l) => a + E.loanStatus(S, l).balance, 0);
   return band(`${pivot()}<div class="free"><div><p>Patrimônio</p>${big(cash - cards - loans)}<p class="sm">${fmt(cash)} em contas, ${fmt(cards + loans)} em dívidas</p></div></div>`, 18)
     + `<div class="page wide2"><section><h2>Gastos por pote<span>${fmt(r.total)}</span></h2><div class="chips">${[[1, 'Este mês'], [3, '3 meses'], [12, '12 meses']].map(([k, t]) => `<button data-do="span" data-v="${k}" aria-pressed="${n === k}">${t}</button>`).join('')}</div><ul class="rank">${list.map(([k, v]) => `<li style="--c:${tint(k)}"><span>${esc(catName(k))}</span><b>${num(v)}</b><i style="width:${(v / max) * 100}%"></i></li>`).join('') || '<li class="none">Nenhum gasto no período</li>'}</ul></section>
+${goals ? `<section><h2>Metas e renda</h2><ul class="facts"><li><span>Suas metas pedem por mês</span><b>${fmt(goals)}</b></li><li><span>Costuma entrar por mês</span><b>${usual ? fmt(usual) : 'Sem dados'}</b></li></ul>${usual ? `<p class="foot ${goals > usual ? 'miss' : ''}">${goals > usual ? `Faltam ${fmt(goals - usual)} por mês para cumprir todas. Diminua ou adie alguma.` : `Cabem na sua renda e sobram ${fmt(usual - goals)}.`}</p>` : ''}</section>` : ''}
 <section><h2>Renda e gastos</h2><div class="flow">${six.map((x) => `<div><span><i style="height:${(x.in / top) * 100}%"></i><i class="o" style="height:${(Math.max(0, x.out) / top) * 100}%"></i></span>${MES[+x.m.slice(5) - 1]}</div>`).join('')}</div><p class="foot"><i class="dot"></i>Renda <i class="dot o"></i>Gastos. Saldos iniciais não entram.</p>
 <h2>Idade do dinheiro</h2><p class="age"><b>${age ?? '–'}</b> ${age === 1 ? 'dia' : 'dias'}</p><p class="foot">Quanto tempo, em média, o dinheiro fica na conta antes de ser gasto. Acima de 30, você já vive da renda do mês passado.</p></section></div>`;
 }
@@ -284,9 +353,10 @@ ${fixed ? note(`${KIND[t.kind]} de ${esc(S.accounts[t.acc]?.name)}`) : rec ? '' 
   },
   env(key) {
     const m = ui.month, c = calc.months[m]?.cats[key] || {}, isCard = key.startsWith('card:'), cat = S.cats[key], fr = E.free(calc, m);
-    const src = c.avail < 0 && !isCard ? E.coverSource(S, calc, m, key) : null, st = isCard && m === now() ? E.cardStatus(S, calc, key.slice(5), today()) : null;
+    const st = isCard && m === now() ? E.cardStatus(S, calc, key.slice(5), today()) : null;
     const need = isCard ? st?.missing || 0 : cat ? needOf({ ...cat, id: key }, m).need : 0, lack = Math.max(0, -(c.avail || 0));
-    const base = (c.carry || 0) + (isCard ? c.funded || 0 : c.inflow || 0), pot = base + (c.assigned || 0), spent = Math.max(0, c.spent || 0), goal = isCard ? (st ? st.toPay + spent : 0) : cat?.target?.v || 0;
+    const base = (c.carry || 0) + (isCard ? c.funded || 0 : c.inflow || 0), pot = base + (c.assigned || 0), spent = Math.max(0, c.spent || 0), goal = isCard ? (st ? st.toPay + spent : 0) : cat?.target?.cap || cat?.target?.v || 0;
+    const hole = isCard ? need : lack, from = hole ? [...(fr > 0 ? [{ key: '', v: fr }] : []), ...E.sources(S, calc, m, key)] : [];
     Object.assign(cur, { base, spent, goal, free: fr, was: c.assigned || 0, max: Math.max(goal, pot, spent, base + 10000) * 1.2 });
     const acts = E.txList(S).flatMap((t) => (t.kind === 'expense' || t.kind === 'refund' ? E.expand(t, S.accounts).filter((l) => l.m === m && l.cat === key) : []));
     const others = [...cats().map((x) => ({ id: x.id, name: x.name })), ...accs('card').map((a) => ({ id: E.cardKey(a.id), name: 'Fatura ' + a.name }))].filter((x) => x.id !== key);
@@ -294,7 +364,8 @@ ${fixed ? note(`${KIND[t.kind]} de ${esc(S.accounts[t.acc]?.name)}`) : rec ? '' 
 <div class="potv"><div id="vessel" class="vessel" role="slider" tabindex="0" aria-label="Nível do pote" aria-valuemin="0"><i id="lv"></i>${spent ? `<u style="height:${(spent / cur.max) * 100}%"></u>` : ''}${goal ? `<s style="bottom:${(goal / cur.max) * 100}%"></s>` : ''}</div>
 <div class="side">${cash$('assign', `Distribuído em ${mLong(m)}`, c.assigned, true)}<ul class="facts"><li><span>Veio de antes</span><b>${num(base)}</b></li><li><span>${isCard ? 'Pago' : 'Gasto'}</span><b>${num(c.spent || 0)}</b></li><li><span>Disponível</span><b id="av"></b></li><li><span>Livre no mês</span><b id="fr"></b></li></ul></div></div>
 ${note(`Arraste o nível ou digite. ${spent ? 'A parte listrada já saiu. ' : ''}${goal ? `O traço é a ${isCard ? 'fatura' : 'meta'}: ${fmt(goal)}.` : ''}`)}
-${need || (lack && src && fr < lack) ? `<div class="pair">${need ? `<button type="button" class="ghost" data-do="fill" data-v="${need}">Completar com ${fmt(need)}</button>` : ''}${lack && src && fr < lack ? `<button type="button" class="ghost" data-do="cover" data-v="${src.id}">Cobrir com ${esc(src.name)} (${fmt(Math.min(lack, calc.months[m].cats[src.id].avail))})</button>` : ''}</div>` : ''}${err}
+${need ? `<div class="pair"><button type="button" class="ghost" data-do="fill" data-v="${need}">Completar com ${fmt(need)}</button></div>` : ''}${err}
+${from.length ? `<h3>Cobrir os ${fmt(hole)} que faltam</h3>${box(pick('cvfrom', 'Tirar de', from.map((x) => `<option value="${esc(x.key)}">${x.key ? esc(catName(x.key)) : 'Dinheiro livre'}: ${num(x.v)}${x.locked ? ' (já tem compromisso)' : ''}</option>`).join('')))}<button type="button" class="ghost" data-do="cover" data-v="${hole}">Cobrir</button>` : ''}
 <h3>Passar para outro pote</h3>${box(cash$('mv', 'Valor'), pick('mvto', 'Para', options(others)))}<button type="button" class="ghost" data-do="move">Mover</button>
 ${cat?.note ? `<h3>Anotação</h3><p class="memo">${esc(cat.note)}</p>` : ''}
 ${acts.length ? `<h3>Gastos do mês</h3><ul class="lines">${acts.map((l) => txRow(l.tx, { v: -l.out, cat: key, sub: `${dShort(l.date)}, ${S.accounts[l.acc]?.name}${l.n > 1 ? `, parcela ${l.k} de ${l.n}` : ''}` })).join('')}</ul>` : ''}
@@ -307,8 +378,9 @@ ${cat ? `<div class="tools">${cat.target ? `<button type="button" data-do="snooz
     return `<form data-submit="cat">${head(id ? 'Editar pote' : 'Novo pote')}
 <div class="icons" role="group" aria-label="Ícone">${Object.keys(CATICONS).map((k) => `<button type="button" data-do="icon" data-v="${k}" aria-label="Ícone ${k}" aria-pressed="${k === ic}">${mark(k, CATICONS[k])}</button>`).join('')}</div>
 ${box(field('cname', 'Nome', c.name, 'placeholder="Mercado"'), pick('cgroup', 'Grupo', groups.map((g) => `<option ${g === c.group ? 'selected' : ''}>${esc(g)}</option>`).join('') + '<option value="+">Novo grupo…</option>'), `<div id="newg" hidden>${field('cnew', 'Nome do grupo')}</div>`)}
-${box(pick('ct', 'Meta', [['', 'Sem meta'], ['month', 'Guardar todo mês'], ['refill', 'Completar até'], ['by', 'Juntar até uma data']].map(([k, n]) => `<option value="${k}" ${k === t.t ? 'selected' : ''}>${n}</option>`).join('')), `<div id="goal" ${t.t ? '' : 'hidden'}>${cash$('cv', 'Valor', t.v)}</div>`, `<div id="goalby" ${t.t === 'by' ? '' : 'hidden'}>${field('cby', 'Até o mês', t.by || E.addM(now(), 6), 'type="month"')}${sw('crep', 'Repete todo ano', t.rep)}</div>`)}
+${box(pick('ct', 'Meta', [['', 'Sem meta'], ['month', 'Guardar todo mês'], ['refill', 'Completar até'], ['by', 'Juntar até uma data']].map(([k, n]) => `<option value="${k}" ${k === t.t ? 'selected' : ''}>${n}</option>`).join('')), `<div id="goal" ${t.t ? '' : 'hidden'}>${cash$('cv', 'Valor', t.v)}</div>`, `<div id="goalcap" ${t.t === 'month' ? '' : 'hidden'}>${cash$('ccap', 'Parar quando juntar', t.cap)}</div>`, `<div id="goalby" ${t.t === 'by' ? '' : 'hidden'}>${field('cby', 'Até o mês', t.by || E.addM(now(), 6), 'type="month"')}${sw('crep', 'Repete todo ano', t.rep)}</div>`)}
 <p class="foot" id="chelp">${GOAL[t.t] || ''}</p>
+${reserve(t)}
 ${box(field('cwords', 'Palavras', c.words || '', 'placeholder="padaria, feira"'), field('cnote', 'Anotação', c.note || '', 'placeholder="Opcional"'))}${note('Lançamentos com estas palavras caem neste pote. Separe por vírgula.')}${err}${del(id && !loanOf(id) && id !== S.settings.taxCat && ['delcat', 'Remover pote'])}${save$()}</form>`;
   },
   accs: () => `<form>${head('Editar contas')}<ul class="lines">${accs().map((a) => row({ ic: a.type === 'card' ? seal(E.cardKey(a.id)) : mark('bank', 'mint'), name: esc(a.name), attr: `data-do="sheet" data-v="acc" data-a="${a.id}"` })).join('')}</ul></form>`,
@@ -316,9 +388,10 @@ ${box(field('cwords', 'Palavras', c.words || '', 'placeholder="padaria, feira"')
     const old = S.accounts[arg], type = old?.type || arg, a = old || { name: '', close: '', due: '' }, isCard = type === 'card';
     cur.type = type;
     return `<form data-submit="acc">${head(old ? old.name : isCard ? 'Novo cartão' : 'Nova conta')}
+${old ? '' : banks(isCard, [], 'bank')}
 ${box(field('aname', 'Nome', a.name, `placeholder="${isCard ? 'Nubank' : 'Nubank conta'}"`), isCard ? field('aclose', 'Dia do fechamento', a.close, 'inputmode="numeric" placeholder="1 a 31"') + field('adue', 'Dia do vencimento', a.due, 'inputmode="numeric" placeholder="1 a 31"') : '')}
-${old ? '' : isCard ? `${box(cash$('aprev', 'Fatura fechada a pagar', 0), cash$('aopen', 'Fatura aberta até agora', 0))}${note('Se for lançar depois as compras parceladas em andamento, não inclua aqui a parcela delas.')}`
-    : box(cash$('abal', 'Saldo de hoje', 0), sw('aneg', 'Está no cheque especial'))}
+${old ? '' : isCard ? `${box(cash$('aprev', 'Fatura fechada a pagar', 0), cash$('aopen', 'Fatura aberta até agora', 0))}${note('Informe só o total e as compras anteriores a hoje não entram de novo ao importar. Se quiser ver compra por compra, deixe os dois em branco e importe as faturas. Lançando à mão uma compra parcelada em andamento, não inclua a parcela dela aqui.')}`
+    : box(field('adate', 'Começar em', today(), `type="date" max="${today()}"`), cash$('abal', 'Saldo nesse dia', 0), sw('aneg', 'Está no cheque especial'))}${note('Começando no meio do mês, use hoje e o saldo de agora. Se quiser ver o mês inteiro, use o dia 1, com o saldo do começo daquele dia, e importe o extrato desde então.')}
 ${err}${del(old && ['arch', old.archived ? 'Reabrir' : 'Encerrar'])}${save$()}</form>`;
   },
   rec(arg) {
@@ -329,7 +402,7 @@ ${err}${del(old && ['arch', old.archived ? 'Reabrir' : 'Encerrar'])}${save$()}</
   loan(id) {
     const l = S.loans[id] || {};
     return `<form data-submit="loan">${head(id ? l.name : 'Novo empréstimo')}${box(field('lname', 'Nome', l.name, 'placeholder="FIES"'), cash$('lparcel', 'Valor da parcela', l.parcel), field('lleft', 'Parcelas que faltam', id ? E.loanStatus(S, l).left : '', 'inputmode="numeric" placeholder="0"'), field('lday', 'Dia do vencimento', l.day, 'inputmode="numeric" placeholder="1 a 31"'), field('lrate', 'Juros ao mês, em %', l.rate ? String(l.rate).replace('.', ',') : '', 'inputmode="decimal" placeholder="0"'))}
-${note(`${id ? 'Cada gasto neste pote conta como uma parcela paga. ' : 'Vou criar um pote com a parcela como meta mensal. '}O saldo é estimado pela tabela Price; o valor do contrato pode variar.`)}${err}${del(id && ['delloan', 'Remover'])}${save$()}</form>`;
+${note(`${id ? 'O app conta as parcelas pelo total gasto neste pote em cada mês. ' : 'Vou criar um pote com a parcela como meta mensal. '}O saldo é estimado pela tabela Price; o valor do contrato pode variar.`)}${err}${del(id && ['delloan', 'Remover'])}${save$()}</form>`;
   },
   check() {
     const i = E.cardStatus(S, calc, ui.card, today()).next;
@@ -342,18 +415,23 @@ ${note(`${id ? 'Cada gasto neste pote conta como uma parcela paga. ' : 'Vou cria
   pj: () => `<form data-submit="pj">${head('Imposto da PJ')}${box(field('pct', 'Separar de cada recebimento, em %', String(S.settings.taxPct ?? 0).replace('.', ','), 'inputmode="decimal"'))}${note('Inclua imposto e contador. Confirme a porcentagem com seu contador: depende do regime da empresa. Só vale para os próximos recebimentos.')}${err}${save$()}</form>`,
   import() {
     if (!E.accList(S).length) return `<form>${head('Importar')}${note('Cadastre primeiro a conta ou o cartão.')}</form>`;
-    return `<form data-submit="import">${head('Importar')}${box(pick('iacc', 'Conta ou cartão', options(accs(), cur.acc)))}<label class="file">${icon('down')}<span id="fname">Escolher arquivo OFX ou CSV</span><input type="file" id="ifile" accept=".ofx,.csv,.txt,text/csv"></label><div id="irows"></div>${err}${save$('Importar', 'id="igo" disabled')}</form>`;
+    return `<form data-submit="import">${head('Importar')}${box(pick('iacc', 'Conta ou cartão', options(accs(), cur.acc)))}<label class="file">${icon('down')}<span id="fname">Escolher arquivo OFX, CSV ou JSON</span><input type="file" id="ifile" accept=".ofx,.csv,.txt,.json,text/csv,application/json"></label>
+<details class="paste"><summary>Colar JSON</summary><textarea id="ipaste" aria-label="JSON com os lançamentos" rows="5" spellcheck="false" autocapitalize="off" placeholder="Cole aqui"></textarea><button type="button" class="ghost" data-do="paste">Ler</button>
+${note('Só data e valor são obrigatórios. "conta" e "pote" usam os nomes do app; sem "conta", vale a escolhida acima. Em "parcelas", o valor é o total da compra.')}<pre>${esc(JSON.stringify([{ data: today(), valor: 85.9, descricao: 'Padaria', conta: accs()[0].name, pote: cats()[0]?.name }, { data: today(), valor: 600, descricao: 'Tênis', conta: (accs('card')[0] || accs()[0]).name, parcelas: 6 }], null, 1))}</pre></details><div id="irows"></div>${err}${save$('Importar', 'id="igo" disabled')}</form>`;
   },
-  restore: () => `<form data-submit="restore">${head('Restaurar cópia')}<label class="file">${icon('doc')}<span id="fname">Escolher a cópia</span><input type="file" id="rfile" accept=".json,application/json"></label>${note('Os itens da cópia substituem os atuais. O que você criou depois dela continua.')}${err}${save$()}</form>`,
+  restore: () => `<form data-submit="restore">${head('Importar cópia')}<label class="file">${icon('doc')}<span id="fname">Escolher o arquivo exportado</span><input type="file" id="rfile" accept=".json,application/json"></label><p class="foot" id="rinfo" role="status"></p>${ready() ? box(sw('rall', 'Apagar o que não está na cópia', false)) + note('Desligado, os itens da cópia substituem os atuais e o que você criou depois continua. Ligado, o app fica igual ao dia da cópia.') : ''}${err}${save$('Importar')}</form>`,
   auto(kind) {
-    kind ||= 'need'; cur.plan = kind === 'need' ? E.autoAssign(S, ui.month, today()) : E.assignLike(S, calc, ui.month, kind);
-    const l = Object.entries(cur.plan), sum = l.reduce((a, [, v]) => a + v, 0), fr = E.free(calc, ui.month);
-    return `<form data-submit="auto">${head('Distribuir')}<div class="chips">${[['need', 'O que falta'], ['last', 'Como mês passado'], ['spent', 'Gasto do mês passado'], ['avg', 'Média de gasto'], ['zero', 'Zerar']].map(([k, t]) => `<button type="button" data-do="sheet" data-v="auto" data-a="${k}" aria-pressed="${k === kind}">${t}</button>`).join('')}</div>
-${note({ need: 'Primeiro os potes no vermelho, depois faturas, empréstimos e metas. Nunca passa do dinheiro livre.', last: 'Repete o que você distribuiu no mês passado.', spent: 'Distribui o que cada pote gastou no mês passado.', avg: 'Usa a média de gasto dos últimos 3 meses.', zero: 'Tira tudo o que foi distribuído neste mês.' }[kind])}
-${l.length ? `<ul class="lines">${l.map(([k, v]) => `<li class="item">${seal(k)}<span class="name">${esc(envName(k))}</span><span class="val">${v > 0 ? '+' : ''}${num(v)}</span></li>`).join('')}</ul>${sum > fr ? `<p class="foot miss">Passa do dinheiro livre em ${fmt(sum - fr)}. Você vai precisar tirar de algum pote.</p>` : ''}${save$(sum >= 0 ? `Distribuir ${fmt(sum)}` : `Devolver ${fmt(-sum)}`)}` : note('Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.')}</form>`;
+    kind ||= 'need'; cur.plan = kind === 'need' ? E.autoAssign(S, ui.month, today()) : kind === 'fix' ? E.takeBack(S, calc, ui.month, today()) : E.assignLike(S, calc, ui.month, kind);
+    const l = Object.entries(cur.plan), fix = kind === 'fix'; cur.sign = Object.fromEntries(l.map(([k, v]) => [k, v < 0 ? -1 : 1]));
+    const goals = E.goalTotal(S, calc, ui.month, now()), usual = E.usualIncome(S, calc, now());
+    return `<form data-submit="auto">${head(fix ? 'Corrigir' : 'Distribuir')}${fix ? '' : `<div class="chips">${[['need', 'O que falta'], ['last', 'Como mês passado'], ['spent', 'Gasto do mês passado'], ['avg', 'Média de gasto'], ['zero', 'Zerar']].map(([k, t]) => `<button type="button" data-do="sheet" data-v="auto" data-a="${k}" aria-pressed="${k === kind}">${t}</button>`).join('')}</div>`}
+${note({ fix: `Você distribuiu ${fmt(-E.free(calc, ui.month))} a mais do que tem. Estes potes são os que fazem menos falta; mude o que quiser.`, need: 'Primeiro os potes no vermelho, depois o que vence antes: agendados, empréstimos, faturas e metas com data. As outras metas vêm no fim. Nunca passa do dinheiro livre.', last: 'Repete o que você distribuiu no mês passado.', spent: 'Distribui o que cada pote gastou no mês passado.', avg: 'Usa a média de gasto dos últimos 3 meses.', zero: 'Tira tudo o que foi distribuído neste mês.' }[kind])}
+${l.length ? `<ul class="lines">${l.map(([k, v]) => `<li class="item">${seal(k)}<span class="name">${esc(envName(k))}${v < 0 ? '<small>Sai deste pote</small>' : ''}</span><span class="val plan">${v < 0 ? '−' : '+'}<input data-plan="${esc(k)}" aria-label="${v < 0 ? 'Tirar de' : 'Pôr em'} ${esc(envName(k))}" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${plainNum(Math.abs(v))}"></span></li>`).join('')}</ul><p class="foot" id="psumm" role="status"></p>${!fix && usual && goals > usual ? note(`Suas metas pedem ${fmt(goals)} por mês e costumam entrar ${fmt(usual)}. Vale diminuir alguma.`) : ''}${err}${save$('Distribuir', 'id="pgo"')}` : note(fix ? 'Nenhum pote tem dinheiro para devolver. Quando entrar renda, ela cobre a diferença.' : 'Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.')}</form>`;
   },
 };
-const GOAL = { month: 'Pede o valor cheio todo mês. O dinheiro vai acumulando.', refill: 'Pede só o que falta para voltar ao valor.', by: 'Divide o que falta pelos meses até a data.' };
+const GOAL = { month: 'Pede o valor cheio todo mês e o dinheiro vai acumulando. Para uma reserva, diga também o total: ao chegar nele, a meta para de pedir.', refill: 'Pede só o que falta para voltar ao valor.', by: 'Divide o que falta pelos meses até a data.' };
+// Reserva: 3 ou 6 meses do gasto de um mês comum.
+const reserve = (t) => { const v = E.usualCost(S, calc, now()); return v ? `<div class="pair two" id="capidea" ${t.t === 'month' ? '' : 'hidden'}>${[3, 6].map((n) => `<button type="button" class="ghost" data-do="cap" data-v="${n * v}">${n} meses de gastos: ${fmt(n * v)}</button>`).join('')}</div>` : ''; };
 const loanOf = (cat) => Object.values(S.loans).some((l) => l.cat === cat);
 
 function txFields(t) {
@@ -428,7 +506,18 @@ function recDiff() {
   $('rdiff').textContent = val('rbal') ? (d ? `Diferença de ${fmt(d)}. Se concluir assim, crio um ajuste.` : 'Bateu com o banco.') : ''; $('rdiff').className = 'foot' + (d ? ' miss' : '');
   return d;
 }
-const after = { tx: txHint, env: vessel, import() { cur.rows = null; } };
+// Soma o que está nos campos de Distribuir. Devolve null se algum valor não dá para entender.
+function readPlan() {
+  const plan = {}; let bad = false;
+  for (const x of document.querySelectorAll('[data-plan]')) { const v = x.value.trim() ? I.money(x.value) : 0; if (v === null || v < 0) bad = true; else if (v) plan[x.dataset.plan] = v * cur.sign[x.dataset.plan]; }
+  if ($('psumm')) {
+    const sum = Object.values(plan).reduce((a, b) => a + b, 0), left = E.free(calc, ui.month) - sum;
+    $('psumm').textContent = left < 0 ? `Ainda passa ${fmt(-left)} do que você tem.` : `Continuam livres ${fmt(left)}.`; $('psumm').className = 'foot' + (left < 0 ? ' miss' : '');
+    $('pgo').textContent = sum >= 0 ? `Distribuir ${fmt(sum)}` : `Devolver ${fmt(-sum)}`; $('pgo').disabled = !Object.keys(plan).length;
+  }
+  return bad ? null : plan;
+}
+const after = { auto: readPlan, tx: txHint, env: vessel, import() { cur.rows = null; } };
 
 // ---------- salvar ----------
 // Agendado: guarda o modelo; se a data já chegou, o primeiro lançamento entra na hora.
@@ -436,10 +525,18 @@ function repeat(t) {
   const id = cur.rec ? cur.arg.slice(4) : newId(), { id: _, date, inv, ref, split, next, ...rest } = t;
   if (t.n > 1) return fail('Compra parcelada não pode repetir.');
   if (cur.rec && date <= today()) return fail('A próxima vez precisa ser uma data futura.');
-  const recs = { [id]: JSON.parse(JSON.stringify({ ...rest, freq: t.freq || cur.rec.freq, next: date, day: +date.slice(8), n: 1, first: 1, clr: false })) };
+  const recs = { [id]: JSON.parse(JSON.stringify({ ...rest, freq: t.freq || cur.rec.freq, next: date, day: cur.rec?.next === date ? cur.rec.day || +date.slice(8) : +date.slice(8), n: 1, first: 1, clr: false })) };
   save(duePatch({ recs }) || { base: { recs } }, 'Agendado'); closeSheet();
 }
 const submit = {
+  guide() {
+    const bad = G.problem(guide); if (bad) return fail(bad);
+    if (guide.step < G.STEPS.length - 1) return guideStep(guide.step + 1);
+    if (Object.values(guide.give).some((x) => x.trim() && !(I.money(x) >= 0))) return fail('Há um valor que não entendi.');
+    if (gSum() > 0 && gSum() > guide.view.money) return fail('Você distribuiu mais do que tem. Diminua algum valor.');
+    const patch = G.finish(guide, guideDocs(), today()); guide = null; ui = { ...ui, tab: 'mes', month: now(), f: '' };
+    save(patch, 'Orçamento montado'); scrollTo(0, 0);
+  },
   say() {
     const t = cur.t; if (!t?.v) return fail('Escreva também o valor, como em "mercado 85".');
     save(txPatch(newId(), t), 'Lançado'); closeSheet();
@@ -454,7 +551,7 @@ const submit = {
   },
   tx() {
     const t = readTx(), old = S.tx[cur.arg], id = old ? cur.arg : newId(), card = S.accounts[t.acc]?.type === 'card';
-    if (!t.v) return fail('Informe um valor maior que zero.');
+    if (!t.v && t.kind !== 'start') return fail('Informe um valor maior que zero.');
     if (!/^\d{4}-\d\d-\d\d$/.test(t.date || '') || t.date < '2000') return fail('Informe a data.');
     if (!t.acc) return fail('Escolha a conta.');
     if (t.kind === 'transfer' && (!t.to || t.to === t.acc)) return fail('Escolha duas contas diferentes.');
@@ -473,9 +570,12 @@ const submit = {
     const group = val('cgroup') === '+' ? val('cnew') : val('cgroup');
     if (!name || !group) return fail('Dê um nome para o pote e para o grupo.');
     if (t && v <= 0) return fail('Informe o valor da meta.');
+    const top = t === 'month' && val('ccap') ? amt('ccap') : 0;
+    if (top === null || top < 0) return fail('Não entendi o total a juntar.');
     if (t === 'by' && !(val('cby') >= now())) return fail('Escolha o mês atual ou um mês futuro.');
-    const keep = old?.target && old.target.t === t && old.target.since;
-    const target = t ? { t, v, by: t === 'by' ? val('cby') : null, rep: t === 'by' && $('crep').checked ? 12 : null, since: keep || now() } : null;
+    const ended = t === 'by' && !old?.target?.rep && old?.target?.by < now();   // a data já passou: a contagem recomeça
+    const keep = old?.target && old.target.t === t && !ended && old.target.since;
+    const target = t ? { t, v, by: t === 'by' ? val('cby') : null, rep: t === 'by' && $('crep').checked ? 12 : null, since: keep || now(), cap: top || null } : null;
     const base = { cats: { [id]: { name, group, target, icon: cur.icon, note: val('cnote'), words: I.plain(val('cwords')).replace(/\s*,\s*/g, ','), hidden: false, ord: old?.ord ?? E.catList(S).length + 50 } } };
     if (!S.groups?.includes(group)) base.groups = [...(S.groups || []), group];
     save({ base }, 'Pote salvo'); closeSheet();
@@ -485,18 +585,24 @@ const submit = {
     if (!name) return fail('Dê um nome.');
     const a = { name, type: cur.type, ord: old?.ord ?? E.accList(S).length, archived: old?.archived || false };
     const patch = { base: { accounts: { [id]: a } } }, d = today();
-    const add = (t) => { const p = txPatch(newId(), { ...t, acc: id, date: d }); for (const [k, x] of Object.entries(p)) patch[k] = { tx: { ...patch[k]?.tx, ...x.tx } }; };
+    const add = (t) => { const p = txPatch(newId(), { date: d, ...t, acc: id }); for (const [k, x] of Object.entries(p)) patch[k] = { tx: { ...patch[k]?.tx, ...x.tx } }; };
     if (isCard) {
       if (old) a.checked = null;
       a.close = parseInt(val('aclose')); a.due = parseInt(val('adue'));
       if (!(a.close >= 1 && a.close <= 31 && a.due >= 1 && a.due <= 31)) return fail('Informe os dias de fechamento e vencimento, de 1 a 31.');
       if (a.close === a.due) return fail('Fechamento e vencimento não podem ser no mesmo dia.');
+      if (old) for (const [k, inv] of Object.entries(E.pinInvoices(S, id, a, d))) ((patch['m-' + E.monthOf(S.tx[k].date)] ||= { tx: {} }).tx[k] = { inv });
       const open = E.invoiceOf(a, d);
       if (amt('aprev') > 0) add({ kind: 'start', v: amt('aprev'), inv: E.addM(open, -1), desc: 'Fatura fechada que já existia' });
       if (amt('aopen') > 0) add({ kind: 'start', v: amt('aopen'), inv: open, desc: 'Fatura aberta que já existia' });
     } else if (old) {
       a.checked = old.checked || null;
-    } else if (amt('abal')) add({ kind: 'start', v: Math.abs(amt('abal')) * ($('aneg').checked ? -1 : 1), desc: 'Saldo inicial' });
+    } else {
+      // Mesmo com saldo zero: é a data daqui que diz o que o extrato já traz contado.
+      const from = val('adate');
+      if (!/^\d{4}-\d\d-\d\d$/.test(from) || from < '2000' || from > d) return fail('Comece hoje ou em um dia que já passou.');
+      add({ kind: 'start', date: from, v: Math.abs(amt('abal') || 0) * ($('aneg').checked ? -1 : 1), desc: 'Saldo inicial' });
+    }
     save(patch, 'Conta salva'); closeSheet();
   },
   loan() {
@@ -505,9 +611,8 @@ const submit = {
     if (rate < 0 || rate > 30) return fail('Confira os juros: use a taxa ao mês.');
     const cat = old?.cat || newId(), group = 'Dívidas';
     // `left` vale a partir de agora: pagamentos já lançados não descontam de novo.
-    const changed = !old || E.loanStatus(S, old).left !== left;
-    const paid = old && changed ? E.txList(S).filter((t) => t.kind === 'expense' && t.cat === cat && t.date >= old.since).length : 0;
-    const base = { loans: { [id]: { name: val('lname'), cat, parcel, left: changed ? left + paid : old.left, rate, day, since: old?.since || today() } },
+    const since = old?.since || today(), total = E.loanTotal(S, { cat, parcel, rate, since, left: old?.left ?? left }, left);
+    const base = { loans: { [id]: { name: val('lname'), cat, parcel, left: total, rate, day, since } },
       cats: { [cat]: { ...(old ? { name: val('lname') } : { name: val('lname'), group, words: I.plain(val('lname')), ord: 60, hidden: false }), target: { t: 'month', v: parcel, by: null, rep: null, since: S.cats[cat]?.target?.since || now() } } } };
     if (!S.groups?.includes(group)) base.groups = [...(S.groups || []), group];
     save({ base }, 'Empréstimo salvo'); closeSheet();
@@ -528,32 +633,53 @@ const submit = {
     save({ [k]: { tx: { ...a[k].tx, ...b[k].tx } } }, 'Fatura parcelada'); closeSheet();
   },
   pj() { const v = parseFloat(val('pct').replace(',', '.')); if (!(v >= 0 && v <= 60)) return fail('Use um valor de 0 a 60.'); save({ base: { settings: { taxPct: v } } }, 'Porcentagem salva'); closeSheet(); },
-  auto() { if (!Object.keys(cur.plan).length) return; save(assignPatch(ui.month, cur.plan), 'Dinheiro distribuído'); closeSheet(); },
+  auto() {
+    const plan = readPlan(); if (!plan) return fail('Há um valor que não entendi.');
+    const row = calc.months[ui.month]?.cats || {}, bad = cur.arg === 'fix' && Object.keys(plan).find((k) => -plan[k] > (row[k]?.avail || 0));
+    if (bad) return fail(`${envName(bad)} só tem ${fmt(row[bad].avail)}.`);
+    if (!Object.keys(plan).length) return; save(assignPatch(ui.month, plan), cur.arg === 'fix' ? 'Corrigido' : 'Dinheiro distribuído'); closeSheet();
+  },
   import() {
     const patch = {}; let n = 0;
-    for (const r of cur.rows || []) if (r.on && r.tx.kind !== 'cardpay') { const [[k, x]] = Object.entries(txPatch(newId() + n++, { ...r.tx, clr: true })); (patch[k] ||= { tx: {} }); Object.assign(patch[k].tx, x.tx); }
+    for (const r of cur.rows || []) if (r.on && !r.block) { const [[k, x]] = Object.entries(txPatch(r.join || newId() + n, r.tx, r.join ? S.tx[r.join] : null)); n++; (patch[k] ||= { tx: {} }); Object.assign(patch[k].tx, x.tx); }
     if (!n) return fail('Nenhum lançamento selecionado.');
     save(patch, `${n} lançamentos importados`); closeSheet();
   },
-  async restore() {
-    try {
-      const d = JSON.parse(await $('rfile').files[0].text());
-      if (d.app !== 'alexmoney' || !d.docs?.base?.cats || Object.keys(d.docs).some((k) => !/^(base|m-\d{4}-\d\d)$/.test(k))) throw 0;
-      save(d.docs, 'Cópia restaurada'); closeSheet();
-    } catch { fail('Este arquivo não é uma cópia do Alexmoney.'); }
+  restore() {
+    if (!cur.copy) return fail('Escolha o arquivo que você exportou.');
+    const patch = restorePatch(store.docs(), cur.copy.docs, !!$('rall')?.checked);
+    ui = { ...ui, tab: 'mes', month: now(), card: null }; save(patch, 'Cópia importada'); closeSheet();
   },
 };
 
+async function readCopy(file) {
+  cur.copy = null; $('rinfo').textContent = ''; $('err').textContent = '';
+  try {
+    const d = JSON.parse(await file.text()), isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+    if (d.app !== 'alexmoney' || !isObj(d.docs?.base?.cats) || Object.entries(d.docs).some(([k, x]) => !/^(base|m-\d{4}-\d\d)$/.test(k) || !isObj(x))) throw 0;
+    if (d.docs.base.v > 1) return fail('Esta cópia é de uma versão mais nova do app. Atualize antes de importar.');
+    const live = (o) => Object.values(o || {}).filter(Boolean).length, n = Object.values(d.docs).reduce((a, x) => a + live(x.tx), 0);
+    cur.copy = d; $('rinfo').textContent = `Cópia${/^\d{4}-\d\d-\d\d$/.test(d.date) ? ` de ${dShort(d.date)} de ${d.date.slice(0, 4)}` : ''}: ${live(d.docs.base.accounts)} contas, ${live(d.docs.base.cats)} potes e ${n} lançamentos.`;
+  } catch { fail('Este arquivo não é uma cópia do Alexmoney.'); }
+}
+function readImport(text) {
+  const all = I.parseFile(text);
+  cur.raw = all.filter((r) => !r.bad); cur.bad = all.length - cur.raw.length; delete cur.flipSet; $('err').textContent = '';
+  if (cur.raw.length) return importRows();
+  cur.raw = cur.rows = null; $('irows').innerHTML = ''; $('igo').disabled = true; $('igo').textContent = 'Importar';
+  fail(/"app"\s*:\s*"alexmoney"/.test(text) ? 'Isto é uma cópia do Alexmoney. Use "Importar cópia", em Contas.' : cur.bad ? 'Nenhum item tem data e valor que eu consiga ler.' : 'Não encontrei lançamentos. Use um extrato em OFX ou CSV, ou um JSON válido; PDF ainda não funciona.');
+}
 function importRows() {
   if (!cur?.raw) return;
   const acc = val('iacc'), card = S.accounts[acc].type === 'card';
-  cur.flip = card && (cur.flipSet ?? cur.raw.filter((r) => r.v > 0).length > cur.raw.length / 2);
-  cur.rows = I.propose(S, acc, cur.raw, cur.flip); cur.acc = acc;
+  const loose = cur.raw.filter((r) => !r.kind), canFlip = loose.length && (card || loose[0].json);
+  cur.flip = canFlip && (cur.flipSet ?? loose.filter((r) => r.v > 0).length > loose.length / 2);
+  cur.rows = I.propose(S, acc, cur.raw, cur.flip, today()); cur.acc = acc;
   const sum = () => cur.rows.filter((r) => r.on).length;
-  $('irows').innerHTML = `${card ? box(sw('iflip', 'Compra é valor positivo', cur.flip)) : ''}<p class="foot">${cur.rows.length} linhas, ${cur.rows.filter((r) => r.skip).length} já lançadas ou ignoradas.</p><ul class="lines">${cur.rows.map((r, i) => {
-    const t = r.tx, k = t.kind, par = t.n > 1 ? E.parcels(t.v, t.n)[1] : t.v;
+  $('irows').innerHTML = `${canFlip ? box(sw('iflip', 'Gasto é valor positivo', cur.flip)) : ''}<p class="foot">${cur.rows.length} linhas, ${cur.rows.filter((r) => r.skip).length} já lançadas ou ignoradas.${cur.bad ? ` Mais ${cur.bad} sem data ou valor válido.` : ''}</p><ul class="lines">${cur.rows.map((r, i) => {
+    const t = r.tx, k = t.kind, par = t.n > 1 ? E.parcels(t.v, t.n)[t.first - 1] : t.v;
     const sel = k === 'income' ? `<option value="">Renda</option><option value="pj">Renda da PJ</option>` : k === 'transfer' ? `<option>Pagamento: ${esc(S.accounts[t.to]?.name)}</option>` : catOptions(t.cat);
-    return `<li class="imp"><input type="checkbox" data-imp="${i}" aria-label="Importar" ${r.on ? 'checked' : ''} ${k === 'cardpay' ? 'disabled' : ''}><span class="name">${esc(t.desc)}<small>${dShort(t.date)}${t.n > 1 ? `, parcela ${t.first} de ${t.n}` : ''}${r.skip ? `, ${r.skip}` : ''}</small></span><span>${fmt(k === 'expense' || k === 'transfer' ? -par : par)}</span>${k === 'cardpay' ? '' : `<select data-impcat="${i}" aria-label="Pote">${sel}</select>`}</li>`;
+    return `<li class="imp"><input type="checkbox" data-imp="${i}" aria-label="Importar" ${r.on ? 'checked' : ''} ${r.block ? 'disabled' : ''}><span class="name">${esc(t.desc)}<small>${dShort(t.date)}${t.n > 1 ? `, parcela ${t.first} de ${t.n}` : ''}${t.acc !== acc ? `, ${esc(S.accounts[t.acc].name)}` : ''}${r.skip || r.warn ? `, ${esc(r.skip || r.warn)}` : ''}</small></span><span>${fmt(k === 'expense' || k === 'transfer' ? -par : par)}</span>${r.block ? '' : `<select data-impcat="${i}" aria-label="Pote">${sel}</select>`}</li>`;
   }).join('')}</ul>`;
   $('igo').disabled = !sum(); $('igo').textContent = `Importar ${sum()}`;
 }
@@ -583,17 +709,37 @@ const act = {
   env: (v) => { if (ui.tab !== 'mes') { ui.month = now(); recalc(); coming = E.upcoming(S, ui.month, today()); } openSheet('env', v); },
   nocat: () => { ui.tab = 'log'; ui.acc = '_'; ui.q = ''; render(); scrollTo(0, 0); },
   close: closeSheet,
+  paste: () => { if (!val('ipaste')) return fail('Cole o JSON primeiro.'); $('ifile').value = ''; $('fname').textContent = 'Escolher arquivo OFX, CSV ou JSON'; readImport(val('ipaste')); if (cur.raw) document.querySelector('.paste').open = false; },
   icon: (v) => { cur.icon = v; for (const b of document.querySelectorAll('.icons button')) b.setAttribute('aria-pressed', b.dataset.v === v); },
   undo: () => { if (undoPatch) store.commit(undoPatch); undoPatch = null; $('toast').hidden = true; },
   retry: () => store.retry(),
+  guide: () => {
+    guide = S.guide ? structuredClone(S.guide) : G.newGuide(today()); guide.give = {};
+    if (guide.day !== today()) Object.assign(guide, { day: today(), step: Math.min(guide.step, 1) });   // outro dia: os saldos precisam ser revistos
+    guideStep(guide.step);
+  },
+  gback: () => { if (guide.step) guideStep(guide.step - 1); else { guide = null; render(); scrollTo(0, 0); } },
+  gfrom: (v) => { guide.from = v; render(); },
+  bank: (v) => { $('aname').value = v; for (const b of document.querySelectorAll('[data-do=bank]')) b.setAttribute('aria-pressed', b.dataset.v === v); },
+  // Marcar preenche a linha vazia ou cria outra. Desmarcar só tira a linha que ainda não tem valores.
+  gbank: (v, list) => {
+    const l = guide[list], i = l.findIndex((r) => r.name === v), blank = l.find((r) => !G.filled(r));
+    if (i < 0) { if (blank) blank.name = v; else l.push({ ...G.newRow(list), name: v }); } else if (!G.filled({ ...l[i], name: '' })) { l.splice(i, 1); if (!l.length) l.push(G.newRow(list)); }
+    render();
+  },
+  gadd: (v) => { const r = G.newRow(v); guide[v].push(r); render(); $(`g-${r.id}`)?.querySelector('input')?.focus(); },
+  gdel: (v, i) => { guide[v].splice(+i, 1); render(); },
   begin: () => { store.commit(starter(today())); },
-  demo: () => { ui = { ...ui, tab: 'mes', month: now(), card: null, f: '' }; store.demo(demo(today())); },
-  leave: () => { ui.tab = 'mes'; ui.card = null; store.exitDemo(); },
+  demo: () => { guide = null; ui = { ...ui, tab: 'mes', month: now(), card: null, f: '' }; store.demo(demo(today())); },
+  leave: () => { guide = null; ui.tab = 'mes'; ui.card = null; store.exitDemo(); },
   kind: (v) => { const t = readTx(); cur.kind = v; t.kind = v; if ((v === 'income' || v === 'transfer') && S.accounts[t.acc]?.type !== 'cash') t.acc = accs('cash')[0]?.id; if (v === 'transfer' && !t.to) t.to = accs('card')[0]?.id; for (const b of $('seg').children) b.setAttribute('aria-pressed', b.dataset.v === v); redraw(t); },
   deltx: () => { if (cur.rec) { save({ base: { recs: { [cur.arg.slice(4)]: null } } }, 'Não repete mais'); return closeSheet(); } save(txPatch(cur.arg, null, S.tx[cur.arg]), 'Apagado'); closeSheet(); },
   fill: (v) => { $('assign').value = plainNum((amt('assign') || 0) + +v); level(); },
-  cover: (src) => { const m = ui.month, row = calc.months[m].cats, v = Math.min(-row[cur.arg].avail, row[src].avail); save(assignPatch(m, { [cur.arg]: v, [src]: -v }), 'Coberto'); closeSheet(); },
+  // Se a origem não basta, a janela reabre com o que ainda falta.
+  cover: (hole) => { const m = ui.month, src = val('cvfrom'), key = cur.arg, have = src ? calc.months[m].cats[src].avail : E.free(calc, m), v = Math.min(+hole, have); save(assignPatch(m, { [key]: v, ...(src ? { [src]: -v } : {}) }), v < hole ? `Faltam ${fmt(hole - v)}` : 'Coberto'); if (v < hole) setTimeout(() => openSheet('env', key), 60); else closeSheet(); },
+  turned: () => { seen.set(now()); render(); },
   move: () => { const v = amt('mv'), av = calc.months[ui.month].cats[cur.arg]?.avail || 0; if (!(v > 0)) return fail('Informe o valor a mover.'); if (v > av) return fail(`Este pote só tem ${fmt(Math.max(0, av))}.`); save(assignPatch(ui.month, { [cur.arg]: -v, [val('mvto')]: v }), 'Movido'); closeSheet(); },
+  cap: (v) => { $('ccap').value = plainNum(+v); },
   editcat: () => openSheet('cat', cur.arg),
   delcat: () => {
     const id = cur.arg, used = Object.values(S.recs || {}).some((t) => t?.cat === id) || Object.values(S.tx).some((t) => t.cat === id || t.split?.some((p) => p.cat === id) || t.taxCat === id) || Object.values(S.assigned).some((a) => a[id]);
@@ -611,7 +757,10 @@ const act = {
   delloan: () => { save({ base: { loans: { [cur.arg]: null }, cats: { [S.loans[cur.arg].cat]: { target: null } } } }, 'Removido; o pote continua'); closeSheet(); },
   async backup() {
     const data = JSON.stringify({ app: 'alexmoney', date: today(), docs: store.docs() }), filename = `alexmoney-${today()}.json`;
-    try { const d = await window.claude?.use?.('downloads'); if (!d) return toast('O download não está disponível nesta tela.'); await d.save({ filename, data }); } catch { toast('A cópia não foi salva.'); }
+    try {
+      const d = await window.claude?.use?.('downloads'); if (d) return void await d.save({ filename, data });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' })); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    } catch { toast('A cópia não foi salva.'); }
   },
 };
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (b) act[b.dataset.do]?.(b.dataset.v, b.dataset.a); });
@@ -619,9 +768,16 @@ document.addEventListener('submit', (e) => { e.preventDefault(); submit[e.target
 document.addEventListener('input', (e) => {
   const id = e.target.id;
   if ($('err')) $('err').textContent = '';
+  if (e.target.dataset.g && guide) {
+    const path = e.target.dataset.g.split('.'), last = path.pop(); let o = guide;
+    for (const k of path) o = o[k] ||= {};
+    o[last] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (path[0] === 'give') $('gleft').innerHTML = gLeft();
+  }
   if (id === 'q') { ui.q = e.target.value; $('rows').innerHTML = logRows(); }
   if (id === 'v' || id === 'n' || /^sv\d/.test(id)) txHint();
   if (id === 'say') heard();
+  if (e.target.dataset.plan) readPlan();
   if (id === 'assign') level();
   if (id === 'rbal') recDiff();
   if (id === 'v' && $('pj')?.checked) $('tax').value = plainNum(Math.round(((amt('v') || 0) * (S.settings.taxPct || 0)) / 100));
@@ -640,14 +796,12 @@ document.addEventListener('change', async (e) => {
   if (cur?.name === 'tx' && id === 'desc' && $('cat') && !val('cat')) { const g = I.guessCat(S, val('desc')); if (g) $('cat').value = g; }
   if (id === 'pj') { $('pjrow').hidden = !el.checked; $('tax').value = plainNum(Math.round(((amt('v') || 0) * (S.settings.taxPct || 0)) / 100)); }
   if (id === 'cgroup') $('newg').hidden = el.value !== '+';
-  if (id === 'ct') { $('goal').hidden = !el.value; $('goalby').hidden = el.value !== 'by'; $('chelp').textContent = GOAL[el.value] || ''; }
+  if (id === 'ct') { $('goal').hidden = !el.value; $('goalby').hidden = el.value !== 'by'; $('goalcap').hidden = el.value !== 'month'; if ($('capidea')) $('capidea').hidden = el.value !== 'month'; $('chelp').textContent = GOAL[el.value] || ''; }
   if (el.type === 'file' && el.files[0]) $('fname').textContent = el.files[0].name;
+  if (id === 'rfile' && el.files[0]) await readCopy(el.files[0]);
   if (id === 'iacc') { delete cur.flipSet; importRows(); }
   if (id === 'iflip') { cur.flipSet = el.checked; importRows(); }
-  if (id === 'ifile' && el.files[0]) {
-    cur.raw = I.parseFile(I.decode(await el.files[0].arrayBuffer())); delete cur.flipSet; $('err').textContent = '';
-    if (!cur.raw.length) { cur.raw = null; $('irows').innerHTML = ''; $('igo').disabled = true; fail('Não encontrei lançamentos neste arquivo. Baixe o extrato em OFX ou CSV; PDF ainda não funciona.'); } else importRows();
-  }
+  if (id === 'ifile' && el.files[0]) readImport(I.decode(await el.files[0].arrayBuffer()));
   if (el.dataset.imp) { cur.rows[el.dataset.imp].on = el.checked; const n = cur.rows.filter((r) => r.on).length; $('igo').disabled = !n; $('igo').textContent = `Importar ${n}`; }
   if (el.dataset.impcat) { const t = cur.rows[el.dataset.impcat].tx; if (t.kind === 'income') { t.tax = el.value === 'pj' ? Math.round((t.v * (S.settings.taxPct || 0)) / 100) : 0; t.taxCat = t.tax ? S.settings.taxCat : null; } else if (t.kind !== 'transfer') t.cat = el.value || null; }
 });
@@ -662,10 +816,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 
 // Uma nova versão recarrega a página: guarda a tela e o formulário em andamento.
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ ui, demo: info.mode === 'demo', sheet: cur && ['tx'].includes(cur.name) && $('v') ? { arg: cur.arg ?? null, t: readTx() } : null }));
+hot?.snapshot?.(() => ({ ui, guide: guide && { ...guide, view: null }, demo: info.mode === 'demo', sheet: cur && ['tx'].includes(cur.name) && $('v') ? { arg: cur.arg ?? null, t: readTx() } : null }));
 const boot = (d) => {
   if (d?.ui) ui = { ...ui, ...d.ui };
   if (d?.demo) store.demo(demo(today())); else store.open();
+  if (d?.guide) { const wait = setInterval(() => { if (S && info.mode !== 'loading') { clearInterval(wait); guide = d.guide; if (guide.step === G.STEPS.length - 1) guide.view = G.preview(guide, guideDocs(), today()); render(); } }, 200); setTimeout(() => clearInterval(wait), 15000); }
   if (d?.sheet) { const wait = setInterval(() => { if (S && ready() && info.mode !== 'loading') { clearInterval(wait); openSheet('tx', d.sheet.arg, d.sheet.t); } }, 200); setTimeout(() => clearInterval(wait), 15000); }
 };
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);

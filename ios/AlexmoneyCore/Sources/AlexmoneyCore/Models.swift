@@ -70,7 +70,9 @@ public struct Goal: Equatable, Sendable {
     public var by: String?
     public var rep: Int?
     public var since: String?
-    public init(t: GoalKind, v: Int, by: String? = nil, rep: Int? = nil, since: String? = nil) { self.t = t; self.v = v; self.by = by; self.rep = rep; self.since = since }
+    /// Total a juntar: a meta de todo mês para de pedir quando o pote chega nele.
+    public var cap: Int?
+    public init(t: GoalKind, v: Int, by: String? = nil, rep: Int? = nil, since: String? = nil, cap: Int? = nil) { self.t = t; self.v = v; self.by = by; self.rep = rep; self.since = since; self.cap = cap }
 }
 
 public struct Pot: Equatable, Identifiable, Sendable {

@@ -9,7 +9,7 @@ public struct Invalid: Error, Equatable, Sendable {
 extension Budget {
     /// Confere um lançamento antes de gravar.
     public func validate(_ t: Tx, today: String) throws {
-        if t.v == 0 || (t.kind != .start && t.kind != .adjust && t.v < 0) { throw Invalid("Informe um valor maior que zero.") }
+        if (t.v == 0 && t.kind != .start) || (t.kind != .start && t.kind != .adjust && t.v < 0) { throw Invalid("Informe um valor maior que zero.") }
         if !Dates.isDate(t.date) { throw Invalid("Informe a data.") }
         if accounts[t.acc] == nil { throw Invalid("Escolha a conta.") }
         if t.kind == .transfer && (t.to == nil || t.to == t.acc) { throw Invalid("Escolha duas contas diferentes.") }
@@ -33,8 +33,16 @@ extension Budget {
         let key = id ?? Self.newId()
         var model = t
         model.id = ""; model.date = ""; model.inv = nil; model.ref = nil; model.split = nil; model.first = 1; model.clr = false
-        recs[key] = Recurring(id: key, tx: model, freq: freq, next: t.date)
+        // Dia 31 aparece como 28 em fevereiro: sem trocar a data, o dia combinado continua valendo.
+        let day = recs[key].flatMap { $0.next == t.date ? $0.day : nil }
+        recs[key] = Recurring(id: key, tx: model, freq: freq, day: day, next: t.date)
         Engine.postDue(&self, today: today)
+    }
+
+    /// Altera um cartão ou conta. Mudar o fechamento não mexe nas faturas já fechadas.
+    public mutating func saveAccount(_ a: Account, today: String) {
+        for (id, inv) in Engine.pinInvoices(self, a, today: today) { tx[id]?.inv = inv }
+        accounts[a.id] = a
     }
 
     /// O banco parcelou a fatura: tira o valor da atual e cria as parcelas nas próximas.
@@ -50,10 +58,10 @@ extension Budget {
         if name.isEmpty || parcel <= 0 || !(1...1200).contains(left) { throw Invalid("Preencha nome, valor da parcela e quantas faltam.") }
         if rate < 0 || rate > 30 { throw Invalid("Confira os juros: use a taxa ao mês.") }
         let old = id.flatMap { loans[$0] }, key = id ?? Self.newId(), cat = old?.cat ?? Self.newId(), group = "Dívidas", month = Dates.month(today)
-        // Pagamentos já lançados não descontam de novo.
-        var total = left
-        if let old { total = Engine.loanStatus(self, old).left == left ? old.left : left + Engine.loanPayments(self, old) }
-        loans[key] = Loan(id: key, name: name, cat: cat, parcel: parcel, left: total, rate: rate, day: day, since: old?.since ?? today)
+        // `left` vale a partir de agora: pagamentos já lançados não descontam de novo.
+        var loan = Loan(id: key, name: name, cat: cat, parcel: parcel, left: old?.left ?? left, rate: rate, day: day, since: old?.since ?? today)
+        loan.left = Engine.loanTotal(self, loan, left: left)
+        loans[key] = loan
         var c = cats[cat] ?? Pot(id: cat, name: name, group: group, words: Importer.plain(name), ord: 60)
         c.name = name
         c.target = Goal(t: .month, v: parcel, since: c.target?.since ?? month)

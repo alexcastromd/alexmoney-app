@@ -27,24 +27,25 @@ private struct PotEditor: View {
     var body: some View {
         let m = model.month, env = model.envelope(key), card = cardId(key), pot = model.budget.cats[key], status = card.flatMap { m == model.now ? model.card($0) : nil }
         let base = env.carry + (card != nil ? env.funded : env.inflow), spent = max(0, env.spent)
-        let goal = card != nil ? status.map { $0.toPay + spent } ?? 0 : pot?.target?.v ?? 0
+        let goal = card != nil ? status.map { $0.toPay + spent } ?? 0 : pot?.target?.cap ?? pot?.target?.v ?? 0
         let need = card != nil ? status?.missing ?? 0 : pot.map { model.need($0).need } ?? 0
         let lack = max(0, -env.avail), avail = base + assigned - env.spent, free = model.free - (assigned - saved), left = need - (assigned - saved)
-        let source = lack > 0 && card == nil ? Engine.coverSource(model.budget, model.calc, m, key) : nil
+        let pending = assigned != saved                // mover ou adiar agora descartaria o valor digitado
+        let hole = card != nil ? need : lack
 
         FormSheet(title: model.potName(key), enabled: assigned != saved, dirty: assigned != saved) {
             model.change("\(model.potName(key)): \(reais(assigned))") { $0.assign(m, key, assigned) }
         } content: {
             Section {
                 HStack(alignment: .bottom, spacing: 24) {
-                    Jar(level: Double(avail) / Double(max(goal, base + assigned, 1)), color: model.color(key), over: avail < 0, width: 112, moving: true)
+                    Jar(level: Double(avail) / Double(max(goal, base + assigned, 1)), color: model.color(key), over: avail < 0, symbol: model.symbol(key), width: 112, moving: true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(avail < 0 ? "Gastou a mais" : card != nil ? "Separado" : "Disponível", systemImage: model.symbol(key)).foregroundStyle(Color.soft)
+                        Text(avail < 0 ? "Gastou a mais" : card != nil ? "Separado" : "Disponível").foregroundStyle(Color.soft)
                         Text(reais(abs(avail))).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
                             .foregroundStyle(avail < 0 ? Color.miss : Color.primary).contentTransition(.numericText(value: Double(avail)))
                         Group {
                             Text(goal > 0 ? "\(card != nil ? "Fatura" : "Meta"): \(reais(goal))" : "Sem meta")
-                            Text("\(card != nil ? "Pago" : "Gasto no mês"): \(num(env.spent))")
+                            if card == nil && env.spent > 0 && base + assigned > 0 { Text("Gastou \(num(env.spent)) de \(num(base + assigned))") } else { Text("\(card != nil ? "Pago" : "Gasto no mês"): \(num(env.spent))") }
                             if base != 0 { Text("Veio de antes: \(num(base))") }
                         }
                         .font(.subheadline).foregroundStyle(Color.soft)
@@ -58,15 +59,9 @@ private struct PotEditor: View {
                     AmountField(title: "Distribuído", value: $assigned)
                     Stepper("Distribuído, de 10 em 10 reais", value: $assigned, step: 1_000).labelsHidden()
                 }
-                level(top: max(goal, saved + need, saved) + 50_000)
+                level(top: max(card != nil ? goal : pot?.target?.v ?? 0, saved + need, saved) + 50_000)
                 if left > 0 { Button("Completar \(card != nil ? "a fatura" : "a meta") com \(num(left))") { withAnimation { assigned = saved + need } } }
-                if let source, model.free < lack {
-                    let v = min(lack, model.envelope(source.id).avail)
-                    Button("Cobrir com \(source.name) (\(reais(v)))") {
-                        model.change("Coberto") { $0.add([Allocation(key, v), Allocation(source.id, -v)], in: m) }
-                        dismiss()
-                    }
-                }
+                if hole > 0 { Button("Cobrir com outro pote") { nested = .cover(key) }.disabled(pending) }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     if free < 0 { Hint("Passa do dinheiro livre em \(reais(-free)).", alert: true) } else { Hint("Continuam livres \(reais(free)) em \(monthName(m)).") }
@@ -86,7 +81,8 @@ private struct PotEditor: View {
                         model.change("Movido") { $0.add([Allocation(key, -moving), Allocation(target, moving)], in: m) }
                         dismiss()
                     }
-                    .disabled(moving <= 0 || moving > env.avail || target.isEmpty)
+                    .disabled(pending || moving <= 0 || moving > env.avail || target.isEmpty)
+                    if pending { Hint("Salve o valor distribuído antes de mover.") }
                     if moving > env.avail { Hint("Este pote só tem \(reais(env.avail)).", alert: true) }
                 }
             }
@@ -111,12 +107,15 @@ private struct PotEditor: View {
                             model.change(on ? "Meta retomada" : "Meta adiada neste mês") { $0.cats[key]?.snooze = on ? nil : m }
                             dismiss()
                         }
+                        .disabled(pending)
                     }
                     Button("Editar pote", systemImage: "pencil") { nested = .editPot(key) }
                 }
             }
         }
+        .overlay(alignment: .bottom) { ToastView(inset: 96) }
         .sheets($nested)
+        .onChange(of: saved) { _, v in assigned = v }          // cobriu, moveu ou desfez
         .onChange(of: model.budget.cats[key] == nil && card == nil) { _, gone in if gone { dismiss() } }
     }
 
@@ -151,6 +150,8 @@ private struct PotFormFields: View {
     @State private var value: Int
     @State private var by: String
     @State private var yearly: Bool
+    @State private var capped: Bool
+    @State private var cap: Int
     @State private var newGroup = ""
     @State private var addingGroup = false
     @State private var removeError: String?
@@ -164,10 +165,23 @@ private struct PotFormFields: View {
         self.value = initial.target?.v ?? 0
         self.by = initial.target?.by ?? Dates.add(now, 6)
         self.yearly = initial.target?.rep != nil
+        self.capped = initial.target?.cap != nil
+        self.cap = initial.target?.cap ?? 0
     }
 
     var body: some View {
-        FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0), action: save) {
+        FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0), action: save) {
+            let look = PotIcon.find(PotIcon.key(id ?? "", p)), env = id.map { model.envelope($0) } ?? Envelope()
+            let full = max(kind == nil ? 0 : kind == .month && capped ? cap : value, env.carry + env.assigned + env.inflow)
+            let level = full > 0 ? max(0, Double(env.avail) / Double(full)) : 0
+            Section {
+                VStack(spacing: 10) {
+                    Jar(level: level, color: look.color, symbol: look.symbol, width: 104, moving: true)
+                    Text(p.name.isEmpty ? "Seu pote" : p.name).font(.title2.weight(.bold)).foregroundStyle(p.name.isEmpty ? Color.soft : Color.primary)
+                    Text(kind == nil || value == 0 ? "Sem meta" : "Meta de \(reais(value))").font(.subheadline).foregroundStyle(Color.soft).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 8).animation(.smooth, value: look.key).heroRow()
+            }
             Section {
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
@@ -179,20 +193,28 @@ private struct PotFormFields: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                TextRow(title: "Nome", text: $p.name, prompt: "Mercado")
-                if addingGroup { TextRow(title: "Novo grupo", text: $newGroup, prompt: "Nome do grupo") } else {
-                    Picker("Grupo", selection: $p.group) { ForEach(model.budget.groupList.contains(p.group) ? model.budget.groupList : model.budget.groupList + [p.group], id: \.self) { Text($0) } }
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $p.name, prompt: "Mercado")
+                if addingGroup { TextRow(title: "Novo grupo", symbol: "folder", text: $newGroup, prompt: "Nome do grupo") } else {
+                    Picker(selection: $p.group) { ForEach(model.budget.groupList.contains(p.group) ? model.budget.groupList : model.budget.groupList + [p.group], id: \.self) { Text($0) } } label: { FieldLabel(title: "Grupo", symbol: "folder") }
                     Button("Criar outro grupo") { addingGroup = true }
                 }
             }
             Section {
-                Picker("Meta", selection: $kind) {
+                Picker(selection: $kind) {
                     Text("Sem meta").tag(GoalKind?.none)
                     Text("Guardar todo mês").tag(GoalKind?.some(.month))
                     Text("Completar até").tag(GoalKind?.some(.refill))
                     Text("Juntar até uma data").tag(GoalKind?.some(.by))
+                } label: { FieldLabel(title: "Meta", symbol: "target") }
+                if kind != nil { AmountField(title: "Valor", symbol: "banknote", value: $value) }
+                if kind == .month {
+                    Toggle("Parar ao juntar um total", isOn: $capped.animation())
+                    if capped {
+                        AmountField(title: "Total", symbol: "flag.checkered", value: $cap)
+                        let cost = Engine.usualCost(model.budget, model.calc, model.now)
+                        if cost > 0 { ForEach([3, 6], id: \.self) { n in Button("\(n) meses de gastos: \(reais(n * cost))") { cap = n * cost } } }
+                    }
                 }
-                if kind != nil { AmountField(title: "Valor", value: $value) }
                 if kind == .by {
                     let from = min(by, model.now)
                     Picker("Até", selection: $by) { ForEach(0..<max(121, Dates.diff(from, by) + 1), id: \.self) { let m = Dates.add(from, $0); Text(monthLong(m)).tag(m) } }
@@ -200,8 +222,8 @@ private struct PotFormFields: View {
                 }
             } footer: { if let kind { Text(help(kind)) } }
             Section {
-                TextRow(title: "Palavras", text: $p.words, prompt: "padaria, feira")
-                TextRow(title: "Anotação", text: $p.note)
+                TextRow(title: "Palavras", symbol: "text.magnifyingglass", text: $p.words, prompt: "padaria, feira")
+                TextRow(title: "Anotação", symbol: "note.text", text: $p.note)
             } footer: { Text("Lançamentos com estas palavras caem neste pote. Separe por vírgula.") }
             if let id, id != model.budget.settings.taxCat, !model.budget.loans.values.contains(where: { $0.cat == id }) {
                 Section {
@@ -213,7 +235,7 @@ private struct PotFormFields: View {
 
     private func help(_ k: GoalKind) -> String {
         switch k {
-        case .month: "Pede o valor cheio todo mês. O dinheiro vai acumulando."
+        case .month: capped ? "Pede o valor todo mês até juntar o total. Se você usar o dinheiro, volta a pedir." : "Pede o valor cheio todo mês. O dinheiro vai acumulando."
         case .refill: "Pede só o que falta para voltar ao valor."
         case .by: "Divide o que falta pelos meses até a data."
         }
@@ -225,11 +247,14 @@ private struct PotFormFields: View {
         if addingGroup { c.group = newGroup.trimmingCharacters(in: .whitespaces) }
         if c.name.isEmpty || c.group.isEmpty { throw Invalid("Dê um nome para o pote e para o grupo.") }
         if kind != nil && value <= 0 { throw Invalid("Informe o valor da meta.") }
+        if kind == .month && capped && cap <= 0 { throw Invalid("Informe o total a juntar.") }
         if kind == .by && by < model.now && !yearly { throw Invalid("Escolha o mês atual ou um mês futuro.") }
         c.words = c.words.split(separator: ",").map { Importer.plain(String($0)) }.filter { !$0.isEmpty }.joined(separator: ",")
         c.target = kind.map { k in
-            let since = initial.target?.t == k ? initial.target?.since : nil
-            return Goal(t: k, v: value, by: k == .by ? by : nil, rep: k == .by && yearly ? 12 : nil, since: since ?? model.now)
+            // A data da meta já passou: a contagem recomeça agora.
+            let ended = k == .by && initial.target?.rep == nil && (initial.target?.by ?? model.now) < model.now
+            let since = initial.target?.t == k && !ended ? initial.target?.since : nil
+            return Goal(t: k, v: value, by: k == .by ? by : nil, rep: k == .by && yearly ? 12 : nil, since: since ?? model.now, cap: k == .month && capped ? cap : nil)
         }
         c.hidden = false
         if id == nil { c.id = Budget.newId(); c.ord = (model.budget.catList.last?.ord ?? 0) + 1 }
@@ -249,50 +274,111 @@ private struct PotFormFields: View {
     }
 }
 
+// ---------- cobrir ----------
+/// Escolher de onde sai o dinheiro de um pote no vermelho ou de uma fatura descoberta.
+struct CoverSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var key: String
+
+    var body: some View {
+        let hole = cardId(key).map { model.card($0)?.missing ?? 0 } ?? max(0, -model.envelope(key).avail)
+        let all = Engine.sources(model.budget, model.calc, model.month, for: key), easy = all.filter { !$0.locked }, locked = all.filter(\.locked)
+        FormSheet(title: "Cobrir \(model.potName(key))", confirm: nil, action: {}) {
+            Section { TotalPanel(title: hole > 0 ? "Falta cobrir" : "Já está coberto", value: hole, note: monthLong(model.month).capitalizedFirst) }
+            if hole > 0 {
+                Section {
+                    if model.free > 0 { source(nil, "Livre para distribuir", model.free, hole) { Seal(symbol: "drop.fill", color: .brand) } }
+                    ForEach(easy) { pot($0, hole) }
+                    if model.free <= 0 && easy.isEmpty { Text("Nenhum pote livre tem dinheiro neste mês.").foregroundStyle(Color.soft) }
+                } header: { Text("De onde tirar") } footer: { Text("Toque para usar. Se não bastar, escolha outro para o resto.") }
+                if !locked.isEmpty { Section { ForEach(locked) { pot($0, hole) } } header: { Text("Já têm compromisso") } footer: { Text("Impostos, empréstimos, metas com data e reservas.") } }
+            }
+        }
+        .overlay(alignment: .bottom) { ToastView(inset: 24) }
+    }
+
+    private func pot(_ s: Source, _ hole: Int) -> some View {
+        source(s.key, model.potName(s.key), s.value, hole) { Seal(symbol: model.symbol(s.key), color: model.color(s.key)) }
+    }
+    private func source(_ from: String?, _ name: String, _ have: Int, _ hole: Int, @ViewBuilder icon: () -> Seal) -> some View {
+        let v = min(hole, have), seal = icon()
+        return Button {
+            model.change(v < hole ? "Faltam \(reais(hole - v))" : "Coberto") { $0.add([Allocation(key, v)] + (from.map { [Allocation($0, -v)] } ?? []), in: model.month) }
+            if v == hole { dismiss() }
+        } label: {
+            Row(title: name, detail: v < hole ? "Cobre só uma parte" : "Fica com \(num(have - v))", value: num(have)) { seal }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // ---------- distribuir ----------
+/// Sugere quanto pôr em cada pote, ou de quais tirar quando passou do que existe. Todo valor pode mudar antes de confirmar.
 struct DistributeSheet: View {
     @Environment(AppModel.self) private var model
+    var fixing = false
     @State private var mode = AssignMode.need
-    @State private var plan: [Allocation] = []
+    @State private var plan: [Step] = []
+
+    private struct Step: Identifiable { var key: String; var out: Bool; var value: Int; var id: String { (out ? "-" : "+") + key } }
 
     private let names: [AssignMode: String] = [.need: "O que falta", .last: "Como no mês passado", .spent: "Gasto do mês passado", .avg: "Média de gasto", .zero: "Zerar"]
     private let help: [AssignMode: String] = [
-        .need: "Primeiro os potes no vermelho, depois faturas, empréstimos e metas. Nunca passa do dinheiro livre.", .last: "Repete o que você distribuiu no mês passado.",
+        .need: "Primeiro os potes no vermelho, depois o que vence antes: agendados, empréstimos, faturas e metas com data. As outras metas vêm no fim. Nunca passa do dinheiro livre.", .last: "Repete o que você distribuiu no mês passado.",
         .spent: "Distribui o que cada pote gastou no mês passado.", .avg: "Usa a média de gasto dos últimos 3 meses.", .zero: "Tira tudo o que foi distribuído neste mês.",
     ]
 
     var body: some View {
-        let sum = plan.reduce(0) { $0 + $1.value }, over = sum - max(0, model.free)
-        FormSheet(title: "Distribuir", confirm: sum < 0 ? "Devolver" : "Distribuir", enabled: !plan.isEmpty) {
-            model.change("Dinheiro distribuído") { $0.add(plan, in: model.month) }
+        let changes = plan.filter { $0.value != 0 }.map { Allocation($0.key, $0.out ? -$0.value : $0.value) }
+        let sum = changes.reduce(0) { $0 + $1.value }, left = model.free - sum
+        FormSheet(title: fixing ? "Corrigir" : "Distribuir", confirm: fixing ? "Corrigir" : sum < 0 ? "Devolver" : "Distribuir", enabled: !changes.isEmpty) {
+            if fixing, let bad = changes.first(where: { -$0.value > max(0, model.envelope($0.key).avail) }) { throw Invalid("\(model.potName(bad.key)) só tem \(reais(max(0, model.envelope(bad.key).avail))).") }
+            model.change(fixing ? "Corrigido" : "Dinheiro distribuído") { $0.add(changes, in: model.month) }
         } content: {
             Section {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(sum < 0 ? "Volta para o livre" : "Vai para os potes").foregroundStyle(Color.soft)
-                    Money(value: abs(sum))
-                    Text(model.free - sum < 0 ? "Passa do livre em \(reais(sum - model.free))" : "Continuam livres \(reais(model.free - sum))").monospacedDigit().foregroundStyle(model.free - sum < 0 ? Color.miss : Color.soft)
+                TotalPanel(title: sum < 0 ? "Volta para o livre" : "Vai para os potes", value: abs(sum),
+                           note: left < 0 ? "Ainda passa \(reais(-left)) do que você tem" : "Continuam livres \(reais(left))",
+                           level: waterLevel(left, of: model.free))
+            }
+            if fixing {
+                Section {} footer: { Text("Você distribuiu mais do que tem. Estes potes são os que fazem menos falta; mude o que quiser.") }
+            } else {
+                Section {
+                    Chips(items: AssignMode.allCases.map { .init(id: $0.rawValue, name: names[$0]!) }, selection: mode.rawValue) { mode = AssignMode(rawValue: $0) ?? .need }
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(help[mode]!)
+                        if model.usualIncome > 0 && model.goalTotal > model.usualIncome { Hint("Suas metas pedem \(reais(model.goalTotal)) por mês e costumam entrar \(reais(model.usualIncome)). Vale diminuir alguma.", alert: true) }
+                    }
                 }
-                .accessibilityElement(children: .combine)
             }
-            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-            Section {
-                Picker("Como", selection: $mode) { ForEach(AssignMode.allCases, id: \.self) { Text(names[$0]!) } }
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(help[mode]!)
-                    if sum > 0 && over > 0 { Hint("Você vai precisar tirar \(reais(over)) de algum pote.", alert: true) }
-                }
-            }
-            Section {
-                ForEach(plan) { a in Row(title: model.potName(a.key), value: (a.value > 0 ? "+" : "") + num(a.value)) { Dot(color: model.color(a.key)) } }
-                if plan.isEmpty { Text("Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.").foregroundStyle(Color.soft) }
-            }
+            if plan.isEmpty { Section { Text(fixing ? "Nenhum pote tem dinheiro para devolver. Quando entrar renda, ela cobre a diferença." : "Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.").foregroundStyle(Color.soft) } }
+            steps(out: false, "Entra nos potes")
+            steps(out: true, "Sai dos potes")
         }
         .onAppear(perform: rebuild)
         .onChange(of: mode) { withAnimation { rebuild() } }
     }
 
+    @ViewBuilder private func steps(out: Bool, _ title: String) -> some View {
+        if plan.contains(where: { $0.out == out }) {
+            Section(title) {
+                ForEach($plan) { $s in
+                    if s.out == out {
+                        HStack(spacing: 12) {
+                            Seal(symbol: model.symbol(s.key), color: model.color(s.key))
+                            AmountField(title: model.potName(s.key), value: $s.value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func rebuild() {
-        plan = mode == .need ? Engine.autoAssign(model.budget, model.month, today: model.today) : Engine.assignLike(model.budget, model.calc, model.month, mode)
+        let l = fixing ? Engine.takeBack(model.budget, model.calc, model.month, today: model.today)
+            : mode == .need ? Engine.autoAssign(model.budget, model.month, today: model.today) : Engine.assignLike(model.budget, model.calc, model.month, mode)
+        plan = l.map { Step(key: $0.key, out: $0.value < 0, value: abs($0.value)) }
     }
 }
