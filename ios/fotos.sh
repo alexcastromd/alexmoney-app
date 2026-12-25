@@ -20,7 +20,7 @@ mkdir -p fotos
 pkill -f 'XCBBuildService|SWBBuildService' 2> /dev/null
 # Ligar leva uns 4 minutos nesta máquina. Desligar no meio faz recomeçar do zero, então o limite é largo.
 hora ligando o simulador
-limite 480 xcrun simctl bootstatus "$phone" -b > /dev/null || { echo "::error::O simulador não ligou em 8 minutos"; exit 1; }
+limite 600 xcrun simctl bootstatus "$phone" -b > /dev/null || { echo "::error::O simulador não ligou em 10 minutos"; exit 1; }
 hora instalando
 limite 180 xcrun simctl install "$phone" "$app" || { echo "::error::O app não instalou"; exit 1; }
 limite 30 xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
@@ -50,12 +50,12 @@ for vez in 1 2; do
   [ $vez = 2 ] && faltam=$(tail -n +2 <<< "$faltam"; head -1 <<< "$faltam")      # a que travou vai para o fim e não segura as outras
   faltam=$(echo "$faltam" | sed '/^$/d' | paste -sd, -)
   [ -z "$faltam" ] && break
-  [ $SECONDS -gt 660 ] && { hora 'acabou o tempo'; break; }      # sobra tempo para guardar o que já saiu
+  [ $SECONDS -gt 1080 ] && { hora 'acabou o tempo'; break; }      # sobra tempo para guardar o que já saiu
   rm -f "$pronto"
   hora "abrindo o app: $faltam"
-  limite 90 xcrun simctl launch --terminate-running-process "$phone" "$id" -fotos "$faltam" -AppleLanguages '(pt-BR)' -AppleLocale pt_BR || { diagnostico "$faltam"; continue; }
+  limite 180 xcrun simctl launch --terminate-running-process "$phone" "$id" -fotos "$faltam" -AppleLanguages '(pt-BR)' -AppleLocale pt_BR || { diagnostico "$faltam"; continue; }
   espera=$SECONDS; tela=
-  while [ $((SECONDS - espera)) -lt 60 ] && [ $SECONDS -lt 660 ]; do      # sem tela nova em 60 s, o app travou
+  while [ $((SECONDS - espera)) -lt 60 ] && [ $SECONDS -lt 1080 ]; do      # sem tela nova em 60 s, o app travou
     [ -s "$pronto" ] || { sleep 0.1; continue; }
     tela=$(cat "$pronto")
     [ "$tela" = fim ] && break
