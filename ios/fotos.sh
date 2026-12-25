@@ -36,16 +36,25 @@ diagnostico() {
   find ~/Library/Logs/DiagnosticReports -name 'Alexmoney*' -mmin -10 2> /dev/null | head -1 | while read -r f; do echo "Relatório: $f"; head -c 6000 "$f"; echo; done
 }
 
+# App com mais de 1,5 GB trava a máquina inteira, e com ela o registro e as fotos: mostra o que ele fazia e encerra antes disso.
+( while sleep 2; do
+    pid=$(pgrep -x Alexmoney | head -1); [ -z "$pid" ] && continue
+    mem=$(ps -o rss= -p "$pid" | tr -d ' ')
+    if [ "${mem:-0}" -gt 1500000 ]; then hora "::warning::O app passou de 1,5 GB ($mem KB)"; limite 10 sample "$pid" 1 -mayDie 2> /dev/null | sed -n '/Call graph/,/Total number/p' | head -90 | cut -c1-220; kill -9 "$pid"; fi
+  done ) & vigia=$!
+trap 'kill $vigia 2> /dev/null' EXIT
+
 for vez in 1 2; do
   faltam=$(for t in $telas; do [ -s "fotos/$t.png" ] || echo "$t"; done)
   [ $vez = 2 ] && faltam=$(tail -n +2 <<< "$faltam"; head -1 <<< "$faltam")      # a que travou vai para o fim e não segura as outras
   faltam=$(echo "$faltam" | sed '/^$/d' | paste -sd, -)
   [ -z "$faltam" ] && break
+  [ $SECONDS -gt 660 ] && { hora 'acabou o tempo'; break; }      # sobra tempo para guardar o que já saiu
   rm -f "$pronto"
   hora "abrindo o app: $faltam"
   limite 90 xcrun simctl launch --terminate-running-process "$phone" "$id" -fotos "$faltam" -AppleLanguages '(pt-BR)' -AppleLocale pt_BR || { diagnostico "$faltam"; continue; }
   espera=$SECONDS; tela=
-  while [ $((SECONDS - espera)) -lt 60 ]; do      # sem tela nova em 60 s, o app travou
+  while [ $((SECONDS - espera)) -lt 60 ] && [ $SECONDS -lt 660 ]; do      # sem tela nova em 60 s, o app travou
     [ -s "$pronto" ] || { sleep 0.1; continue; }
     tela=$(cat "$pronto")
     [ "$tela" = fim ] && break

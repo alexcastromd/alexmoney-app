@@ -222,14 +222,14 @@ struct Flow: Layout {
         }
     }
     private func place(_ width: CGFloat, _ views: Subviews) -> (points: [CGPoint], size: CGSize) {
-        var points: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0
+        var points: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, used: CGFloat = 0
         for view in views {
             let s = view.sizeThatFits(.unspecified), w = min(s.width, width)
             if x > 0 && x + w > width { x = 0; y += line + spacing; line = 0 }
             points.append(CGPoint(x: x, y: y))
-            x += w + spacing; line = max(line, s.height)
+            used = max(used, x + w); x += w + spacing; line = max(line, s.height)
         }
-        return (points, CGSize(width: width, height: y + line))
+        return (points, CGSize(width: used, height: y + line))      // a largura usada: a oferecida pode ser infinita
     }
 }
 
