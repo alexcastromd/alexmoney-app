@@ -25,13 +25,26 @@ limite 180 xcrun simctl install "$phone" "$app" || { echo "::error::O app não i
 limite 30 xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3
 pronto=$(limite 30 xcrun simctl get_app_container "$phone" "$id" data)/Documents/pronto
 
+# O que a máquina e o app faziam na hora em que parou: diz se a culpa é de uma tela ou do simulador.
+diagnostico() {
+  hora "parou antes de: ${1%%,*}"
+  uptime
+  limite 20 ps -Aro pid,pcpu,rss,etime,comm | head -8 | cut -c1-150
+  pid=$(pgrep -x Alexmoney | head -1)
+  if [ -z "$pid" ]; then echo "O app não está aberto: fechou sozinho ou não abriu"
+  else limite 40 sample "$pid" 2 -mayDie 2> /dev/null | sed -n '/Call graph/,/Total number/p' | head -90 | cut -c1-220; fi
+  find ~/Library/Logs/DiagnosticReports -name 'Alexmoney*' -mmin -10 2> /dev/null | head -1 | while read -r f; do echo "Relatório: $f"; head -c 6000 "$f"; echo; done
+}
+
 for vez in 1 2; do
-  faltam=$(for t in $telas; do [ -s "fotos/$t.png" ] || echo "$t"; done | paste -sd, -)
+  faltam=$(for t in $telas; do [ -s "fotos/$t.png" ] || echo "$t"; done)
+  [ $vez = 2 ] && faltam=$(tail -n +2 <<< "$faltam"; head -1 <<< "$faltam")      # a que travou vai para o fim e não segura as outras
+  faltam=$(echo "$faltam" | sed '/^$/d' | paste -sd, -)
   [ -z "$faltam" ] && break
   rm -f "$pronto"
   hora "abrindo o app: $faltam"
-  limite 90 xcrun simctl launch --terminate-running-process "$phone" "$id" -fotos "$faltam" -AppleLanguages '(pt-BR)' -AppleLocale pt_BR || continue
-  espera=$SECONDS
+  limite 90 xcrun simctl launch --terminate-running-process "$phone" "$id" -fotos "$faltam" -AppleLanguages '(pt-BR)' -AppleLocale pt_BR || { diagnostico "$faltam"; continue; }
+  espera=$SECONDS; tela=
   while [ $((SECONDS - espera)) -lt 60 ]; do      # sem tela nova em 60 s, o app travou
     [ -s "$pronto" ] || { sleep 0.1; continue; }
     tela=$(cat "$pronto")
@@ -40,6 +53,7 @@ for vez in 1 2; do
     rm -f "$pronto"                               # o app segue para a próxima
     espera=$SECONDS
   done
+  [ "$tela" = fim ] || diagnostico "$(for t in ${faltam//,/ }; do [ -s "fotos/$t.png" ] || echo "$t"; done | paste -sd, -)"
 done
 
 falhou=0
