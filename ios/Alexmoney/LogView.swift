@@ -48,10 +48,10 @@ struct LogView: View {
     /// O mês em uma olhada: o que entrou e o que saiu.
     @ViewBuilder private var summary: some View {
         if let f = Engine.report(model.calc, [model.now]).flow.first {
-            Section {
+            Section(monthLong(model.now).capitalizedFirst) {
                 Panel(level: waterLevel(f.income - f.out, of: f.income)) {
                     HStack(alignment: .top, spacing: 16) {
-                        stat("Entrou em \(monthName(model.now))", f.income, "arrow.down.left")
+                        stat("Entrou", f.income, "arrow.down.left")
                         stat("Saiu", f.out, "arrow.up.right")
                     }
                 }
@@ -68,7 +68,7 @@ struct LogView: View {
     }
     private func stat(_ title: String, _ v: Int, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(title, systemImage: symbol).font(.subheadline)
+            HStack(spacing: 6) { Image(systemName: symbol); Text(title) }.font(.subheadline)
             Text(reais(v)).font(.title2.weight(.bold)).monospacedDigit()
         }
         .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)

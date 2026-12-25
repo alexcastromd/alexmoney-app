@@ -16,10 +16,10 @@ struct GuideView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         ProgressView(value: Double(step.rawValue + 1), total: Double(Guide.Step.allCases.count)).tint(.brand)
                             .accessibilityLabel("Etapa \(step.rawValue + 1) de \(Guide.Step.allCases.count)")
-                        Text(question).font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
-                        Text(help).foregroundStyle(Color.soft)
+                        Text(question).font(.title.weight(.bold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                        Text(help).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                     }
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 0, trailing: 4))
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 16, leading: 4, bottom: 16, trailing: 4))
                 }
                 Group { fields }.listRowBackground(Color.card)
             }

@@ -94,15 +94,15 @@ private struct NoticeBar: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         if let e = model.saveError { bar(e, "Tentar de novo") { model.retry() } }
-        else if model.isDemo { bar("Dados fictícios, nada é salvo", "Usar os meus") { model.leaveDemo() } }
+        else if model.isDemo && (!PhotoTour.on || PhotoTour.shared.screen == "analise") { bar("Dados fictícios, nada é salvo", "Usar os meus") { model.leaveDemo() } }
     }
     private func bar(_ text: String, _ button: String, _ action: @escaping () -> Void) -> some View {
         HStack {
             Text(text).frame(maxWidth: .infinity, alignment: .leading)
             Button(action: action) { Text(button).fontWeight(.bold).frame(minHeight: 44).contentShape(.rect) }
         }
-        .font(.footnote).padding(.horizontal, 20).foregroundStyle(.white).tint(.white)
-        .background(Color.band, ignoresSafeAreaEdges: .top)
+        .font(.footnote).padding(.horizontal, 20).foregroundStyle(Color.brand).tint(.brand)
+        .background(Color.page, ignoresSafeAreaEdges: .top)        // clara: o relógio do iPhone fica legível
     }
 }
 
