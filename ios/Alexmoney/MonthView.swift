@@ -30,6 +30,7 @@ struct MonthView: View {
                 ToolbarOverflowMenu {
                     Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
                     Button("Importar extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }
+                    Button("Configurações", systemImage: "gearshape") { model.section = .accounts; model.showingSettings = true }
                 }
             }
         }

@@ -19,6 +19,7 @@ final class AppModel {
     private(set) var saveError: String?
     var toast: Toast?
     var section = Section.month
+    var showingSettings = false
     var logFilter = LogFilter.all
     var month: String { didSet { if month != oldValue { recalc() } } }
     private var previous: Budget?
@@ -69,6 +70,7 @@ final class AppModel {
         budget = p; previous = nil; toast = nil
         recalc(); save()
         if let g = finished { saveDraft(g); finished = nil }
+        else if guide != nil && !p.isEmpty { guide = nil; guidePlan = nil; hasDraft = false; try? FileManager.default.removeItem(at: Self.draft) }   // desfez o "Apagar tudo"
     }
 
     /// O dia virou com o app aberto: as datas andam e os agendados entram.
@@ -121,6 +123,19 @@ final class AppModel {
         change("Cópia restaurada") { copy.apply(to: &$0) }
     }
 
+    /// Apaga os dados do aparelho e abre o guia. O estado anterior fica na memória só para o "Desfazer".
+    func reset() {
+        if isDemo { return }
+        do {
+            for f in [Self.file, Self.draft] where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
+        } catch { toast = Toast(text: "Não consegui apagar. Tente de novo."); return }
+        previous = budget; finished = nil; budget = Budget(); saveError = nil
+        logFilter = .all; showingSettings = false; section = .month; month = now
+        recalc()
+        openGuide()
+        toast = Toast(text: "Tudo apagado", canUndo: true)
+    }
+
     // ---------- guia do começo ----------
     private static let draft = URL.applicationSupportDirectory.appending(path: "alexmoney-guia.json")
     var guideBase: Budget { isDemo || budget.isEmpty ? Seed.starter() : budget }
@@ -168,6 +183,6 @@ final class AppModel {
     #endif
 
     func begin() { change { $0 = Seed.starter() } }
-    func startDemo() { guide = nil; isDemo = true; previous = nil; budget = Seed.demo(today: today); month = now; section = .month; change { _ in } }
-    func leaveDemo() { guide = nil; toast = nil; month = now; section = .month; load() }
+    func startDemo() { guide = nil; showingSettings = false; isDemo = true; previous = nil; budget = Seed.demo(today: today); month = now; section = .month; change { _ in } }
+    func leaveDemo() { guide = nil; showingSettings = false; toast = nil; month = now; section = .month; load() }
 }

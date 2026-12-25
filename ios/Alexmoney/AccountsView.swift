@@ -4,12 +4,9 @@ import SwiftUI
 struct AccountsView: View {
     @Environment(AppModel.self) private var model
     @State private var sheet: Sheet?
-    @State private var restoring = false
-    @State private var failed = false
-    @State private var copy: BackupDocument?
-    @State private var exporting = false
 
     var body: some View {
+        @Bindable var model = model
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) { band; cash; cards; loans; settings; closed }.padding(.bottom, 24)
@@ -19,15 +16,10 @@ struct AccountsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
             .navigationDestination(for: String.self) { InvoiceView(id: $0) }
+            .navigationDestination(isPresented: $model.showingSettings) { SettingsView() }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Configurações", systemImage: "gearshape") { model.showingSettings = true } } }
         }
         .sheets($sheet)
-        .restoring(isPresented: $restoring, failed: $failed)
-        .fileExporter(isPresented: $exporting, document: copy, contentType: .json, defaultFilename: "alexmoney-\(model.today)") { result in
-            switch result {
-            case .success: model.toast = .init(text: "Cópia salva")
-            case .failure: model.toast = .init(text: "A cópia não foi salva")
-            }
-        }
     }
 
     private var money: Int { model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(model.budget, $1.id) } }
@@ -120,14 +112,11 @@ struct AccountsView: View {
     }
 
     @ViewBuilder private var settings: some View {
-        header("Ajustes")
+        header("Mais")
         Fields {
             action("Importar extrato", "square.and.arrow.down") { sheet = .importFile }.disabled(model.activeAccounts.isEmpty)
-            action("Imposto da PJ: \(percentText(model.budget.settings.taxPct))%", "building.columns") { sheet = .taxes }
-            action("Salvar cópia", "square.and.arrow.up") { copy = (try? model.backup()).map { BackupDocument(data: $0) }; exporting = copy != nil }
-            action("Restaurar cópia", "arrow.counterclockwise") { restoring = true }
+            action("Configurações", "gearshape") { model.showingSettings = true }
         }
-        note("A cópia serve também na versão web. Ao restaurar, os itens dela substituem os atuais; o que você criou depois continua.")
     }
 
     @ViewBuilder private var closed: some View {

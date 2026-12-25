@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(Theme.key) private var theme = Theme.auto
     @State private var sheet: Sheet?
 
     var body: some View {
@@ -29,6 +30,7 @@ struct RootView: View {
         }
         .overlay(alignment: .bottom) { ToastView() }
         .sheets($sheet)
+        .preferredColorScheme(theme.scheme)
         #if DEBUG
         .task { showForPhoto() }
         #endif
@@ -46,6 +48,7 @@ struct RootView: View {
         case "pote": sheet = .pot("mer")
         case "distribuir": sheet = .distribute
         case "lancar": sheet = .say
+        case "configuracoes": model.section = .accounts; model.showingSettings = true
         case "cartao": sheet = .newAccount(.card)
         case "pagar": sheet = .pay("c1")
         case "editar-pote": sheet = .editPot("mer")
