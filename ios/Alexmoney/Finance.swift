@@ -172,7 +172,7 @@ struct AccountIcon: View {
                 RoundedRectangle(cornerRadius: 5).fill(colors.0).strokeBorder(.white.opacity(0.35), lineWidth: 1).frame(width: 34, height: 24)
                     .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.55)).frame(height: 4).padding(.top, 5) }
             } else {
-                Image(systemName: "building.columns.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                Image(systemName: account.name == BankPicker.wallet ? "wallet.bifold.fill" : "building.columns.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 34, height: 34).background(colors.0, in: .rect(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.35), lineWidth: 1) }
             }
         }
@@ -185,30 +185,50 @@ struct BankPicker: View {
     var card: Bool
     var chosen: Set<String>
     var pick: (String) -> Void
+    @State private var asking = false
+    @State private var typed = ""
 
     static let shared = ["Nubank", "Itaú", "Bradesco", "Caixa", "Banco do Brasil", "Santander", "Inter", "C6", "Mercado Pago", "PicPay", "Sicoob", "Sicredi"]
     static func names(card: Bool) -> [String] { shared + (card ? ["XP"] : ["PagBank", wallet]) }
     static let wallet = "Carteira"
     /// O nome da conta diz que é conta, para não se confundir com o cartão do mesmo banco.
     static func title(_ bank: String, card: Bool) -> String { card || bank == wallet ? bank : "\(bank) conta" }
+    /// "Nubank conta" vira "Nubank" onde a tela já diz que são contas.
+    static func short(_ name: String) -> String { name.hasSuffix(" conta") ? String(name.dropLast(6)) : name }
+    /// Os que a pessoa escreveu em "Outro".
+    private var others: [String] { let known = Set(Self.names(card: card).map { Self.title($0, card: card) }); return chosen.filter { !$0.isEmpty && !known.contains($0) }.sorted() }
 
     var body: some View {
         Flow(spacing: 8) {
             ForEach(Self.names(card: card), id: \.self) { bank in
-                let on = chosen.contains(Self.title(bank, card: card))
-                Button { pick(Self.title(bank, card: card)) } label: {
-                    HStack(spacing: 8) {
-                        if on { Image(systemName: "checkmark").font(.footnote.weight(.bold)) } else { Circle().fill(bank == Self.wallet ? Color.potGreen : CardColor.of(bank).0).frame(width: 12, height: 12) }
-                        Text(bank).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    }
-                    .padding(.horizontal, 14).frame(minHeight: 44)
-                    .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
-                }
-                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                let name = Self.title(bank, card: card)
+                chip(bank, on: chosen.contains(name)) { Circle().fill(bank == Self.wallet ? Color.potGreen : CardColor.of(bank).0).frame(width: 12, height: 12) } action: { pick(name) }
+            }
+            ForEach(others, id: \.self) { name in chip(Self.short(name), on: true) { EmptyView() } action: { pick(name) } }
+            chip("Outro", on: false) { Image(systemName: "plus").font(.footnote.weight(.bold)) } action: { typed = ""; asking = true }
+        }
+        .alert(card ? "Qual é o cartão?" : "Qual é a conta?", isPresented: $asking) {
+            TextField("Nome do banco", text: $typed).textInputAutocapitalization(.words)
+            Button("Cancelar", role: .cancel) {}
+            Button("Adicionar") {
+                let name = typed.trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty && !chosen.contains(name) { pick(name) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
         .sensoryFeedback(.selection, trigger: chosen)
+    }
+
+    private func chip(_ title: String, on: Bool, @ViewBuilder mark: () -> some View, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if on { Image(systemName: "checkmark").font(.footnote.weight(.bold)) } else { mark() }
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

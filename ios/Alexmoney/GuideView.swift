@@ -5,6 +5,9 @@ import SwiftUI
 struct GuideView: View {
     @Environment(AppModel.self) private var model
     @State private var error: String?
+    @State private var renaming = false
+    @State private var target = ""                   // id da conta ou do cartão que muda de nome
+    @State private var newName = ""
 
     private var guide: Guide { model.guide ?? Guide(today: model.today) }
     private var step: Guide.Step { guide.step }
@@ -41,6 +44,11 @@ struct GuideView: View {
                 }
                 .bottomBar()
             }
+        }
+        .alert("Renomear", isPresented: $renaming) {
+            TextField("Nome", text: $newName)
+            Button("Cancelar", role: .cancel) {}
+            Button("Salvar", action: rename)
         }
         .onChange(of: guide) { error = nil }
         .sensoryFeedback(.error, trigger: error) { $1 != nil }
@@ -144,36 +152,61 @@ struct GuideView: View {
                 }
                 withAnimation { model.guide = g }
             }
-        } header: { Text("Marque os que você usa") } footer: { Text("Não achou o seu? Escreva o nome abaixo.") }
+        } header: { Text("Toque nos que você usa") }
     }
 
+    /// Uma linha por conta: banco, nome e saldo. O resto fica no menu.
     @ViewBuilder private var cash: some View {
         banks(card: false)
-        ForEach(guide.cash) { row in
-            let r = bind(\.cash, row)
+        if !guide.filledCash.isEmpty {
             Section {
-                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: r.name, prompt: "Nubank conta")
-                AmountField(title: guide.fromFirst ? "Saldo no dia 1" : "Saldo de hoje", symbol: "banknote", value: r.v)
-                Toggle("Está no cheque especial", isOn: r.negative)
-            } header: { header("Conta", \.cash, row) }
+                ForEach(guide.filledCash) { row in
+                    let r = bind(\.cash, row), name = row.name.isEmpty ? "Sem nome" : BankPicker.short(row.name)
+                    HStack(spacing: 14) {
+                        AccountIcon(account: Account(id: row.id, name: row.name, type: .cash))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name).font(.headline).lineLimit(2)
+                            if row.negative { Text("No cheque especial").font(.footnote).foregroundStyle(Color.miss) }
+                        }
+                        .layoutPriority(1)
+                        MoneyInput(title: "Saldo em \(name)", value: r.v).font(.title3.weight(.semibold)).multilineTextAlignment(.trailing)
+                            .foregroundStyle(row.negative ? Color.miss : Color.primary).frame(minWidth: 96, maxWidth: .infinity, minHeight: 44)
+                        options(name, \.cash, row.id, row.name) { Toggle("Está no cheque especial", systemImage: "exclamationmark.triangle", isOn: r.negative) }
+                    }
+                    .padding(.vertical, 4)
+                }
+            } header: { Text(guide.fromFirst ? "Saldo no dia 1" : "Saldo de hoje") }
         }
-        more("Mais uma conta") { $0.cash.append(.init()) }
     }
 
     @ViewBuilder private var cards: some View {
         banks(card: true)
-        ForEach(guide.cards) { row in
-            let r = bind(\.cards, row)
+        ForEach(guide.filledCards) { row in
+            let r = bind(\.cards, row), name = row.name.isEmpty ? "Sem nome" : row.name
             Section {
                 PlasticCard(name: row.name, close: row.close, due: row.due, caption: "Fatura aberta", value: row.open > 0 ? row.open : nil).heroRow()
-                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: r.name, prompt: "Nubank")
                 DayField(title: "Dia do fechamento", symbol: "calendar", value: r.close)
                 DayField(title: "Dia do vencimento", symbol: "calendar", value: r.due)
                 AmountField(title: "Fatura fechada a pagar", symbol: "doc.text.fill", value: r.closed)
                 AmountField(title: "Fatura aberta até agora", symbol: "doc.text", value: r.open)
-            } header: { header("Cartão", \.cards, row) }
+            } header: { HStack { GroupTitle(title: name); options(name, \.cards, row.id, row.name) { EmptyView() } } }
         }
-        more("Mais um cartão") { $0.cards.append(.init()) }
+    }
+
+    /// Menu de uma conta ou cartão do guia.
+    private func options<T: Identifiable & Sendable>(_ title: String, _ list: WritableKeyPath<Guide, [T]> & Sendable, _ id: String, _ name: String, @ViewBuilder extra: () -> some View) -> some View where T.ID == String {
+        Menu {
+            Button("Renomear", systemImage: "pencil") { newName = name; target = id; renaming = true }
+            extra()
+            Button("Tirar", systemImage: "trash", role: .destructive) { withAnimation { model.guide?[keyPath: list].removeAll { $0.id == id } } }
+        } label: { Image(systemName: "ellipsis").font(.headline).foregroundStyle(Color.soft).frame(width: 32, height: 44).contentShape(.rect) }
+        .buttonStyle(.plain).textCase(nil).accessibilityLabel("Opções de \(title)")
+    }
+    private func rename() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty { return }
+        if let i = model.guide?.cash.firstIndex(where: { $0.id == target }) { model.guide?.cash[i].name = name }
+        if let i = model.guide?.cards.firstIndex(where: { $0.id == target }) { model.guide?.cards[i].name = name }
     }
 
     @ViewBuilder private var income: some View {

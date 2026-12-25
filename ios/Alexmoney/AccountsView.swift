@@ -168,17 +168,19 @@ private struct AccountFields: View {
                 } else if let old {
                     TotalPanel(title: name.isEmpty ? "Sua conta" : name, value: Engine.accountBalance(model.budget, old.id), note: "Saldo atual", color: colors.1, water: colors.0)
                 } else {
-                    AmountPanel(title: name.isEmpty ? "Saldo da conta" : "Saldo em \(name)", value: $balance, note: from == model.today ? "O que aparece no banco agora" : "No começo de \(dayShort(from))", color: colors.1, water: colors.0)
+                    AmountPanel(title: name.isEmpty ? "Saldo da conta" : "Saldo em \(BankPicker.short(name))", value: $balance, note: from == model.today ? "O que aparece no banco agora" : "No começo de \(dayShort(from))", color: colors.1, water: colors.0)
                 }
             }
-            if old == nil { Section { BankPicker(card: isCard, chosen: [name]) { name = $0 } } header: { Text("Qual banco?") } footer: { Text("Não achou o seu? Escreva o nome abaixo.") } }
-            Section {
-                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: isCard ? "Nubank" : "Nubank conta")
-                if isCard {
-                    DayField(title: "Dia do fechamento", symbol: "calendar.badge.clock", value: $close)
-                    DayField(title: "Dia do vencimento", symbol: "calendar.badge.exclamationmark", value: $due)
-                }
-            } footer: { if isCard && old != nil { Text("Mudar o fechamento vale da fatura aberta em diante. As que já fecharam não mudam.") } }
+            if old == nil { Section { BankPicker(card: isCard, chosen: [name]) { name = $0 } } header: { Text("Qual banco?") } }
+            if old != nil || isCard {
+                Section {
+                    if old != nil { TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: isCard ? "Nubank" : "Nubank conta") }
+                    if isCard {
+                        DayField(title: "Dia do fechamento", symbol: "calendar.badge.clock", value: $close)
+                        DayField(title: "Dia do vencimento", symbol: "calendar.badge.exclamationmark", value: $due)
+                    }
+                } footer: { if isCard && old != nil { Text("Mudar o fechamento vale da fatura aberta em diante. As que já fecharam não mudam.") } }
+            }
             if old == nil {
                 Section {
                     if isCard {
@@ -201,7 +203,7 @@ private struct AccountFields: View {
 
     private func save() throws {
         let name = name.trimmingCharacters(in: .whitespaces), today = model.today
-        if name.isEmpty { throw Invalid("Dê um nome.") }
+        if name.isEmpty { throw Invalid(old == nil ? "Escolha o banco." : "Dê um nome.") }
         var a = old ?? Account(id: Budget.newId(), name: name, type: type, ord: (model.budget.accountList.last?.ord ?? -1) + 1)
         a.name = name
         if isCard {

@@ -53,6 +53,7 @@ public struct Guide: Codable, Equatable, Sendable {
     public init(today: String) { day = today }
 
     public var filledCash: [Cash] { cash.filter { !$0.isBlank } }
+    public var filledCards: [Card] { cards.filter { !$0.isBlank } }
     public var given: Int { give.values.reduce(0, +) }
 
     /// Outro dia: os saldos precisam ser revistos.

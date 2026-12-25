@@ -294,15 +294,20 @@ struct AmountField: View {
     var title: String
     var symbol: String?
     @Binding var value: Int
+    var body: some View { FieldLine(title: title, symbol: symbol) { MoneyInput(title: title, value: $value) } }
+}
+
+/// Só o campo do valor, para linhas que já têm o próprio nome.
+struct MoneyInput: View {
+    var title: String
+    @Binding var value: Int
     @State private var text = ""
 
     var body: some View {
-        FieldLine(title: title, symbol: symbol) {
-            TextField("0,00", text: $text).keyboardType(.decimalPad).monospacedDigit().accessibilityLabel(title)
-        }
-        .onAppear { text = value == 0 ? "" : plainNum(value) }
-        .onChange(of: text) { _, new in value = Importer.money(new) ?? 0 }
-        .onChange(of: value) { _, new in if (Importer.money(text) ?? 0) != new { text = new == 0 ? "" : plainNum(new) } }
+        TextField("0,00", text: $text).keyboardType(.decimalPad).monospacedDigit().accessibilityLabel(title)
+            .onAppear { text = value == 0 ? "" : plainNum(value) }
+            .onChange(of: text) { _, new in value = Importer.money(new) ?? 0 }
+            .onChange(of: value) { _, new in if (Importer.money(text) ?? 0) != new { text = new == 0 ? "" : plainNum(new) } }
     }
 }
 
