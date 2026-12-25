@@ -9,6 +9,7 @@ import json, sys
 all = [d for r, l in json.load(sys.stdin)["devices"].items() if "iOS-27" in r for d in l if d["name"].startswith("iPhone")]
 print(next((d for d in all if d["name"].endswith("Pro")), all[0])["udid"])') || exit 1
 mkdir -p fotos
+trap 'limite 60 xcrun simctl shutdown "$phone"' EXIT   # solta a máquina para as fotos já tiradas subirem
 cor=light
 
 ligar() {
@@ -35,6 +36,7 @@ tirar() {   # arquivo, tela, segundos até a foto
   return 1
 }
 foto() {
+  [ "$SECONDS" -gt 1260 ] && { echo "::warning::Sem tempo para a foto $1"; falhou=1; return; }   # termina antes do limite do GitHub
   echo "$(date +%T) $1"
   tirar "$1" "$2" "${3:-6}" && return
   echo "::warning::A foto $1 travou; reiniciando o simulador"
