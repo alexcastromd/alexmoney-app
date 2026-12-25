@@ -25,3 +25,5 @@ Versão nativa em SwiftUI, para iOS 27. Abra `ios/Alexmoney.xcodeproj` no Xcode 
 - Para trazer os dados da web: lá, "Exportar tudo"; no app, "Importar uma cópia" na tela inicial ou "Restaurar cópia" em Configurações, na aba Contas. O caminho inverso também funciona, mas o que foi apagado no app não some da web.
 
 O GitHub Actions (`.github/workflows/ios.yml`) testa o núcleo e compila o app só quando pedido, pelo botão "Run workflow" na aba Actions. O arquivo gerado não tem assinatura: para instalar no iPhone é preciso assinar com uma conta da Apple.
+
+O workflow `Fotos` fotografa as telas no simulador, com dados fictícios. No campo "Só estas telas" dá para pedir algumas, como `mes pote-escuro`. No fim da página da execução, baixe `fotos`: `todas.jpg` junta todas em uma imagem. Uma tela nova entra na lista de `ios/fotos.sh` e em `show`, em `RootView.swift`.

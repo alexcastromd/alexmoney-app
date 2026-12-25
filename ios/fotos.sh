@@ -1,10 +1,21 @@
 #!/bin/bash
 # Fotografa as telas do app no simulador, com dados fictícios, e salva em fotos/.
-#   ios/fotos.sh <Alexmoney.app>
+#   ios/fotos.sh <Alexmoney.app>      TELAS="mes pote" limita às telas pedidas
+#   ios/fotos.sh --lista              nomes de todas as telas, na ordem
+#   ios/fotos.sh --conferir           só confere se os nomes em TELAS existem
 # O app abre uma vez só: ele troca de tela, avisa pelo arquivo Documents/pronto e espera a foto (PhotoTour, em RootView.swift).
 set -uo pipefail
 id=com.alexcastromd.alexmoney
 telas="inicio mes movimentos contas analise fatura pote distribuir cobrir corrigir reserva virada lancar conta cartao pagar editar-pote configuracoes guia-contas guia-cartoes guia-potes guia-distribuir mes-escuro pote-escuro"
+[ "${1:-}" = --lista ] && { echo "$telas"; exit 0; }
+pedidas=$(tr -s ', \t\n' ' ' <<< "${TELAS:-}" | sed 's/^ //; s/ $//')
+if [ -n "$pedidas" ]; then
+  set -f                                          # um * digitado no campo não vira nome de arquivo
+  for t in $pedidas; do case " $telas " in *" $t "*) ;; *) echo "::error::Não existe a tela \"$t\". As telas são: $telas"; exit 1 ;; esac; done
+  set +f
+  telas=$pedidas
+fi
+[ "${1:-}" = --conferir ] && { echo "Telas: $telas"; exit 0; }
 limite() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }   # limite <segundos> <comando...>
 hora() { echo "$(date +%T) $*"; }
 phone=$(xcrun simctl list devices available -j | python3 -c '
@@ -45,23 +56,23 @@ diagnostico() {
   done ) & vigia=$!
 trap 'kill $vigia 2> /dev/null' EXIT
 
-for vez in 1 2; do
+for vez in 1 2 3 4; do
   faltam=$(for t in $telas; do [ -s "fotos/$t.png" ] || echo "$t"; done)
-  [ $vez = 2 ] && faltam=$(tail -n +2 <<< "$faltam"; head -1 <<< "$faltam")      # a que travou vai para o fim e não segura as outras
+  [ $vez -gt 1 ] && faltam=$(tail -n +2 <<< "$faltam"; head -1 <<< "$faltam")      # a que travou vai para o fim e não segura as outras
   faltam=$(echo "$faltam" | sed '/^$/d' | paste -sd, -)
   [ -z "$faltam" ] && break
   [ $SECONDS -gt 1080 ] && { hora 'acabou o tempo'; break; }      # sobra tempo para guardar o que já saiu
   rm -f "$pronto"
   hora "abrindo o app: $faltam"
   limite 180 xcrun simctl launch --terminate-running-process "$phone" "$id" -fotos "$faltam" -AppleLanguages '(pt-BR)' -AppleLocale pt_BR || { diagnostico "$faltam"; continue; }
-  espera=$SECONDS; tela=
-  while [ $((SECONDS - espera)) -lt 60 ] && [ $SECONDS -lt 1080 ]; do      # sem tela nova em 60 s, o app travou
+  espera=$SECONDS; tela= prazo=150                # a primeira tela demora mais, com a máquina ainda ocupada
+  while [ $((SECONDS - espera)) -lt $prazo ] && [ $SECONDS -lt 1080 ]; do      # sem tela nova no prazo, o app travou
     [ -s "$pronto" ] || { sleep 0.1; continue; }
     tela=$(cat "$pronto")
     [ "$tela" = fim ] && break
     limite 40 xcrun simctl io "$phone" screenshot "fotos/$tela.png" > /dev/null 2>&1 && hora "$tela" || { rm -f "fotos/$tela.png"; echo "::warning::A foto $tela falhou"; }
     rm -f "$pronto"                               # o app segue para a próxima
-    espera=$SECONDS
+    espera=$SECONDS prazo=60
   done
   [ "$tela" = fim ] || diagnostico "$(for t in ${faltam//,/ }; do [ -s "fotos/$t.png" ] || echo "$t"; done | paste -sd, -)"
 done
