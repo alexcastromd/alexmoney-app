@@ -36,7 +36,7 @@ struct MonthView: View {
         }
         .sheets($sheet)
         #if DEBUG
-        .onAppear { if UserDefaults.standard.string(forKey: "tela") == "fatura" { path = ["c1"] } }
+        .onChange(of: PhotoTour.shared.screen, initial: true) { _, name in if PhotoTour.on { path = name == "fatura" ? ["c1"] : [] } }
         #endif
     }
 

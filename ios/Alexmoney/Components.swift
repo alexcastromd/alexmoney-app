@@ -80,7 +80,7 @@ struct Water: View {
     var body: some View {
         GeometryReader { g in
             Group {
-                if moving && !still {
+                if moving && !still && !PhotoTour.on {
                     TimelineView(.animation(minimumInterval: 1 / 30)) { t in
                         Wave(phase: t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 0.8, height: wave, length: length).fill(color)
                     }

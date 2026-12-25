@@ -32,15 +32,32 @@ struct RootView: View {
         .sheets($sheet)
         .preferredColorScheme(theme.scheme)
         #if DEBUG
-        .task { showForPhoto() }
+        .task { await tour() }
         #endif
     }
 
     #if DEBUG
-    /// Fotos das telas no GitHub Actions: o app abre com `-tela <nome>`, sempre na demonstração.
-    private func showForPhoto() {
-        guard let name = UserDefaults.standard.string(forKey: "tela") else { return }
+    /// Fotos das telas no GitHub Actions: com `-fotos mes,contas`, o app passa por cada tela, avisa em Documents/pronto e espera o arquivo sumir.
+    private func tour() async {
+        guard PhotoTour.on, let names = UserDefaults.standard.string(forKey: "fotos") else { return }
+        let ready = URL.documentsDirectory.appending(path: "pronto")
+        UIView.setAnimationsEnabled(false)
+        for name in names.split(separator: ",").map(String.init) + ["fim"] {
+            if name != "fim" {
+                sheet = nil; model.showingSettings = false; PhotoTour.shared.screen = ""
+                try? await Task.sleep(for: .milliseconds(400))       // a janela anterior fecha antes de abrir outra
+                theme = name.hasSuffix("-escuro") ? .dark : .light
+                show(name.replacing("-escuro", with: ""))
+                try? await Task.sleep(for: .milliseconds(name == "lancar" ? 2500 : 1000))   // o teclado demora mais
+            }
+            try? Data(name.utf8).write(to: ready, options: .atomic)
+            while FileManager.default.fileExists(atPath: ready.path) && name != "fim" { try? await Task.sleep(for: .milliseconds(50)) }
+        }
+    }
+    private func show(_ name: String) {
+        if name == "inicio" { return }
         model.startDemo()
+        PhotoTour.shared.screen = name
         switch name {
         case "movimentos": model.section = .log
         case "contas": model.section = .accounts
@@ -58,6 +75,18 @@ struct RootView: View {
         default: break
         }
     }
+    #endif
+}
+
+/// Fotos das telas: `on` também para a água, que em movimento sobrecarrega o simulador.
+@MainActor @Observable
+final class PhotoTour {
+    static let shared = PhotoTour()
+    var screen = ""
+    #if DEBUG
+    static let on = UserDefaults.standard.string(forKey: "fotos") != nil
+    #else
+    static let on = false
     #endif
 }
 

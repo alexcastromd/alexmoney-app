@@ -19,16 +19,18 @@ jobs:
   fotos:
     name: Fotos das telas
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Começar a ligar o simulador
+        run: ios/fotos.sh ligar
       - name: Compilar para o simulador
         run: |
           xcodebuild -version
           xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E 'error:' build.log; tail -20 build.log; exit 1; }
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO ARCHS="$(uname -m)" COMPILER_INDEX_STORE_ENABLE=NO > build.log 2>&1 || { grep -E 'error:' build.log; tail -20 build.log; exit 1; }
       - name: Fotografar as telas
-        timeout-minutes: 30
+        timeout-minutes: 13
         run: ios/fotos.sh build/Build/Products/Debug-iphonesimulator/Alexmoney.app
       - uses: actions/upload-artifact@v4
         if: always()
