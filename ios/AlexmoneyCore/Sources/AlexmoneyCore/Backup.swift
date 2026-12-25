@@ -4,7 +4,7 @@ import Foundation
 
 let maxAmount = 1_000_000_000_000   // teto por valor, para uma conta nunca estourar o inteiro
 
-public enum BackupError: Error { case notABackup }
+public enum BackupError: Error { case notABackup, newer }
 
 extension KeyedDecodingContainer {
     fileprivate func get<T: Decodable>(_ key: Key, _ fallback: T) throws -> T { try decodeIfPresent(T.self, forKey: key) ?? fallback }
@@ -173,7 +173,9 @@ public struct Backup {
     }
 
     public init(_ data: Data) throws {
-        guard let f = try? JSONDecoder().decode(File.self, from: data), f.app == "alexmoney", f.docs.base.cats != nil else { throw BackupError.notABackup }
+        guard let f = try? JSONDecoder().decode(File.self, from: data), f.app == "alexmoney" else { throw BackupError.notABackup }
+        if (f.docs.base.v ?? 1) > 1 { throw BackupError.newer }      // feita por um app mais novo: abrir perderia dados
+        guard f.docs.base.cats != nil else { throw BackupError.notABackup }
         for d in f.docs.months.values {
             for case let t? in (d.tx ?? [:]).values { try check(Dates.isDate(t.date)) }
             for case let v? in (d.assigned ?? [:]).values { _ = try amount(v) }

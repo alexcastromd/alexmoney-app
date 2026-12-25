@@ -30,6 +30,7 @@ private struct PotEditor: View {
         let goal = card != nil ? status.map { $0.toPay + spent } ?? 0 : pot?.target?.v ?? 0
         let need = card != nil ? status?.missing ?? 0 : pot.map { model.need($0).need } ?? 0
         let lack = max(0, -env.avail), avail = base + assigned - env.spent, free = model.free - (assigned - saved), left = need - (assigned - saved)
+        let pending = assigned != saved                // mover ou adiar agora descartaria o valor digitado
         let source = lack > 0 && card == nil ? Engine.coverSource(model.budget, model.calc, m, key) : nil
 
         FormSheet(title: model.potName(key), enabled: assigned != saved, dirty: assigned != saved) {
@@ -55,7 +56,7 @@ private struct PotEditor: View {
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
             Section {
                 HStack(spacing: 12) {
-                    AmountField(title: "Distribuído", symbol: "drop.fill", value: $assigned)
+                    AmountField(title: "Distribuído", value: $assigned)
                     Stepper("Distribuído, de 10 em 10 reais", value: $assigned, step: 1_000).labelsHidden()
                 }
                 level(top: max(goal, saved + need, saved) + 50_000)
@@ -66,6 +67,7 @@ private struct PotEditor: View {
                         model.change("Coberto") { $0.add([Allocation(key, v), Allocation(source.id, -v)], in: m) }
                         dismiss()
                     }
+                    .disabled(pending)
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -86,7 +88,8 @@ private struct PotEditor: View {
                         model.change("Movido") { $0.add([Allocation(key, -moving), Allocation(target, moving)], in: m) }
                         dismiss()
                     }
-                    .disabled(moving <= 0 || moving > env.avail || target.isEmpty)
+                    .disabled(pending || moving <= 0 || moving > env.avail || target.isEmpty)
+                    if pending { Hint("Salve o valor distribuído antes de mover.") }
                     if moving > env.avail { Hint("Este pote só tem \(reais(env.avail)).", alert: true) }
                 }
             }
@@ -111,11 +114,13 @@ private struct PotEditor: View {
                             model.change(on ? "Meta retomada" : "Meta adiada neste mês") { $0.cats[key]?.snooze = on ? nil : m }
                             dismiss()
                         }
+                        .disabled(pending)
                     }
                     Button("Editar pote", systemImage: "pencil") { nested = .editPot(key) }
                 }
             }
         }
+        .overlay(alignment: .bottom) { ToastView(inset: 96) }
         .sheets($nested)
         .onChange(of: model.budget.cats[key] == nil && card == nil) { _, gone in if gone { dismiss() } }
     }
@@ -238,7 +243,9 @@ private struct PotFormFields: View {
         if kind == .by && by < model.now && !yearly { throw Invalid("Escolha o mês atual ou um mês futuro.") }
         c.words = c.words.split(separator: ",").map { Importer.plain(String($0)) }.filter { !$0.isEmpty }.joined(separator: ",")
         c.target = kind.map { k in
-            let since = initial.target?.t == k ? initial.target?.since : nil
+            // A data da meta já passou: a contagem recomeça agora.
+            let ended = k == .by && initial.target?.rep == nil && (initial.target?.by ?? model.now) < model.now
+            let since = initial.target?.t == k && !ended ? initial.target?.since : nil
             return Goal(t: k, v: value, by: k == .by ? by : nil, rep: k == .by && yearly ? 12 : nil, since: since ?? model.now)
         }
         c.hidden = false
@@ -267,7 +274,7 @@ struct DistributeSheet: View {
 
     private let names: [AssignMode: String] = [.need: "O que falta", .last: "Como no mês passado", .spent: "Gasto do mês passado", .avg: "Média de gasto", .zero: "Zerar"]
     private let help: [AssignMode: String] = [
-        .need: "Primeiro os potes no vermelho, depois faturas, empréstimos e metas. Nunca passa do dinheiro livre.", .last: "Repete o que você distribuiu no mês passado.",
+        .need: "Primeiro os potes no vermelho, depois o que vence antes: agendados, empréstimos, faturas e metas com data. As outras metas vêm no fim. Nunca passa do dinheiro livre.", .last: "Repete o que você distribuiu no mês passado.",
         .spent: "Distribui o que cada pote gastou no mês passado.", .avg: "Usa a média de gasto dos últimos 3 meses.", .zero: "Tira tudo o que foi distribuído neste mês.",
     ]
 

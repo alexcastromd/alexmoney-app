@@ -11,7 +11,7 @@ struct AlexmoneyApp: App {
                 .environment(model)
                 .environment(\.locale, Locale(identifier: "pt_BR"))
                 .tint(Color.brand)
-                .onChange(of: phase) { _, new in if new == .active { model.refreshDay() } }
+                .onChange(of: phase) { _, new in if new == .active { model.refreshDay() } else { model.pause() } }
                 .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in model.refreshDay() }
         }
     }

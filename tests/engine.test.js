@@ -160,7 +160,7 @@ test('empréstimo: saldo pela tabela Price', () => {
 });
 
 test('empréstimo: conta parcelas pelo valor pago no mês', () => {
-  const l = { cat: 'fin', parcel: 42000, left: 10, since: '2026-01-01' }, paid = (...t) => E.loanPayments(mk(t), l);
+  const l = { cat: 'fin', parcel: 42000, left: 10, since: '2026-01-01' }, paid = (...t) => l.left - E.loanStatus(mk(t), l).left;
   const p = (v, d = '2026-02-10', more = {}) => buy('cc', 'fin', v, d, more);
   assert.equal(paid(p(84000)), 2);                                   // duas juntas
   assert.equal(paid(p(42000), p(1000)), 1);                          // parcela e multa
@@ -237,4 +237,59 @@ test('contas no campo, saldo conferido, idade do dinheiro e relatório', () => {
   assert.equal(E.moneyAge(s), 15);
   const r = E.report(E.compute(s, '2026-01'), ['2026-01']);
   assert.deepEqual([r.cats, r.flow[0].in, r.flow[0].out], [{ mer: 3000 }, 7000, 3000]);
+});
+
+test('fatura coberta com dívida sem dinheiro separado', () => {
+  // 1000 no cartão antes do fechamento, com dinheiro no pote; outros 1000 depois dele, sem dinheiro.
+  const s = mk([start(100000), buy('nu', 'mer', 100000, '2026-01-02'), buy('nu', 'laz', 100000, '2026-01-04')], { '2026-01': { mer: 100000 } });
+  const c = E.cardStatus(s, E.compute(s, '2026-02'), 'nu', '2026-01-05');
+  assert.deepEqual([c.toPay, c.set, c.missing, c.uncovered], [100000, 100000, 0, 100000]);
+  // Parcelas dos próximos meses ainda não são dívida deste mês.
+  const p = mk([start(100000), buy('nu', 'mer', 120000, '2026-01-02', { n: 12 })], { '2026-01': { mer: 10000 } });
+  assert.equal(E.cardStatus(p, E.compute(p, '2026-02'), 'nu', '2026-01-05').uncovered, 0);
+});
+
+test('empréstimo: amortizar tira o extra inteiro do saldo e encurta o prazo', () => {
+  const l = { cat: 'fin', parcel: 100000, left: 48, since: '2026-01-01', rate: 2 }, st = (...t) => E.loanStatus(mk(t), l);
+  assert.deepEqual([st().left, st().balance], [48, 3067312]);
+  const a = st(buy('cc', 'fin', 1100000, '2026-01-10'));             // parcela + 10.000 de amortização
+  assert.deepEqual([a.left, a.balance], [27, 2028658]);
+  assert.equal(st(buy('cc', 'fin', 200000, '2026-02-10')).left, 46); // duas atrasadas pagas juntas
+  assert.equal(st(buy('cc', 'fin', 9000000, '2026-01-10')).balance, 0);
+  // Editar sem mudar as parcelas não mexe no total; mudar acerta o que falta.
+  const s = mk([buy('cc', 'fin', 1100000, '2026-01-10')]);
+  assert.equal(E.loanTotal(s, l, 27), 48);
+  assert.equal(E.loanStatus(s, { ...l, left: E.loanTotal(s, l, 20) }).left, 20);
+});
+
+test('pote da PJ: o imposto que entrou direto conta como distribuído', () => {
+  const s = mk([{ kind: 'income', acc: 'cc', date: '2026-01-05', v: 1000000, tax: 100000, taxCat: 'imp' }], {}, { imp: { name: 'Impostos', target: { t: 'month', v: 162000, since: '2026-01' } } });
+  const calc = E.compute(s, '2026-02');
+  assert.equal(E.targetNeed({ ...s.cats.imp, id: 'imp' }, calc, '2026-01').need, 62000);
+  const g = { id: 'imp', target: { t: 'by', v: 300000, by: '2026-03', since: '2026-01' } };
+  assert.equal(E.targetNeed(g, calc, '2026-01').need, 0);
+  assert.equal(E.targetNeed(g, calc, '2026-02').need, 100000);
+  s.tx.t0001 = buy('cc', 'imp', 90000, '2025-12-10');
+  assert.equal(E.assignLike(s, E.compute(s, '2026-02'), '2026-01', 'spent').imp, undefined);
+});
+
+test('mudar o fechamento não mexe nas faturas já fechadas', () => {
+  const s = mk([buy('nu', 'mer', 1000, '2026-01-02'), buy('nu', 'mer', 2000, '2026-01-05'), buy('nu', 'mer', 3000, '2026-02-04')]);
+  const card = { ...s.accounts.nu, close: 1 };
+  assert.deepEqual(E.pinInvoices(s, 'nu', card, '2026-01-10'), { t0000: '2026-01' });
+  assert.deepEqual(E.pinInvoices(s, 'nu', s.accounts.nu, '2026-03-10'), {});
+});
+
+test('distribuir na ordem de vencimento', () => {
+  const goal = (t, v, more) => ({ t, v, since: '2026-01', ...more });
+  const rec = (cat, v, next) => ({ kind: 'expense', acc: 'cc', cat, v, freq: 'month', day: +next.slice(8), next });
+  const s = mk([start(0), { kind: 'start', acc: 'nu', date: '2026-01-04', v: 40000 }], {}, {
+    mer: { name: 'Mercado', ord: 0, target: goal('month', 50000) }, alu: { name: 'Aluguel', ord: 1 }, fin: { name: 'FIES', ord: 2, target: goal('month', 20000) }, ipva: { name: 'IPVA', ord: 3, target: goal('by', 30000, { by: '2026-01' }) },
+  }, { recs: { r: rec('alu', 100000, '2026-01-20') }, loans: { l: { cat: 'fin', parcel: 20000, left: 10, day: 15, since: '2026-01-01' } } });
+  const plan = (v) => { s.tx.t0000.v = v; return E.autoAssign(s, '2026-01', '2026-01-05'); };
+  assert.deepEqual(plan(20000), { fin: 20000 });                                         // vence dia 15
+  assert.deepEqual(plan(130000), { fin: 20000, alu: 100000, ipva: 10000 });              // dia 20, depois o fim do mês
+  assert.deepEqual(plan(200000), { fin: 20000, alu: 100000, ipva: 30000, 'card:nu': 40000, mer: 10000 });   // fatura de fevereiro, depois a meta sem data
+  s.tx.t0001.date = '2025-12-04'; s.tx.t0001.inv = '2025-12';
+  assert.deepEqual(plan(40000), { 'card:nu': 40000 });                                   // fatura vencida vem antes de tudo
 });

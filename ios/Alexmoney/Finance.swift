@@ -169,11 +169,11 @@ struct AccountIcon: View {
         let colors = CardColor.of(account.name)
         Group {
             if account.isCard {
-                RoundedRectangle(cornerRadius: 5).fill(colors.1).frame(width: 34, height: 24)
+                RoundedRectangle(cornerRadius: 5).fill(colors.0).strokeBorder(.white.opacity(0.35), lineWidth: 1).frame(width: 34, height: 24)
                     .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.55)).frame(height: 4).padding(.top, 5) }
             } else {
                 Image(systemName: "building.columns.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 34, height: 34).background(colors.1, in: .rect(cornerRadius: 10))
+                    .frame(width: 34, height: 34).background(colors.0, in: .rect(cornerRadius: 10)).overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.35), lineWidth: 1) }
             }
         }
         .frame(width: 34).accessibilityHidden(true)

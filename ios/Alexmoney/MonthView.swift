@@ -110,7 +110,7 @@ struct MonthView: View {
         let m = model.month, inv = c.list.first { $0.inv == m }, current = m == model.now
         let owe = current ? c.toPay : max(0, inv?.total ?? 0), set = model.envelope(cardKey(c.id)).avail
         let note: String
-        if current { note = c.missing > 0 ? "Falta \(num(c.missing))" : "Coberta" }
+        if current { note = c.missing > 0 ? "Falta \(num(c.missing))" : c.uncovered > 0 ? "Próximas: falta \(num(c.uncovered))" : "Coberta" }
         else if m > model.now { note = owe > 0 ? "Já comprometido" : "Nada ainda" }
         else if let open = inv?.open, open > 0 { note = "Em aberto: \(num(open))" }
         else { note = "Paga" }

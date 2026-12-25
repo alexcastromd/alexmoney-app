@@ -87,6 +87,8 @@ private struct TxEditor: View {
     @State private var pickedPot: Bool
     @State private var pickedAccount = false
     @State private var pickedDate = false
+    @State private var pickedParcels = false
+    @State private var cardBefore: String?            // cartão a devolver quando volta de Renda para Gasto
     @FocusState private var typing: Bool
     @FocusState private var naming: Bool
 
@@ -146,7 +148,6 @@ private struct TxEditor: View {
             ScrollView {
                 VStack(spacing: 20) {
                     hero
-                    if naming && smart && move == .expense { suggestions }
                     if fixed { fixedFields } else { main; cardFields; splitting; extras }
                     if !isNew {
                         Fields { Button(rec != nil ? "Parar de repetir" : "Apagar lançamento", systemImage: "trash", role: .destructive, action: delete).foregroundStyle(Color.miss).cardRow() }
@@ -197,12 +198,12 @@ private struct TxEditor: View {
                     } label: { kindLabel }
                     .buttonStyle(.plain).accessibilityLabel("Tipo: \(move.title)")
                 }
-                if !i.note.isEmpty {
+                if !fixed && rec == nil {                     // a linha fica reservada: a tela não pula enquanto se digita
                     HStack(spacing: 6) {
                         if i.over { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
-                        Text(i.note).monospacedDigit().contentTransition(.numericText())
+                        Text(i.note.isEmpty ? " " : i.note).lineLimit(1).minimumScaleFactor(0.8).monospacedDigit().contentTransition(.numericText())
                     }
-                    .font(.subheadline.weight(.medium))
+                    .font(.subheadline.weight(.medium)).accessibilityHidden(i.note.isEmpty)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -240,12 +241,13 @@ private struct TxEditor: View {
                 TextField(smart && move == .expense ? "Mercado 45,90 no Itaú" : t.kind == .income ? "Salário" : "Opcional", text: $text)
                     .focused($naming).submitLabel(.done).accessibilityLabel("Descrição")
             } trailing: { EmptyView() }
+            if smart && move == .expense && (naming || t.desc.isEmpty) && !past.isEmpty { suggestions }
             if t.isPurchase && t.split == nil { potRow }
             if t.kind == .transfer {
                 accountRow("Sai de", cash, $t.acc)
                 accountRow(move == .payment ? "Cartão" : "Vai para", accounts.filter { $0.isCard == (move == .payment) && $0.id != t.acc }, Binding { t.to ?? "" } set: { t.to = $0 })
             } else {
-                accountRow(t.kind == .income ? "Entrou em" : "Conta ou cartão", t.kind == .income ? cash : accounts, Binding { t.acc } set: { t.acc = $0; pickedAccount = true })
+                accountRow(t.kind == .income ? "Entrou em" : "Conta ou cartão", t.kind == .income ? cash : accounts, Binding { t.acc } set: { t.acc = $0; pickedAccount = true; cardBefore = nil })
             }
             dateRow
         }
@@ -296,7 +298,7 @@ private struct TxEditor: View {
                 Fields {
                     if t.kind == .expense {
                         menu("Parcelas", "square.stack") {
-                            Picker("Parcelas", selection: Binding { t.n } set: { t.n = $0; t.first = min(t.first, $0) }) {
+                            Picker("Parcelas", selection: Binding { t.n } set: { t.n = $0; t.first = min(t.first, $0); pickedParcels = true }) {
                                 Text("À vista").tag(1)
                                 ForEach(2...48, id: \.self) { n in Text(amount > 0 ? "\(n)x de \(num(Engine.parcels(amount, n)[1]))" : "\(n)x").tag(n) }
                             }
@@ -378,14 +380,13 @@ private struct TxEditor: View {
     }
 
     // ---------- frase e sugestões ----------
-    @ViewBuilder private var suggestions: some View {
+    /// Logo abaixo do campo: aparecer ou sumir não empurra o que se está digitando.
+    private var suggestions: some View {
         let list = past
-        if !list.isEmpty {
-            Chips(items: list.map { .init(id: $0.id, name: $0.desc, color: model.color($0.cat ?? noCategory)) }, selection: nil) { id in
-                if let x = list.first(where: { $0.id == id }) { reuse(x) }
-            }
-            .padding(.horizontal, 16)
+        return Chips(items: list.map { .init(id: $0.id, name: $0.desc, color: model.color($0.cat ?? noCategory)) }, selection: nil) { id in
+            if let x = list.first(where: { $0.id == id }) { reuse(x) }
         }
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
     /// Os últimos lugares, sem repetir; ao digitar, só os que combinam.
     private var past: [Tx] {
@@ -401,8 +402,8 @@ private struct TxEditor: View {
     }
     private func reuse(_ x: Tx) {
         locked = true
-        if let c = visible(x.cat) { t.cat = c; pickedPot = true }
-        if model.activeAccounts.contains(where: { $0.id == x.acc }) { t.acc = x.acc; pickedAccount = true }
+        if !pickedPot, let c = visible(x.cat) { t.cat = c }       // conta e pote escolhidos no toque ficam
+        if !pickedAccount && model.activeAccounts.contains(where: { $0.id == x.acc }) { t.acc = x.acc }
         t.desc = x.desc; text = x.desc
         naming = false
         if amount == 0 { typing = true }
@@ -411,26 +412,26 @@ private struct TxEditor: View {
     private func visible(_ c: String?) -> String? { c.flatMap { model.budget.cats[$0]?.hidden == false ? $0 : nil } }
 
     private func understand() {
-        let byHand = amount != 0 && amount != parsed
-        if !smart || locked || byHand || t.kind == .transfer {
+        if !smart || locked || t.kind == .transfer {
             t.desc = text
             if t.isPurchase && t.split == nil && isNew && !pickedPot { t.cat = visible(Importer.guessCat(model.budget, text)) }
             return
         }
-        let x = Importer.parseText(model.budget, text, today: model.today)
-        parsed = x.v; amount = x.v
+        // Valor digitado à mão não é trocado; conta, data, parcelas e nome continuam vindo da frase.
+        let byHand = amount != 0 && amount != parsed
+        let x = Importer.parseText(model.budget, text, today: model.today, value: byHand ? amount : nil)
+        if !byHand { parsed = x.v; amount = x.v }
         t.desc = x.desc
         if !pickedKind && t.split == nil { t.kind = x.kind }
         if !pickedDate { t.date = x.date }
         if t.isPurchase && !pickedPot { t.cat = visible(x.cat) }
         if !pickedAccount && (t.isPurchase || !model.budget.isCard(x.acc)) { t.acc = x.acc }
         if t.kind == .income && card != nil { t.acc = model.cashAccounts.first?.id ?? "" }
-        t.n = card != nil && t.kind == .expense ? x.n : 1
-        t.first = 1
+        if !pickedParcels { t.n = card != nil && t.kind == .expense ? x.n : 1; t.first = 1 }
     }
     /// Ao sair do campo, fica só o nome: o resto da frase já foi para as outras linhas.
     private func tidy() {
-        if smart && !locked && parsed != 0 && amount == parsed { locked = true; text = t.desc }
+        if smart && !locked && amount != 0 { locked = true; text = t.desc }
         if t.isPurchase && t.cat == nil && t.split == nil && !pickedPot { t.cat = visible(Importer.guessCat(model.budget, t.desc)) }
     }
 
@@ -438,7 +439,8 @@ private struct TxEditor: View {
     private func choose(_ m: Move) {
         pickedKind = true
         withAnimation { t.kind = m.kind }
-        if (t.kind == .income || t.kind == .transfer) && card != nil { t.acc = model.cashAccounts.first?.id ?? "" }
+        if (t.kind == .income || t.kind == .transfer) && card != nil { cardBefore = t.acc; t.acc = model.cashAccounts.first?.id ?? "" }
+        else if t.isPurchase, let c = cardBefore { t.acc = c; cardBefore = nil }
         if m == .payment && !model.budget.isCard(t.to) { t.to = model.activeCards.first?.id }
         if m == .transfer && (t.to == nil || t.to == t.acc || model.budget.isCard(t.to)) { t.to = model.cashAccounts.first { $0.id != t.acc }?.id }
         if m != .payment && m != .transfer { t.to = nil }

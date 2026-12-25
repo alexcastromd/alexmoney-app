@@ -29,10 +29,12 @@ struct SettingsView: View {
     @State private var copy: BackupDocument?
     @State private var exporting = false
     @State private var erasing = false
+    @State private var recovering = false
+    @State private var discarding = false
 
     var body: some View {
         List {
-            Group { look; money; data; restart }.listRowBackground(Color.card)
+            Group { look; money; if !model.isDemo { data }; if model.hasPrevious && !model.isDemo { previous }; restart }.listRowBackground(Color.card)
         }
         .pageBackground()
         .navigationTitle("Configurações")
@@ -76,6 +78,20 @@ struct SettingsView: View {
         }
     }
 
+    private var previous: some View {
+        Section {
+            Button("Recuperar o orçamento anterior", systemImage: "arrow.uturn.backward") { recovering = true }
+                .confirmationDialog("Voltar ao orçamento anterior?", isPresented: $recovering, titleVisibility: .visible) {
+                    Button("Recuperar") { model.recover() }
+                } message: { Text("O orçamento de agora fica guardado no lugar dele.") }
+            Button("Apagar o orçamento anterior", systemImage: "trash", role: .destructive) { discarding = true }
+                .foregroundStyle(Color.miss)
+                .confirmationDialog("Apagar de vez o orçamento anterior?", isPresented: $discarding, titleVisibility: .visible) {
+                    Button("Apagar de vez", role: .destructive) { model.discardPrevious() }
+                }
+        } header: { Text("Antes de recomeçar") } footer: { Text("É o orçamento que você tinha quando usou Apagar tudo.") }
+    }
+
     private var restart: some View {
         Section {
             if model.isDemo {
@@ -87,7 +103,7 @@ struct SettingsView: View {
                     .confirmationDialog("Apagar tudo deste iPhone?", isPresented: $erasing, titleVisibility: .visible) {
                         Button("Apagar tudo", role: .destructive) { model.reset() }
                         Button("Salvar uma cópia antes", action: save)
-                    } message: { Text("Contas, cartões, potes e lançamentos saem do app, e o guia do começo abre de novo. Sem uma cópia, só dá para desfazer logo depois de apagar.") }
+                    } message: { Text("Contas, cartões, potes e lançamentos saem do app, e o guia do começo abre de novo. O orçamento atual fica guardado, e dá para recuperar aqui em Configurações.") }
             }
         } header: { Text("Começar de novo") } footer: {
             Text("Versão \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"). Seus dados ficam só neste iPhone.")

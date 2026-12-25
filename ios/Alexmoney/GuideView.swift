@@ -86,7 +86,7 @@ struct GuideView: View {
         case .income: "Salário, bolsa, aluguel recebido. O app lança sozinho quando o dia chegar; até lá, não conta como dinheiro seu."
         case .loans: "FIES, carro, casa. Se não tem, siga em frente. Compras parceladas no cartão não entram aqui."
         case .pots: "Uma ideia já serve, e dá para mudar depois. Deixe em branco o que não usa. Marque o que já pagou em \(monthName(model.now))."
-        case .give: "Você tem \(reais(model.guidePlan?.money ?? 0)). Já sugeri uma divisão: primeiro as faturas, depois empréstimos e potes. Mude o que quiser."
+        case .give: "Você tem \(reais(model.guidePlan?.money ?? 0)). Já sugeri uma divisão: primeiro o que vence antes, depois os outros potes. Mude o que quiser."
         }
     }
 

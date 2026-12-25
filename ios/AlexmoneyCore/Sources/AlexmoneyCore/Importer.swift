@@ -129,7 +129,7 @@ public enum Importer {
 
     private static let hDate = [Rx("^(date|data)\\b"), Rx("data")], hValue = [Rx("^(amount|valor)\\b"), Rx("valor|amount|montante")], hCredit = [Rx("^credito")], hDebit = [Rx("^debito")]
     private static let hDesc = [Rx("^(title|descricao|historico|lancamento|estabelecimento)"), Rx("descri|histor|detalhe|estabelec")]
-    private static let hId = [Rx("^(identificador|id|documento)$")], hParcel = [Rx("^parcela")], parcelCell = Rx("\\d\\s*(/|de)\\s*\\d"), balance = Rx("^saldo\\b")
+    private static let hId = [Rx("^(identificador|id)$")], hParcel = [Rx("^parcela")], parcelCell = Rx("\\d\\s*(/|de)\\s*\\d"), balance = Rx("^saldo\\b")
 
     public static func parseCSV(_ text: String) -> [StatementRow] {
         let rows = csvRows(text.hasPrefix("\u{feff}") ? String(text.unicodeScalars.dropFirst()) : text)
@@ -228,37 +228,47 @@ public enum Importer {
 
     // ---------- nomes e categorias ----------
     private static let parcel = Rx("(?:parcela|parc\\.?)?\\s*\\(?\\b(\\d{1,2})\\s*(?:/|de)\\s*(\\d{1,2})\\b\\)?", ci: true), symbols = Rx("[\\d*#./-]+")
-    public static func parcelOf(_ desc: String) -> (k: Int, n: Int)? {
-        guard let g = parcel.first(desc)?.groups, let k = Int(g[1] ?? ""), let n = Int(g[2] ?? ""), k >= 1, n >= 2, k <= n, n <= 48 else { return nil }
+    /// `date`: "05/12" sem a palavra parcela, perto de 5 de dezembro, é a data da compra.
+    public static func parcelOf(_ desc: String, date: String? = nil) -> (k: Int, n: Int)? {
+        guard let hit = parcel.first(desc), let k = Int(hit.groups[1] ?? ""), let n = Int(hit.groups[2] ?? ""), k >= 1, n >= 2, k <= n, n <= 48 else { return nil }
+        if let date, hit.text.contains("/"), !hit.text.lowercased().contains("parc"), n == Int(date.dropFirst(5).prefix(2)), abs(k - Dates.day(date)) <= 3 { return nil }
         return (k, n)
     }
     static func cleanName(_ desc: String) -> String {
         spaces.replace(symbols.replace(parcel.replaceFirst(plain(desc), " "), " "), " ").trimmingCharacters(in: .whitespaces)
     }
 
+    /// "99" é só número: sem outra palavra, vale o texto como veio.
+    private static func nameKey(_ desc: String) -> String { let n = cleanName(desc); return n.isEmpty ? plain(desc) : n }
+    /// Por palavra: "bar" não herda de "barbearia".
+    private static func inside(_ a: String, _ b: String) -> Bool { " \(a) ".contains(" \(b) ") }
+    private static let marks = Rx("[*#./-]+"), digits = Rx("^\\d+$")
+
     /// Aprende com o que já foi categorizado: mesmo nome → mesma categoria da última vez.
     struct Guesser {
-        let past: [(name: String, cat: String)], words: [(cat: String, res: [Rx])]
+        let past: [(name: String, cat: String)], words: [(cat: String, res: [Rx], nums: [String])]
         init(_ b: Budget) {
-            past = b.txList.reversed().compactMap { t in t.desc.isEmpty || t.isSplit ? nil : t.cat.map { (cleanName(t.desc), $0) } }
+            past = b.txList.reversed().compactMap { t in t.desc.isEmpty || t.isSplit ? nil : t.cat.map { (nameKey(t.desc), $0) } }
             words = b.catList.filter { !$0.hidden }.map { c in
-                (c.id, c.words.split(separator: ",").map { Rx("(^|\\W)" + NSRegularExpression.escapedPattern(for: plain(String($0)))) })
+                let all = c.words.split(separator: ",").map { plain(String($0)) }.filter { !$0.isEmpty }
+                return (c.id, all.filter { !digits.test($0) }.map { Rx("(^|\\W)" + NSRegularExpression.escapedPattern(for: $0)) }, all.filter { digits.test($0) })
             }
         }
         func guess(_ desc: String) -> String? {
-            let name = cleanName(desc)
+            let name = nameKey(desc), full = marks.replace(plain(desc), " ")
             if name.isEmpty { return nil }
             var loose: String?
             for p in past {
                 if p.name == name { return p.cat }
-                if loose == nil && p.name.count > 3 && (name.contains(p.name) || p.name.contains(name)) { loose = p.cat }
+                if loose == nil && p.name.count > 3 && (inside(name, p.name) || inside(p.name, name)) { loose = p.cat }
             }
-            return loose ?? words.first { $0.res.contains { $0.test(name) } }?.cat
+            return loose ?? words.first { w in w.res.contains { $0.test(name) } || w.nums.contains { inside(full, $0) } }?.cat
         }
     }
     public static func guessCat(_ b: Budget, _ desc: String) -> String? { Guesser(b).guess(desc) }
 
     private static let payment = Rx("pagamento|pagto|pgto"), cardPayment = Rx("fatura|cartao de credito|pagto cartao|pgto cartao")
+    private static let billWords = Rx("\\b(pagamento|pagto|pgto|pag|fatura|credito|debito|automatico|aut|conta|pix|de|da|do|em)\\b"), moved = Rx("\\b(pix|transf\\w*|ted|doc|tev)\\b")
 
     /// O que já se sabe de uma conta: identificadores, lançamentos e onde o saldo inicial começa a valer.
     private struct Side {
@@ -289,7 +299,7 @@ public enum Importer {
             return s
         }
         func named(_ name: String) -> Account? { open.first { $0.id == name || plain($0.name) == plain(name) } }
-        var out: [ImportRow] = []
+        var out: [ImportRow] = [], used = Set<String>()
         for (i, r) in rows.enumerated() {
             let own = r.acc == nil ? b.accounts[accId] : named(r.acc ?? "")
             guard let a = own ?? b.accounts[accId] else { continue }
@@ -298,12 +308,15 @@ public enum Importer {
             var tx = Tx(kind: r.kind ?? (v < 0 ? .expense : card ? .refund : .income), acc: a.id, v: abs(v), date: r.date, desc: r.desc, ref: r.ref, clr: !r.json)
             var skip: String?, warn: String?, blocked = false
             if card && tx.kind == .expense {                // "3/10" na descrição: o valor é o da parcela
-                if let n = r.n { tx.n = n; tx.first = r.first } else if let p = parcelOf(r.desc) { tx.n = p.n; tx.first = p.k; tx.v *= p.n }
+                if let n = r.n { tx.n = n; tx.first = r.first } else if let p = parcelOf(r.desc, date: r.date) { tx.n = p.n; tx.first = p.k; tx.v *= p.n }
             }
             if card { tx.inv = r.inv }
             if card && r.kind == nil && v > 0 && payment.test(name) { blocked = true; skip = "pagamento: lance pela conta" }
-            if !card && tx.kind == .expense && cat == nil && cardPayment.test(name), let to = cards.first(where: { name.contains(plain($0.name).split(separator: " ").first ?? "\u{0}") }) ?? cards.first {
-                tx.kind = .transfer; tx.to = to.id
+            if !card && tx.kind == .expense && cat == nil && cardPayment.test(name) {
+                // "PGTO FATURA VIVO" é uma conta de consumo: sem o nome do cartão, só vale se a frase não falar de mais ninguém.
+                let said = cards.first { name.contains(plain($0.name).split(separator: " ").first ?? "\u{0}") }
+                let alone = name.contains("cartao") || billWords.replace(cleanName(r.desc), "").trimmingCharacters(in: .whitespaces).isEmpty
+                if let to = said ?? (alone ? cards.first : nil) { tx.kind = .transfer; tx.to = to.id }
             }
             if r.kind == .transfer { tx.to = r.to.flatMap { named($0)?.id } }
             // Começo no meio do mês: a dívida do cartão e o saldo da conta já incluem o que veio antes.
@@ -323,13 +336,29 @@ public enum Importer {
             }
             let many = tx.n > 1, one = many ? Engine.parcels(tx.v, tx.n)[tx.first - 1] : tx.v
             let sum = v < 0 || tx.kind == .expense || tx.kind == .transfer ? -one : one, day = Dates.number(tx.date)
-            let hit = s.known.firstIndex { k in
-                let loose = many && k.n > 1
+            let hit = s.known.indices.filter { i in           // entre os que combinam, o de data mais próxima
+                let k = s.known[i], loose = many && k.n > 1
                 return abs(k.v - sum) <= (loose ? 2 : 0) && abs(k.day - day) <= (loose ? 35 : 3)
-            }
+            }.min { (abs(s.known[$0].day - day), $0) < (abs(s.known[$1].day - day), $1) }
             if let hit { sides[a.id]?.known.remove(at: hit) }       // cada lançamento existente só "consome" uma linha
             if hit != nil || r.ref.map({ s.refs.contains($0) }) == true { skip = "já lançado" }
-            if tx.kind == .transfer && (card || tx.to == nil || tx.to == a.id) { blocked = true; skip = card ? "transferência precisa sair de uma conta" : "conta de destino não encontrada" }
+            // Dinheiro que saiu de uma conta sua e entrou em outra: junta os dois lançamentos em uma transferência.
+            if !card && own != nil && r.kind == nil && skip == nil && (tx.kind == .income || tx.kind == .expense) && moved.test(name) {
+                let other: TxKind = tx.kind == .income ? .expense : .income, day = Dates.number(r.date)
+                func far(_ t: Tx) -> Int { abs(Dates.number(t.date) - day) }
+                let pair = b.tx.values.filter { t -> Bool in
+                    if used.contains(t.id) || t.kind != other || t.v != tx.v || t.tax != 0 || t.isSplit { return false }
+                    if t.acc == a.id || b.accounts[t.acc]?.type != .cash || far(t) > 3 { return false }
+                    return moved.test(plain(t.desc))
+                }.min { (far($0), $0.id) < (far($1), $1.id) }
+                if let pair {
+                    used.insert(pair.id)
+                    warn = "transferência entre \(b.accounts[pair.acc]?.name ?? "") e \(a.name): junta com o que já estava lançado"
+                    // Com o id do que já existia, gravar troca aquele lançamento em vez de criar outro.
+                    tx = Tx(id: pair.id, kind: .transfer, acc: other == .expense ? pair.acc : a.id, to: other == .expense ? a.id : pair.acc, v: tx.v, date: pair.date, desc: tx.desc, ref: pair.ref ?? tx.ref, clr: tx.clr)
+                }
+            }
+            if tx.kind == .transfer && (card || tx.to == nil || tx.to == tx.acc) { blocked = true; skip = card ? "transferência precisa sair de uma conta" : "conta de destino não encontrada" }
             if tx.kind == .income && card { blocked = true; skip = "renda não entra em cartão" }
             if (tx.kind == .income || tx.kind == .transfer) && r.date > today { blocked = true; skip = "data futura" }
             if own == nil { skip = "não achei a conta \"\(r.acc ?? "")\"" }
@@ -341,50 +370,74 @@ public enum Importer {
 
     // ---------- frase ----------
     private static let perParcel = Rx("\\d ?x de "), times = Rx("\\b(?:em |de )?(\\d{1,2}) ?x\\b"), onDay = Rx("\\bdia (\\d{1,2})\\b")
-    private static let before = Rx("\\banteontem\\b"), yesterday = Rx("\\bontem\\b"), todayWord = Rx("\\bhoje\\b"), generic = Rx("^(conta|cartao|de|do|da)$")
+    private static let before = Rx("\\banteontem\\b"), yesterday = Rx("\\bontem\\b"), todayWord = Rx("\\bhoje\\b"), generic = Rx("^(conta|cartao|banco|bank|de|do|da)$")
     private static let credit = Rx("\\b(credito|cartao)\\b"), debit = Rx("\\b(pix|debito|dinheiro)\\b"), gain = Rx("\\b(recebi|caiu|entrou|salario|bolsa)\\b")
-    private static let number = Rx("(?:r\\$ ?)?((?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:[.,]\\d{1,2})?)(?= |$)")
-    private static let filler = Rx("\\b(reais|real|no|na|em|de|do|da|com|pix|debito|credito|cartao|gastei|paguei|comprei|recebi|caiu|entrou)\\b")
+    private static let number = Rx("(?:r\\$ ?)?((?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:[.,]\\d{1,2})?)(?= |$)(?! (?:horas?|hs?|anos?|km|kg|g|ml|un|unidades?) )"), decimals = Rx("[.,]\\d{1,2}$"), isReal = Rx("^ rea(l|is)\\b")
+    // "24 horas" e "2 kg" são parte do nome, não o valor: por isso `number` pula número seguido de unidade.
+    private static let noise = Rx("[¦§]|[,;:](?= |$)"), typedSpace = Rx("[\\s,;:]+")
+    private static let verbs = Rx("\\b(reais|pix|debito|credito|cartao|gastei|paguei|comprei|recebi|caiu|entrou)\\b")
+    private static let linkBefore = Rx(" (?:no|na|em|de|do|da|com|pelo|pela|real)(?= [¦§])"), linkAfter = Rx("([¦§] )(?:no|na|em|de|do|da|com|pelo|pela|real) ")
+    private static let kindBefore = Rx(" (?:conta|cartao|banco)(?= §)"), kindAfter = Rx("(§ )(?:conta|cartao|banco) "), ends = Rx("^(?:no|na|em|com) |[ ,;:]+$")
 
     /// "tênis 600 em 6x nubank" → rascunho para a pessoa conferir. Valor zero: não entendeu o valor.
-    public static func parseText(_ b: Budget, _ text: String, today: String) -> Tx {
-        var s = " " + plain(text) + " ", date = today, n = 1
+    /// `value`: o valor já digitado à mão. A frase continua preenchendo o resto, e "Posto 24 horas" mantém o 24.
+    public static func parseText(_ b: Budget, _ text: String, today: String, value: Int? = nil) -> Tx {
+        // Cada pedaço entendido vira uma marca: ¦ (valor, data, parcelas) ou § (conta). Preposição só sai quando está colada em uma marca.
+        var s = " " + noise.replace(plain(text), " ") + " ", date = today, n = 1
         let each = perParcel.test(s)                          // "10x de 250" dá o valor da parcela
         let accs = b.accountList.filter { !$0.archived }
-        if let m = times.first(s), let k = Int(m.groups[1] ?? ""), (1...48).contains(k) { n = k; s = s.replacingCharacters(in: m.range, with: " ") }
-        if before.test(s) { date = Dates.add(days: -2, to: today); s = before.replaceFirst(s, " ") }
-        else if yesterday.test(s) { date = Dates.add(days: -1, to: today); s = yesterday.replaceFirst(s, " ") }
+        if let m = times.first(s), let k = Int(m.groups[1] ?? ""), (1...48).contains(k) { n = k; s = s.replacingCharacters(in: m.range, with: " ¦ ") }
+        if before.test(s) { date = Dates.add(days: -2, to: today); s = before.replaceFirst(s, " ¦ ") }
+        else if yesterday.test(s) { date = Dates.add(days: -1, to: today); s = yesterday.replaceFirst(s, " ¦ ") }
         else if let m = onDay.first(s), let d = Int(m.groups[1] ?? ""), (1...31).contains(d) {
             let here = "\(Dates.month(today))-\(pad(d))", past = here <= today ? here : "\(Dates.add(Dates.month(today), -1))-\(pad(d))"
-            if Dates.isDate(past) { date = past; s = s.replacingCharacters(in: m.range, with: " ") }
+            if Dates.isDate(past) { date = past; s = s.replacingCharacters(in: m.range, with: " ¦ ") }
         }
-        s = todayWord.replaceFirst(s, " ")
+        s = spaces.replace(todayWord.replaceFirst(s, " ¦ "), " ")
 
-        var acc: Account?, best = 0
+        // Conta: vale mais o nome inteiro, depois uma palavra dele após "no" ou "cartão", depois uma palavra solta que não pareça um lugar.
+        var acc: Account?, best = 0, cut = "", bare = b
+        bare.tx = [:]
+        func core(_ a: Account) -> [String] { plain(a.name).split(separator: " ").map(String.init).filter { $0.count > 1 && !generic.test($0) } }
+        let places = Guesser(bare)
         for a in accs {
-            let name = plain(a.name)
-            for w in [name] + name.split(separator: " ").map(String.init) where w.count > 1 && w.count > best && !generic.test(w) && s.contains(" \(w) ") { acc = a; best = w.count }
+            let words = core(a)
+            if words.isEmpty { continue }
+            func look(_ w: String, _ score: Int) { if score + w.count > best { acc = a; best = score + w.count; cut = w } }
+            for w in [plain(a.name), words.joined(separator: " ")] where s.contains(" \(w) ") { look(w, 200) }
+            for w in words {
+                if Rx(" (?:no|na|pelo|pela|conta|cartao|banco|credito|debito|pix) \(NSRegularExpression.escapedPattern(for: w)) ").test(s) { look(w, 100) }
+                else if s.contains(" \(w) ") && w != "mercado" && places.guess(w) == nil { look(w, 0) }
+            }
         }
-        let wantsCard = n > 1 || credit.test(s), wantsCash = debit.test(s)
-        func firstWord(_ a: Account) -> String { plain(a.name).split(separator: " ").first.map(String.init) ?? "" }
+        let wantsCard = n > 1 || credit.test(s), wantsCash = debit.test(s) || (acc != nil && (cut.hasPrefix("conta ") || s.contains(" conta \(cut) ")))
         if let found = acc {                                  // "nubank" pode ser a conta ou o cartão
-            let twins = accs.filter { firstWord($0) == firstWord(found) }
+            if let r = s.range(of: " \(cut) ", options: .backwards) { s.replaceSubrange(r, with: " § ") }
+            let twins = accs.filter { core($0).first == core(found).first }
             if let pick = twins.first(where: { $0.type == (wantsCash ? .cash : .card) }), wantsCard || wantsCash || twins.count > 1 { acc = pick }
-            for w in plain(acc!.name).split(separator: " ") { if let r = s.range(of: " \(w) ") { s.replaceSubrange(r, with: " ") } }
         } else { acc = accs.first { $0.type == (wantsCash ? .cash : .card) } ?? accs.first }
 
-        let nums = number.all(s)
-        var v = 0
-        if let pick = nums.first(where: { $0.text.hasPrefix("r$") }) ?? nums.last {
-            v = money(pick.groups[1]) ?? 0
-            s = s.replacingCharacters(in: pick.range, with: " ")
-            if n > 1 && each { v *= n }
+        let nums = number.all(s), pick: Rx.Match?
+        if let value { pick = nums.last(where: { $0.text.hasPrefix("r$") || money($0.groups[1]) == value }) } else {
+            let tests: [(Rx.Match) -> Bool] = [{ $0.text.hasPrefix("r$") }, { isReal.test(String(s[$0.range.upperBound...])) }, { decimals.test($0.groups[1] ?? "") }]
+            pick = tests.lazy.compactMap { t in nums.last(where: t) }.first ?? nums.last
+        }
+        var v = value ?? 0
+        if let pick {
+            if value == nil { v = money(pick.groups[1]) ?? 0; if n > 1 && each { v *= n } }
+            s = s.replacingCharacters(in: pick.range, with: " ¦ ")
         }
         let income = gain.test(s)
-        let desc = spaces.replace(filler.replace(s, " "), " ").trimmingCharacters(in: .whitespaces)
+        s = spaces.replace(verbs.replace(s, " ¦ "), " ")
+        while true {
+            let next = spaces.replace(kindAfter.replace(kindBefore.replace(linkAfter.replace(linkBefore.replace(s, " "), "$1"), " "), "$1"), " ")
+            if next == s { break }
+            s = next
+        }
+        let desc = ends.replace(spaces.replace(noise.replace(s, " "), " ").trimmingCharacters(in: .whitespaces), "")
         if income && acc?.type != .cash, let c = accs.first(where: { $0.type == .cash }) { acc = c }
         if acc?.isCard != true { n = 1 }
-        let typed = text.split(whereSeparator: \.isWhitespace).map(String.init)       // devolve os acentos que a pessoa digitou
+        let typed = typedSpace.split(text)                    // devolve os acentos que a pessoa digitou
         let full = desc.split(separator: " ").map { w in typed.first { plain($0) == w } ?? String(w) }.joined(separator: " ")
         return Tx(kind: income ? .income : .expense, acc: acc?.id ?? "", cat: income ? nil : guessCat(b, desc), v: v, date: date, desc: full.prefix(1).uppercased() + full.dropFirst(), n: n)
     }

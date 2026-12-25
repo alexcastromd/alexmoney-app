@@ -77,8 +77,9 @@ private struct NoticeBar: View {
     }
 }
 
-private struct ToastView: View {
+struct ToastView: View {
     @Environment(AppModel.self) private var model
+    var inset = 128.0
     var body: some View {
         ZStack {
             if let t = model.toast {
@@ -88,7 +89,7 @@ private struct ToastView: View {
                 }
                 .font(.subheadline).padding(.horizontal, 18).frame(minHeight: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .padding(.bottom, 128)
+                .padding(.bottom, inset)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: t.id) {
                     AccessibilityNotification.Announcement(t.text).post()
@@ -119,6 +120,7 @@ private struct WelcomeView: View {
                 Text("Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.").foregroundStyle(.secondary)
                 Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar de onde parei" : "Montar meu orçamento").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
                 Button { picking = true } label: { Text("Importar uma cópia").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
+                if model.hasPrevious { Button("Recuperar o orçamento anterior") { model.recover() }.frame(minHeight: 44) }
                 Button("Ver com dados fictícios") { model.startDemo() }.frame(minHeight: 44)
                 Button("Começar sem o guia") { model.begin() }.frame(minHeight: 44)
                 Text("Seus dados ficam só neste iPhone. Não guarde senhas nem números de cartão aqui.").font(.footnote).foregroundStyle(.secondary)
@@ -169,13 +171,18 @@ private struct Restoring: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var isPresented: Bool
     @Binding var failed: Bool
+    @State private var reason = ""
     func body(content: Content) -> some View {
         content
             .fileImporter(isPresented: $isPresented, allowedContentTypes: [.json]) { result in
                 guard case .success(let url) = result else { return }
-                do { try model.restore(readFile(url)) } catch { failed = true }
+                do { try model.restore(readFile(url)) } catch BackupError.newer {
+                    reason = "Esta cópia é de uma versão mais nova do app. Atualize antes de restaurar."; failed = true
+                } catch is BackupError {
+                    reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true
+                } catch { reason = "Não consegui restaurar. Tente de novo."; failed = true }
             }
-            .alert("Este arquivo não é uma cópia do Alexmoney", isPresented: $failed) { Button("OK") {} }
+            .alert(reason, isPresented: $failed) { Button("OK") {} }
     }
 }
 extension View {

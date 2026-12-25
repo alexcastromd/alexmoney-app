@@ -142,7 +142,7 @@ public struct Guide: Codable, Equatable, Sendable {
         return b
     }
 
-    /// Quanto há para distribuir e a sugestão: faturas, empréstimos e depois os potes.
+    /// Quanto há para distribuir e a sugestão, na ordem de Engine.autoAssign.
     public struct Preview: Sendable {
         public var budget: Budget
         public var money: Int

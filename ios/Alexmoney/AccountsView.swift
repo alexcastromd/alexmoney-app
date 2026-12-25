@@ -162,7 +162,7 @@ private struct AccountFields: View {
     private var colors: (Color, Color) { CardColor.of(name) }
 
     var body: some View {
-        FormSheet(title: old?.name ?? (isCard ? "Novo cartão" : "Nova conta"), dirty: name != (old?.name ?? "") || balance + closed + open != 0, action: save) {
+        FormSheet(title: old?.name ?? (isCard ? "Novo cartão" : "Nova conta"), dirty: name != (old?.name ?? "") || (old?.isCard == true && (close != old?.close || due != old?.due)) || balance + closed + open != 0, action: save) {
             Section {
                 if isCard {
                     let owed = old.flatMap { model.card($0.id) }.map { $0.owed + $0.future }
@@ -180,7 +180,7 @@ private struct AccountFields: View {
                     DayField(title: "Dia do fechamento", symbol: "calendar.badge.clock", value: $close)
                     DayField(title: "Dia do vencimento", symbol: "calendar.badge.exclamationmark", value: $due)
                 }
-            }
+            } footer: { if isCard && old != nil { Text("Mudar o fechamento vale da fatura aberta em diante. As que já fecharam não mudam.") } }
             if old == nil {
                 Section {
                     if isCard {
@@ -213,7 +213,7 @@ private struct AccountFields: View {
         }
         if old == nil && !isCard && from > today { throw Invalid("Comece hoje ou em um dia que já passou.") }
         model.change("Conta salva") { b in
-            b.accounts[a.id] = a
+            b.saveAccount(a, today: today)
             if old != nil { return }
             if isCard {
                 let inv = Engine.invoiceOf(a, today)

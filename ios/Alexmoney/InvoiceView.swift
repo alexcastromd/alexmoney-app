@@ -69,6 +69,7 @@ struct InvoiceView: View {
         Card {
             LabeledContent("Dívida até a fatura aberta", value: reais(c.owed)).cardRow()
             LabeledContent("Parcelas depois dela", value: reais(c.future)).cardRow()
+            if c.uncovered > 0 { LabeledContent("Dívida sem dinheiro separado") { Text(reais(c.uncovered)).foregroundStyle(Color.miss) }.cardRow() }
             if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
         }
         .padding(.top, 20)

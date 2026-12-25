@@ -152,7 +152,7 @@ const GUIDE = [
       gs.map((g) => `<section><h2>${esc(g)}</h2><div class="grp">${l.filter((c) => c.group === g).map((c) => one(`pots.${c.id}`, c.id, esc(c.name), guide.pots[c.id], `<span class="seal" style="--c:${COLOR[CATICONS[catIcon(c.id, c)] || 'mint']}">${icon(catIcon(c.id, c))}</span>`)).join('')}</div></section>`).join('')
       + gRows('extra', 'Pote novo', 'Criar outro pote', (f, s) => [f('name', 'Nome', 'placeholder="Cachorro"'), f('v', 'Por mês', MONEY), s('done', 'Já paguei este mês')])]; },
   () => { const p = guide.view, name = (k) => (k.startsWith('card:') ? 'Fatura ' + p.state.accounts[k.slice(5)].name : p.state.cats[k].name);
-    return ['Dê um destino a cada real', `Você tem ${fmt(p.money)}. Já sugeri uma divisão: primeiro as faturas, depois empréstimos e potes. Mude o que quiser.`,
+    return ['Dê um destino a cada real', `Você tem ${fmt(p.money)}. Já sugeri uma divisão: primeiro o que vence antes, depois os outros potes. Mude o que quiser.`,
       `<p class="gleft" id="gleft" role="status">${gLeft()}</p>${p.coming ? note(`Ainda entram ${fmt(p.coming)} este mês. Distribua esse dinheiro quando ele cair.`) : ''}
 ${p.keys.length ? box(...p.keys.map((k, i) => { const goal = k.startsWith('card:') ? E.cardStatus(p.state, E.compute(p.state, E.addM(now(), 1)), k.slice(5), today()).toPay : p.state.cats[k].target?.v || 0, done = p.state.cats[k]?.snooze === now(); return gin(`give.${k}`, `g-give-${i}`, `${esc(name(k))}<small>${done ? 'Já pago este mês' : goal ? `Precisa de ${num(goal)}` : 'Nada a pagar'}</small>`, guide.give[k] || '', MONEY); })) : note('Você ainda não disse quanto cada pote precisa. Volte uma etapa ou conclua e distribua depois.')}
 ${guide.from === 'month' ? note('Depois de concluir, vá em Contas e use "Importar extrato" para trazer o que aconteceu desde o dia 1.') : ''}`]; },
@@ -207,7 +207,7 @@ function mes() {
   const cs = m === now() ? Object.fromEntries(cardStates().map((c) => [c.card.id, c])) : {};
   const cardRows = cards.map((a, i) => {
     const c = cs[a.id], inv = lists[i].find((x) => x.inv === m), x = r[E.cardKey(a.id)] || {}, owe = c ? c.toPay : Math.max(0, inv?.total || 0);
-    const sub = c ? (c.missing ? `<span class="miss">Falta ${num(c.missing)}</span>` : 'Coberta') : m > now() ? (owe ? 'Já comprometido' : 'Nada ainda') : inv?.open ? `Ficou ${num(inv.open)} em aberto` : 'Paga';
+    const sub = c ? (c.missing ? `<span class="miss">Falta ${num(c.missing)}</span>` : c.uncovered ? `Coberta. <span class="miss">Faltam ${num(c.uncovered)} para as próximas</span>` : 'Coberta') : m > now() ? (owe ? 'Já comprometido' : 'Nada ainda') : inv?.open ? `Ficou ${num(inv.open)} em aberto` : 'Paga';
     return { need: c?.missing, over: x.avail < 0, has: x.avail > 0, html: line(E.cardKey(a.id), esc(a.name), (c ? `Vence ${dShort(c.next.due)}<br>` : '') + sub, [num(owe), pill(x)], owe ? ((x.avail || 0) / owe) * 100 : 0, ['card', a.id]) };
   });
   const catRow = (c) => {
@@ -239,7 +239,7 @@ function bill() {
     + `<div class="page"><div class="tools">${act2('envelope', 'Separar', `data-do="env" data-v="${E.cardKey(ui.card)}"`)}${act2('split', 'Parcelei', 'data-do="sheet" data-v="refi"')}${act2('percent', 'Juros', 'data-do="sheet" data-v="tx" data-a="interest"')}${act2('check', 'Conferir', 'data-do="sheet" data-v="check"')}</div>
 ${isNext && c.rolled ? `<p class="alert">${icon('warn')}<span>Inclui ${fmt(c.rolled)} de fatura vencida em aberto</span></p>` : ''}
 <section><h2>Fatura de ${mLong(i.inv)}<span>${fmt(i.total)}</span></h2><ul class="lines">${i.items.slice().reverse().map((l) => txRow(l.tx, { v: l.out, cat: l.cat, sub: `${dShort(l.date)}${l.n > 1 ? `, parcela ${l.k} de ${l.n}` : ''}` })).join('') || '<li class="none">Nada lançado</li>'}</ul></section>
-<ul class="facts"><li><span>Dívida até a fatura aberta</span><b>${fmt(c.owed)}</b></li><li><span>Parcelas depois dela</span><b>${fmt(c.future)}</b></li>${c.spare ? `<li><span>Separado a mais</span><b>${fmt(c.spare)}</b></li>` : ''}</ul></div>`;
+<ul class="facts"><li><span>Dívida até a fatura aberta</span><b>${fmt(c.owed)}</b></li><li><span>Parcelas depois dela</span><b>${fmt(c.future)}</b></li>${c.uncovered ? `<li><span>Dívida sem dinheiro separado</span><b class="miss">${fmt(c.uncovered)}</b></li>` : ''}${c.spare ? `<li><span>Separado a mais</span><b>${fmt(c.spare)}</b></li>` : ''}</ul></div>`;
 }
 
 const KIND = { start: 'Saldo inicial', adjust: 'Ajuste', income: 'Renda', transfer: 'Transferência' };
@@ -407,7 +407,7 @@ ${note('Só data e valor são obrigatórios. "conta" e "pote" usam os nomes do a
     kind ||= 'need'; cur.plan = kind === 'need' ? E.autoAssign(S, ui.month, today()) : E.assignLike(S, calc, ui.month, kind);
     const l = Object.entries(cur.plan), sum = l.reduce((a, [, v]) => a + v, 0), fr = E.free(calc, ui.month);
     return `<form data-submit="auto">${head('Distribuir')}<div class="chips">${[['need', 'O que falta'], ['last', 'Como mês passado'], ['spent', 'Gasto do mês passado'], ['avg', 'Média de gasto'], ['zero', 'Zerar']].map(([k, t]) => `<button type="button" data-do="sheet" data-v="auto" data-a="${k}" aria-pressed="${k === kind}">${t}</button>`).join('')}</div>
-${note({ need: 'Primeiro os potes no vermelho, depois faturas, empréstimos e metas. Nunca passa do dinheiro livre.', last: 'Repete o que você distribuiu no mês passado.', spent: 'Distribui o que cada pote gastou no mês passado.', avg: 'Usa a média de gasto dos últimos 3 meses.', zero: 'Tira tudo o que foi distribuído neste mês.' }[kind])}
+${note({ need: 'Primeiro os potes no vermelho, depois o que vence antes: agendados, empréstimos, faturas e metas com data. As outras metas vêm no fim. Nunca passa do dinheiro livre.', last: 'Repete o que você distribuiu no mês passado.', spent: 'Distribui o que cada pote gastou no mês passado.', avg: 'Usa a média de gasto dos últimos 3 meses.', zero: 'Tira tudo o que foi distribuído neste mês.' }[kind])}
 ${l.length ? `<ul class="lines">${l.map(([k, v]) => `<li class="item">${seal(k)}<span class="name">${esc(envName(k))}</span><span class="val">${v > 0 ? '+' : ''}${num(v)}</span></li>`).join('')}</ul>${sum > fr ? `<p class="foot miss">Passa do dinheiro livre em ${fmt(sum - fr)}. Você vai precisar tirar de algum pote.</p>` : ''}${save$(sum >= 0 ? `Distribuir ${fmt(sum)}` : `Devolver ${fmt(-sum)}`)}` : note('Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.')}</form>`;
   },
 };
@@ -494,7 +494,7 @@ function repeat(t) {
   const id = cur.rec ? cur.arg.slice(4) : newId(), { id: _, date, inv, ref, split, next, ...rest } = t;
   if (t.n > 1) return fail('Compra parcelada não pode repetir.');
   if (cur.rec && date <= today()) return fail('A próxima vez precisa ser uma data futura.');
-  const recs = { [id]: JSON.parse(JSON.stringify({ ...rest, freq: t.freq || cur.rec.freq, next: date, day: +date.slice(8), n: 1, first: 1, clr: false })) };
+  const recs = { [id]: JSON.parse(JSON.stringify({ ...rest, freq: t.freq || cur.rec.freq, next: date, day: cur.rec?.next === date ? cur.rec.day || +date.slice(8) : +date.slice(8), n: 1, first: 1, clr: false })) };
   save(duePatch({ recs }) || { base: { recs } }, 'Agendado'); closeSheet();
 }
 const submit = {
@@ -540,7 +540,8 @@ const submit = {
     if (!name || !group) return fail('Dê um nome para o pote e para o grupo.');
     if (t && v <= 0) return fail('Informe o valor da meta.');
     if (t === 'by' && !(val('cby') >= now())) return fail('Escolha o mês atual ou um mês futuro.');
-    const keep = old?.target && old.target.t === t && old.target.since;
+    const ended = t === 'by' && !old?.target?.rep && old?.target?.by < now();   // a data já passou: a contagem recomeça
+    const keep = old?.target && old.target.t === t && !ended && old.target.since;
     const target = t ? { t, v, by: t === 'by' ? val('cby') : null, rep: t === 'by' && $('crep').checked ? 12 : null, since: keep || now() } : null;
     const base = { cats: { [id]: { name, group, target, icon: cur.icon, note: val('cnote'), words: I.plain(val('cwords')).replace(/\s*,\s*/g, ','), hidden: false, ord: old?.ord ?? E.catList(S).length + 50 } } };
     if (!S.groups?.includes(group)) base.groups = [...(S.groups || []), group];
@@ -557,6 +558,7 @@ const submit = {
       a.close = parseInt(val('aclose')); a.due = parseInt(val('adue'));
       if (!(a.close >= 1 && a.close <= 31 && a.due >= 1 && a.due <= 31)) return fail('Informe os dias de fechamento e vencimento, de 1 a 31.');
       if (a.close === a.due) return fail('Fechamento e vencimento não podem ser no mesmo dia.');
+      if (old) for (const [k, inv] of Object.entries(E.pinInvoices(S, id, a, d))) ((patch['m-' + E.monthOf(S.tx[k].date)] ||= { tx: {} }).tx[k] = { inv });
       const open = E.invoiceOf(a, d);
       if (amt('aprev') > 0) add({ kind: 'start', v: amt('aprev'), inv: E.addM(open, -1), desc: 'Fatura fechada que já existia' });
       if (amt('aopen') > 0) add({ kind: 'start', v: amt('aopen'), inv: open, desc: 'Fatura aberta que já existia' });
@@ -576,9 +578,8 @@ const submit = {
     if (rate < 0 || rate > 30) return fail('Confira os juros: use a taxa ao mês.');
     const cat = old?.cat || newId(), group = 'Dívidas';
     // `left` vale a partir de agora: pagamentos já lançados não descontam de novo.
-    const changed = !old || E.loanStatus(S, old).left !== left;
-    const paid = old && changed ? E.loanPayments(S, old) : 0;
-    const base = { loans: { [id]: { name: val('lname'), cat, parcel, left: changed ? left + paid : old.left, rate, day, since: old?.since || today() } },
+    const since = old?.since || today(), total = E.loanTotal(S, { cat, parcel, rate, since, left: old?.left ?? left }, left);
+    const base = { loans: { [id]: { name: val('lname'), cat, parcel, left: total, rate, day, since } },
       cats: { [cat]: { ...(old ? { name: val('lname') } : { name: val('lname'), group, words: I.plain(val('lname')), ord: 60, hidden: false }), target: { t: 'month', v: parcel, by: null, rep: null, since: S.cats[cat]?.target?.since || now() } } } };
     if (!S.groups?.includes(group)) base.groups = [...(S.groups || []), group];
     save({ base }, 'Empréstimo salvo'); closeSheet();
@@ -602,7 +603,7 @@ const submit = {
   auto() { if (!Object.keys(cur.plan).length) return; save(assignPatch(ui.month, cur.plan), 'Dinheiro distribuído'); closeSheet(); },
   import() {
     const patch = {}; let n = 0;
-    for (const r of cur.rows || []) if (r.on && !r.block) { const [[k, x]] = Object.entries(txPatch(newId() + n++, r.tx)); (patch[k] ||= { tx: {} }); Object.assign(patch[k].tx, x.tx); }
+    for (const r of cur.rows || []) if (r.on && !r.block) { const [[k, x]] = Object.entries(txPatch(r.join || newId() + n, r.tx, r.join ? S.tx[r.join] : null)); n++; (patch[k] ||= { tx: {} }); Object.assign(patch[k].tx, x.tx); }
     if (!n) return fail('Nenhum lançamento selecionado.');
     save(patch, `${n} lançamentos importados`); closeSheet();
   },
@@ -618,6 +619,7 @@ async function readCopy(file) {
   try {
     const d = JSON.parse(await file.text()), isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
     if (d.app !== 'alexmoney' || !isObj(d.docs?.base?.cats) || Object.entries(d.docs).some(([k, x]) => !/^(base|m-\d{4}-\d\d)$/.test(k) || !isObj(x))) throw 0;
+    if (d.docs.base.v > 1) return fail('Esta cópia é de uma versão mais nova do app. Atualize antes de importar.');
     const live = (o) => Object.values(o || {}).filter(Boolean).length, n = Object.values(d.docs).reduce((a, x) => a + live(x.tx), 0);
     cur.copy = d; $('rinfo').textContent = `Cópia${/^\d{4}-\d\d-\d\d$/.test(d.date) ? ` de ${dShort(d.date)} de ${d.date.slice(0, 4)}` : ''}: ${live(d.docs.base.accounts)} contas, ${live(d.docs.base.cats)} potes e ${n} lançamentos.`;
   } catch { fail('Este arquivo não é uma cópia do Alexmoney.'); }

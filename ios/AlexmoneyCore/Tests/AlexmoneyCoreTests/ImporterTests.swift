@@ -105,3 +105,64 @@ func phrase() {
     f("geladeira 10x de 250", .expense, 250000, 10, "nu", "2026-01-15", "Geladeira", nil)
     f("recebi 4.100 bolsa", .income, 410000, 1, "nuc", "2026-01-15", "Bolsa", nil)
 }
+
+@Test("lançamento por texto: nomes, contas e valor digitado à mão")
+func phraseNames() {
+    var b = Budget()
+    let list = [Account(id: "mp", name: "Mercado Pago", type: .cash), Account(id: "it", name: "Itaú", type: .card, close: 3, due: 10, ord: 1), Account(id: "nu", name: "Nubank", type: .card, close: 3, due: 10, ord: 2),
+                Account(id: "nuc", name: "Conta Nubank", type: .cash, ord: 3), Account(id: "bi", name: "Banco Inter", type: .cash, ord: 4)]
+    for a in list { b.accounts[a.id] = a }
+    b.cats = ["mer": Pot(id: "mer", name: "Mercado", words: "mercado,padaria,pao"), "tra": Pot(id: "tra", name: "Transporte", words: "uber,99")]
+    func f(_ s: String, _ desc: String, _ v: Int, _ acc: String, _ cat: String?, value: Int? = nil) {
+        let t = Importer.parseText(b, s, today: "2026-01-15", value: value)
+        #expect(t.desc == desc && t.v == v && t.acc == acc && t.cat == cat, "\(s): \(t)")
+    }
+    f("Mercado 45,90 no Itaú", "Mercado", 4590, "it", "mer")
+    f("mercado 45 no mercado pago", "Mercado", 4500, "mp", "mer")
+    f("Pão de Açúcar 120 no nubank", "Pão de Açúcar", 12000, "nu", "mer")
+    f("gastei 45 com pão de queijo no itaú", "Pão de queijo", 4500, "it", "mer")
+    f("luz 120 conta nubank", "Luz", 12000, "nuc", nil)
+    f("conta de luz 120", "Conta de luz", 12000, "it", nil)
+    f("padaria 12 inter", "Padaria", 1200, "bi", "mer")
+    f("cinema 45 reais sala 3", "Cinema sala 3", 4500, "it", nil)
+    f("99 23,50", "99", 2350, "it", "tra")
+    f("almoço, 32,50", "Almoço", 3250, "it", nil)
+    f("posto 24 horas", "Posto 24 horas", 0, "it", nil)
+    f("arroz 5 kg 32", "Arroz 5 kg", 3200, "it", nil)
+    f("Posto 24 horas no nubank", "Posto 24 horas", 10000, "nu", nil, value: 10000)
+    f("Posto 100 no nubank", "Posto", 10000, "nu", nil, value: 10000)
+}
+
+@Test("sugestão de pote compara palavras inteiras")
+func wholeWords() {
+    var b = bank()
+    b.put(Tx(id: "a", acc: "nuc", cat: "rou", v: 1, date: "2026-01-01", desc: "Barbearia"))
+    b.put(Tx(id: "b", acc: "nuc", cat: "mer", v: 1, date: "2026-01-01", desc: "Uber"))
+    #expect(Importer.guessCat(b, "Bar") == nil && Importer.guessCat(b, "UBER *TRIP") == "mer")
+}
+
+@Test("extrato: Pix entre contas próprias vira uma transferência")
+func ownTransfer() {
+    var b = bank()
+    b.put(Tx(id: "a", acc: "nuc", v: 50000, date: "2026-01-10", desc: "Pix enviado Alex", ref: "x"))
+    b.put(Tx(id: "m", acc: "nuc", cat: "mer", v: 50000, date: "2026-01-10", desc: "Mercado"))
+    let row = StatementRow(date: "2026-01-11", v: 50000, desc: "PIX RECEBIDO ALEX")
+    let p = Importer.propose(b, "bb", [row, StatementRow(date: "2026-01-11", v: 50000, desc: "PIX RECEBIDO MARIA")], flip: false), t = p[0].tx
+    #expect(t.id == "a" && t.kind == .transfer && t.acc == "nuc" && t.to == "bb" && t.date == "2026-01-10" && p[0].on)
+    #expect(p[1].tx.id.isEmpty && p[1].tx.kind == .income)
+    b.put(t)
+    #expect(b.tx.count == 2 && Importer.propose(b, "bb", [row], flip: false)[0].skip == "já lançado")
+}
+
+@Test("extrato: conta de consumo, data na descrição e repetido mais próximo")
+func statementDetails() {
+    func one(_ acc: String, _ date: String, _ v: Int, _ desc: String) -> Tx { Importer.propose(bank(), acc, [StatementRow(date: date, v: v, desc: desc)], flip: false)[0].tx }
+    #expect(one("nuc", "2026-01-10", -9000, "PGTO FATURA VIVO").kind == .expense)
+    #expect(one("nuc", "2026-01-10", -9000, "Pagamento de fatura").to == "nu")
+    #expect(one("nu", "2026-12-06", -2000, "UBER 05/12").n == 1 && one("nu", "2026-06-06", -2000, "LOJA 05/12").n == 12)
+    #expect(Importer.parseFile("Data;Documento;Descrição;Valor\n10/01/2026;1;A;-5,00\n11/01/2026;1;B;-6,00").allSatisfy { $0.ref == nil })
+    var b = bank()
+    b.put(Tx(id: "a", acc: "nuc", v: 1000, date: "2026-01-08", desc: "Café")); b.put(Tx(id: "z", acc: "nuc", v: 1000, date: "2026-01-10", desc: "Café"))
+    let rows = Importer.propose(b, "nuc", [StatementRow(date: "2026-01-10", v: -1000, desc: "Café"), StatementRow(date: "2026-01-06", v: -1000, desc: "Café")], flip: false)
+    #expect(rows.map(\.skip) == ["já lançado", "já lançado"])
+}
