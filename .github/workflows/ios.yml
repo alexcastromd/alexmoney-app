@@ -22,9 +22,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Começar a ligar o simulador
-        run: ios/fotos.sh ligar
       - name: Compilar para o simulador
+        timeout-minutes: 5
         run: |
           xcodebuild -version
           xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug \

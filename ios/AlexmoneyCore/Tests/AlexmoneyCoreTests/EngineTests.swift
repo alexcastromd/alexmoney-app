@@ -323,7 +323,7 @@ func actions() throws {
 func uncovered() {
     let b = mk([start(100_000), buy("nu", "mer", 100_000, "2026-01-02"), buy("nu", "laz", 100_000, "2026-01-04")], ["2026-01": ["mer": 100_000]])
     let c = Engine.cardStatus(b, Engine.compute(b, until: "2026-02"), "nu", today: "2026-01-05")!
-    #expect([c.toPay, c.set, c.missing, c.uncovered] == [100_000, 100_000, 0, 100_000])
+    #expect(c.toPay == 100_000 && c.set == 100_000 && c.missing == 0 && c.uncovered == 100_000)
     let p = mk([start(100_000), buy("nu", "mer", 120_000, "2026-01-02", n: 12)], ["2026-01": ["mer": 10_000]])
     #expect(Engine.cardStatus(p, Engine.compute(p, until: "2026-02"), "nu", today: "2026-01-05")!.uncovered == 0)
 }

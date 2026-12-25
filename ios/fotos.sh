@@ -1,6 +1,5 @@
 #!/bin/bash
 # Fotografa as telas do app no simulador, com dados fictícios, e salva em fotos/.
-#   ios/fotos.sh ligar        começa a ligar o simulador e volta na hora; ele termina de ligar enquanto o app compila
 #   ios/fotos.sh <Alexmoney.app>
 # O app abre uma vez só: ele troca de tela, avisa pelo arquivo Documents/pronto e espera a foto (PhotoTour, em RootView.swift).
 set -uo pipefail
@@ -13,12 +12,13 @@ import json, sys
 all = [d for r, l in json.load(sys.stdin)["devices"].items() if "iOS-27" in r for d in l if d["name"].startswith("iPhone")]
 print(next((d for d in all if d["name"].endswith("Pro")), all[0])["udid"])') || exit 1
 
-if [ "$1" = ligar ]; then xcrun simctl boot "$phone"; exit; fi
 app=$1
 mkdir -p fotos
 
+# Ligar junto com a compilação trava a máquina do GitHub: aqui o que sobrou do Xcode já pode sair da memória.
+pkill -f 'XCBBuildService|SWBBuildService' 2> /dev/null
 # Ligar leva uns 4 minutos nesta máquina. Desligar no meio faz recomeçar do zero, então o limite é largo.
-hora esperando o simulador
+hora ligando o simulador
 limite 480 xcrun simctl bootstatus "$phone" -b > /dev/null || { echo "::error::O simulador não ligou em 8 minutos"; exit 1; }
 hora instalando
 limite 180 xcrun simctl install "$phone" "$app" || { echo "::error::O app não instalou"; exit 1; }
