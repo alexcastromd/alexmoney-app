@@ -5,33 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  preparar:
-    strategy: { fail-fast: false, matrix: { maquina: [macos-26, xcode-27] } }
-    runs-on: ${{ matrix.maquina }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - name: Compilar
-        run: &compilar |
-          F="SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG"
-          if [ ${{ matrix.maquina }} = macos-26 ]; then sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)"; F="IPHONEOS_DEPLOYMENT_TARGET=26.1"; C="DEBUG FOTOS26"; else C=DEBUG; F="A=1"; fi
-          xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO "$F" SWIFT_ACTIVE_COMPILATION_CONDITIONS="$C" ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO > build.log 2>&1 || { grep error: build.log; exit 1; }
-          pkill -f 'XCBBuildService|SWBBuildService' || true
-      - run: ios/medir.sh preparar
-      - uses: actions/cache/save@v4
-        with: { path: sim.tar.zst, key: "medir-${{ matrix.maquina }}-${{ github.run_id }}" }
-  usar:
-    needs: preparar
-    if: always()
-    strategy: { fail-fast: false, matrix: { maquina: [macos-26, xcode-27] } }
-    runs-on: ${{ matrix.maquina }}
+  medir:
+    strategy: { fail-fast: false, matrix: { modo: [curta, longa, junto] } }
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
-        with: { path: sim.tar.zst, key: "medir-${{ matrix.maquina }}-${{ github.run_id }}" }
-      - name: Compilar
-        run: *compilar
-      - run: ios/medir.sh usar
+      - run: ios/medir.sh ${{ matrix.modo }}
       - uses: actions/upload-artifact@v4
-        with: { name: "medir-${{ matrix.maquina }}", path: "*.png" }
+        with: { name: "medir-${{ matrix.modo }}", path: "*.png" }
