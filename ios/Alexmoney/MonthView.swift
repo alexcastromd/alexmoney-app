@@ -45,6 +45,8 @@ struct MonthView: View {
 
     @ViewBuilder private var firstAccounts: some View {
         Band(level: 0.3) { Text("Primeiro, suas contas").font(.title.weight(.bold)).padding(.vertical, 24) }
+        Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar o guia" : "Montar com o guia").frame(maxWidth: .infinity) }
+            .buttonStyle(.glassProminent).controlSize(.large).padding(.horizontal, 20).padding(.top, 24)
         Card {
             Button { sheet = .newAccount(.cash) } label: { Row(title: "Adicionar conta", detail: "Com o saldo de hoje") { Seal(symbol: "building.columns.fill", color: .potMint) }.cardRow() }
             Button { sheet = .newAccount(.card) } label: { Row(title: "Adicionar cartão", detail: "Com o que já está na fatura") { Seal(symbol: "creditcard.fill", color: .potIndigo) }.cardRow() }

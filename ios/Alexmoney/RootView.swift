@@ -11,6 +11,7 @@ struct RootView: View {
         VStack(spacing: 0) {
             NoticeBar()
             if model.unreadable { UnreadableView() }
+            else if model.guide != nil { GuideView() }
             else if model.budget.isEmpty { WelcomeView() }
             else {
                 TabView(selection: $model.section) {
@@ -41,6 +42,9 @@ struct RootView: View {
         case "pote": sheet = .pot("mer")
         case "distribuir": sheet = .distribute
         case "lancar": sheet = .say
+        case "guia-contas": model.photoGuide(.cash)
+        case "guia-potes": model.photoGuide(.pots)
+        case "guia-distribuir": model.photoGuide(.give)
         default: break
         }
     }
@@ -103,9 +107,10 @@ private struct WelcomeView: View {
                 .padding(.top, 60)
                 Text("Cada real no seu pote").font(.largeTitle.weight(.bold))
                 Text("Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.").foregroundStyle(.secondary)
-                Button { model.begin() } label: { Text("Começar").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
-                Button { picking = true } label: { Text("Trazer minha cópia da versão web").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
+                Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar de onde parei" : "Montar meu orçamento").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
+                Button { picking = true } label: { Text("Importar uma cópia").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
                 Button("Ver com dados fictícios") { model.startDemo() }.frame(minHeight: 44)
+                Button("Começar sem o guia") { model.begin() }.frame(minHeight: 44)
                 Text("Seus dados ficam só neste iPhone. Não guarde senhas nem números de cartão aqui.").font(.footnote).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center).padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)

@@ -4,7 +4,7 @@ Orçamento pessoal por potes, inspirado no YNAB e adaptado ao Brasil: faturas, p
 
 - `app/engine.js`: cálculos. As regras estão em [docs/REGRAS.md](docs/REGRAS.md).
 - `app/import.js`: OFX, CSV, JSON ([formato](docs/IMPORTAR.md)), duplicados e lançamento por texto.
-- `app/guide.js`: guia do começo, que monta o orçamento a partir das respostas (só na web).
+- `app/guide.js`: guia do começo, que monta o orçamento a partir das respostas.
 - `app/store.js`: gravação e sincronização no banco da página publicada no Claude.
 - `app/app.js`, `app/style.css`: telas. `app/icons.js`: ícones e cores. `app/fonts/`: Gabarito e Figtree (licença OFL). `app/seed.js`: categorias iniciais e demonstração.
 
@@ -22,6 +22,6 @@ Versão nativa em SwiftUI, para iOS 27. Abra `ios/Alexmoney.xcodeproj` no Xcode 
 
 - `ios/AlexmoneyCore/`: os mesmos cálculos e importação, em Swift, com os mesmos testes. Uma regra nova precisa entrar aqui e em `app/engine.js`.
 - `ios/Alexmoney/`: telas. `AppModel.swift` guarda o orçamento em um arquivo no aparelho; não há sincronização com a versão web.
-- Para trazer os dados da web: lá, "Exportar tudo"; no app, "Trazer minha cópia da versão web". O caminho inverso também funciona, mas o que foi apagado no app não some da web.
+- Para trazer os dados da web: lá, "Exportar tudo"; no app, "Importar uma cópia" na tela inicial ou "Restaurar cópia" em Contas. O caminho inverso também funciona, mas o que foi apagado no app não some da web.
 
 O GitHub Actions (`.github/workflows/ios.yml`) testa o núcleo e compila o app só quando pedido, pelo botão "Run workflow" na aba Actions. O arquivo gerado não tem assinatura: para instalar no iPhone é preciso assinar com uma conta da Apple.

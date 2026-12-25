@@ -22,6 +22,11 @@ final class AppModel {
     var logFilter = LogFilter.all
     var month: String { didSet { if month != oldValue { recalc() } } }
     private var previous: Budget?
+    /// Respostas do guia do começo, enquanto ele está aberto.
+    var guide: Guide?
+    private(set) var guidePlan: Guide.Preview?
+    private(set) var hasDraft = false
+    private var finished: Guide?                      // para o "Desfazer" devolver o rascunho
 
     enum LogFilter: Hashable { case all, noPot, account(String) }
 
@@ -53,7 +58,7 @@ final class AppModel {
         var b = budget
         try edit(&b)
         Engine.postDue(&b, today: today)
-        previous = budget
+        previous = budget; finished = nil
         budget = b
         recalc(); save()
         toast = message.map { Toast(text: $0, canUndo: true) }
@@ -63,6 +68,7 @@ final class AppModel {
         guard let p = previous else { return }
         budget = p; previous = nil; toast = nil
         recalc(); save()
+        if let g = finished { saveDraft(g); finished = nil }
     }
 
     /// O dia virou com o app aberto: as datas andam e os agendados entram.
@@ -72,6 +78,7 @@ final class AppModel {
         let followed = month == now
         today = d
         if followed { month = now }
+        if var g = guide { g.resume(today: d); guide = g }
         if !unreadable && !budget.isEmpty { change { _ in } } else { recalc() }
     }
 
@@ -89,6 +96,7 @@ final class AppModel {
         if FileManager.default.fileExists(atPath: Self.file.path) {
             do { budget = try Backup.load(Data(contentsOf: Self.file)) } catch { unreadable = true }
         }
+        hasDraft = FileManager.default.fileExists(atPath: Self.draft.path)
         if budget.isEmpty { recalc() } else { change { _ in } }
         previous = nil
     }
@@ -113,7 +121,53 @@ final class AppModel {
         change("Cópia restaurada") { copy.apply(to: &$0) }
     }
 
+    // ---------- guia do começo ----------
+    private static let draft = URL.applicationSupportDirectory.appending(path: "alexmoney-guia.json")
+    var guideBase: Budget { isDemo || budget.isEmpty ? Seed.starter() : budget }
+
+    func openGuide() {
+        var g = (try? Data(contentsOf: Self.draft)).flatMap { try? JSONDecoder().decode(Guide.self, from: $0) } ?? Guide(today: today)
+        g.resume(today: today)
+        guide = g
+        go(to: g.step)
+    }
+    func guideNext() { if let g = guide, let s = Guide.Step(rawValue: g.step.rawValue + 1) { go(to: s) } }
+    func guideBack() {
+        guard let g = guide else { return }
+        if let s = Guide.Step(rawValue: g.step.rawValue - 1) { go(to: s) } else { saveDraft(g); guide = nil }
+    }
+    private func go(to step: Guide.Step) {
+        guard var g = guide else { return }
+        g.step = step
+        if step == .give {
+            let p = g.preview(on: guideBase, today: today)
+            guidePlan = p
+            g.give = p.rows.reduce(into: [:]) { $0[$1.id] = $1.plan }
+        }
+        guide = g
+        saveDraft(g)
+    }
+    func finishGuide() {
+        guard let g = guide, !isDemo else { return }
+        let base = guideBase
+        change("Orçamento montado") { $0 = g.finish(on: base, today: today) }
+        finished = g; guide = nil; guidePlan = nil; hasDraft = false; month = now; section = .month
+        try? FileManager.default.removeItem(at: Self.draft)
+    }
+    /// O rascunho fica em outro arquivo: o orçamento só muda ao concluir.
+    private func saveDraft(_ g: Guide) {
+        if isDemo { return }
+        do {
+            try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+            try JSONEncoder().encode(g).write(to: Self.draft, options: [.atomic, .completeFileProtectionUnlessOpen])
+            hasDraft = true
+        } catch { hasDraft = false }
+    }
+    #if DEBUG
+    func photoGuide(_ step: Guide.Step) { guide = .sample(today: today, step: step); go(to: step) }
+    #endif
+
     func begin() { change { $0 = Seed.starter() } }
-    func startDemo() { isDemo = true; previous = nil; budget = Seed.demo(today: today); month = now; section = .month; change { _ in } }
-    func leaveDemo() { toast = nil; month = now; section = .month; load() }
+    func startDemo() { guide = nil; isDemo = true; previous = nil; budget = Seed.demo(today: today); month = now; section = .month; change { _ in } }
+    func leaveDemo() { guide = nil; toast = nil; month = now; section = .month; load() }
 }
