@@ -1,55 +1,51 @@
 name: Fotos
-# Só as fotos das telas do iPhone, com dados fictícios. Usa o Xcode 26, que tem mais máquinas livres; o app de verdade é feito no 27.
-# FOTOS26 troca o pouco que só existe no iOS 27. Roda quando o dono pede, pelo botão "Run workflow".
-# O workflow iOS usa este mesmo arquivo.
+# TEMPORÁRIO: medição de tempo do simulador.
 on:
   workflow_dispatch:
-    inputs:
-      telas:
-        description: 'Só estas telas, separadas por espaço (ex.: mes pote-escuro). Vazio: todas'
-        required: false
-        type: string
-  workflow_call:
 permissions:
   contents: read
-concurrency:
-  group: fotos-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  fotos:
-    name: Fotos das telas
-    runs-on: macos-26
+  medir:
+    strategy:
+      fail-fast: false
+      matrix:
+        maquina: [macos-26, xcode-27]
+    runs-on: ${{ matrix.maquina }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Conferir os nomes das telas
-        env:
-          TELAS: ${{ inputs.telas }}
-        run: ios/fotos.sh --conferir
-      - name: Desligar a busca do Mac, que disputa a máquina com o simulador
-        run: sudo mdutil -a -i off || true
-      - name: Compilar para o simulador
-        timeout-minutes: 5
+      - name: Medir
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)"
-          xcodebuild -version
-          xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=26.1 SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG FOTOS26' ARCHS="$(uname -m)" COMPILER_INDEX_STORE_ENABLE=NO > build.log 2>&1 || { grep -E 'error:' build.log | sort -u; tail -20 build.log; exit 1; }
-      - name: Fotografar as telas
-        timeout-minutes: 22
-        env:
-          TELAS: ${{ inputs.telas }}
-        run: ios/fotos.sh build/Build/Products/Debug-iphonesimulator/Alexmoney.app
-      - name: Juntar tudo em uma imagem
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pillow
-          "$RUNNER_TEMP/py/bin/python" ios/folha.py fotos fotos/todas.jpg $(ios/fotos.sh --lista)
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: fotos
-          path: fotos
-          retention-days: 14
+          [ ${{ matrix.maquina }} = macos-26 ] && sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)"
+          sudo mdutil -a -i off > /dev/null 2>&1 || true
+          h() { echo "@@ $(date +%T) carga $(sysctl -n vm.loadavg) | $*"; }
+          sysctl -n hw.ncpu hw.memsize; sw_vers -buildVersion; xcodebuild -version
+          D=/Library/Developer/CoreSimulator/Caches; sudo du -sh $D/* $D/dyld/*/* 2>/dev/null || true
+          xcrun simctl help runtime 2>&1 | head -30; xcrun simctl runtime dyld_shared_cache 2>&1 | head -20 || true
+          xcrun simctl list runtimes; df -h / | tail -1
+          h compilar
+          F=""; [ ${{ matrix.maquina }} = macos-26 ] && F="IPHONEOS_DEPLOYMENT_TARGET=26.1"
+          C="DEBUG"; [ -n "$F" ] && C="DEBUG FOTOS26"
+          xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug -showBuildTimingSummary -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO $F SWIFT_ACTIVE_COMPILATION_CONDITIONS="$C" ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO > build.log 2>&1 || { grep error: build.log; exit 1; }
+          sed -n '/Build Timing/,$p' build.log | head -30
+          pkill -f 'XCBBuildService|SWBBuildService' || true
+          RT=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print(sorted([r for r in json.load(sys.stdin)["runtimes"] if r["platform"]=="iOS" and r["isAvailable"]], key=lambda r:[int(x) for x in r["version"].split(".")])[-1]["identifier"])')
+          S="$HOME/simulador"; mkdir -p "$S"; s() { xcrun simctl --set "$S" "$@"; }
+          U=$(s create Fotos "iPhone 17 Pro" "$RT"); echo "$RT $U"
+          A=build/Build/Products/Debug-iphonesimulator/Alexmoney.app; ID=com.alexcastromd.alexmoney
+          h "ligar 1"; s bootstatus "$U" -b | tail -5; h "ligou 1"
+          s install "$U" $A; h "instalou 1"
+          s launch "$U" $ID -fotos mes; h "abriu 1"; P=$(s get_app_container "$U" $ID data)/Documents/pronto
+          for i in $(seq 900); do [ -s "$P" ] && break; sleep .2; done; h "tela 1"
+          ps -Aro pcpu,rss,comm | head -14 | cut -c1-230
+          s shutdown "$U"; h "desligou"; du -sh "$S"; sudo du -sh $D/* $D/dyld/*/* 2>/dev/null || true
+          sudo ls -laR $D/dyld | head -30 || true
+          rm -f "$P"
+          h "ligar 2"; s bootstatus "$U" -b | tail -3; h "ligou 2"
+          s install "$U" $A; h "instalou 2"
+          P=$(s get_app_container "$U" $ID data)/Documents/pronto; rm -f "$P"
+          s launch "$U" $ID -fotos mes; h "abriu 2"
+          for i in $(seq 900); do [ -s "$P" ] && break; sleep .2; done; h "tela 2"
+          s io "$U" screenshot x.png; h "foto"
+          s shutdown "$U"
+          h zip; tar -C "$HOME" -cf - simulador | zstd -T0 -3 | wc -c; h "zip fim"
