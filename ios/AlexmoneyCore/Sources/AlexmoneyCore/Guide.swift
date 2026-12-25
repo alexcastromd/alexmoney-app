@@ -54,6 +54,8 @@ public struct Guide: Codable, Equatable, Sendable {
 
     public var filledCash: [Cash] { cash.filter { !$0.isBlank } }
     public var filledCards: [Card] { cards.filter { !$0.isBlank } }
+    public var filledIncome: [Income] { income.filter { !$0.isBlank } }
+    public var filledLoans: [Debt] { loans.filter { !$0.isBlank } }
     public var given: Int { give.values.reduce(0, +) }
 
     /// Outro dia: os saldos precisam ser revistos.
@@ -65,6 +67,14 @@ public struct Guide: Codable, Equatable, Sendable {
 
     /// Potes que têm dinheiro por regra própria não entram na pergunta "quanto por mês".
     public static func askable(_ b: Budget) -> [Pot] { b.catList.filter { !$0.hidden && !["jur", "par", b.settings.taxCat].contains($0.id) } }
+
+    /// Quanto a pessoa planeja gastar por mês, com as parcelas dos empréstimos, e quanto entra, já sem o imposto da PJ.
+    public func monthly(on b: Budget) -> (plan: Int, income: Int) {
+        let asked = Set(Self.askable(b).map(\.id))
+        let plan = pots.reduce(0) { $0 + (asked.contains($1.key) ? $1.value.v : 0) } + extra.reduce(0) { $0 + $1.answer.v } + loans.reduce(0) { $0 + $1.parcel }
+        return (plan, income.reduce(0) { $0 + $1.v - tax(of: $1, on: b) })
+    }
+    private func tax(of r: Income, on b: Budget) -> Int { r.company && b.settings.taxCat != nil ? Int((Double(r.v) * b.settings.taxPct / 100).rounded()) : 0 }
 
     /// O que falta corrigir na etapa.
     public func problem(_ at: Step? = nil) -> String? {
@@ -121,7 +131,7 @@ public struct Guide: Codable, Equatable, Sendable {
         }
         for r in income where !r.isBlank {
             let d = r.day ?? 1, here = Dates.dayIn(m, d), known = filledCash.contains { $0.id == r.acc }
-            let tax = r.company && b.settings.taxCat != nil ? Int((Double(r.v) * b.settings.taxPct / 100).rounded()) : 0
+            let tax = tax(of: r, on: b)
             let tx = Tx(kind: .income, acc: known ? r.acc : filledCash.first?.id ?? "", v: r.v, desc: r.desc.isBlank ? "Renda" : r.desc.trimmed, tax: tax, taxCat: tax > 0 ? b.settings.taxCat : nil)
             b.recs[r.id] = Recurring(id: r.id, tx: tx, freq: .month, day: d, next: here > today ? here : Dates.dayIn(Dates.add(m, 1), d))
         }

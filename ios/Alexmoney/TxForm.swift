@@ -89,6 +89,7 @@ private struct TxEditor: View {
     @State private var pickedDate = false
     @State private var pickedParcels = false
     @State private var cardBefore: String?            // cartão a devolver quando volta de Renda para Gasto
+    @State private var choosing: Choice?
     @FocusState private var typing: Bool
     @FocusState private var naming: Bool
 
@@ -105,6 +106,8 @@ private struct TxEditor: View {
         self.negative = initial.v < 0
         self.pickedPot = initial.cat != nil
     }
+
+    private enum Choice: Hashable { case pot, account, from, to }
 
     private var fixed: Bool { initial.kind == .start || initial.kind == .adjust }
     private var card: Account? { model.budget.accounts[t.acc].flatMap { $0.isCard ? $0 : nil } }
@@ -160,6 +163,7 @@ private struct TxEditor: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .bandBar(move.colors.0)
+            .navigationDestination(item: $choosing) { chooser($0) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .close) { if dirty { asking = true } else { dismiss() } }
@@ -176,6 +180,7 @@ private struct TxEditor: View {
         .onAppear { if smart { typing = true } }
         .onChange(of: result) { error = nil }
         .onChange(of: amount) { if pj { suggestTax() } }
+        .onChange(of: result.n) { _, n in if n > 1 { freq = nil } }
         .onChange(of: pj) { _, on in if on { suggestTax() } }
         .onChange(of: t.acc) { if !fixed { t.inv = nil } }
         .onChange(of: t.date) { if !fixed { t.inv = nil } }
@@ -244,19 +249,17 @@ private struct TxEditor: View {
             if smart && move == .expense && (naming || t.desc.isEmpty) && !past.isEmpty { suggestions }
             if t.isPurchase && t.split == nil { potRow }
             if t.kind == .transfer {
-                accountRow("Sai de", cash, $t.acc)
-                accountRow(move == .payment ? "Cartão" : "Vai para", accounts.filter { $0.isCard == (move == .payment) && $0.id != t.acc }, Binding { t.to ?? "" } set: { t.to = $0 })
+                accountRow("Sai de", t.acc, .from)
+                accountRow(move == .payment ? "Cartão" : "Vai para", t.to ?? "", .to)
             } else {
-                accountRow(t.kind == .income ? "Entrou em" : "Conta ou cartão", t.kind == .income ? cash : accounts, Binding { t.acc } set: { t.acc = $0; pickedAccount = true; cardBefore = nil })
+                accountRow(t.kind == .income ? "Entrou em" : "Conta ou cartão", t.acc, .account)
             }
             dateRow
         }
     }
 
     private var potRow: some View {
-        NavigationLink {
-            PotChooser(month: Dates.month(t.date), selection: Binding { t.cat } set: { t.cat = $0; pickedPot = true })
-        } label: {
+        Button { open(.pot) } label: {
             FieldRow(title: "Pote") {
                 if let c = t.cat { Seal(symbol: model.symbol(c), color: model.color(c)) } else { FieldIcon(symbol: "tray") }
             } content: {
@@ -266,9 +269,20 @@ private struct TxEditor: View {
         .buttonStyle(.plain)
     }
 
-    private func accountRow(_ title: String, _ list: [Account], _ selection: Binding<String>) -> some View {
-        let a = model.budget.accounts[selection.wrappedValue]
-        return NavigationLink { AccountChooser(title: title, accounts: list, selection: selection) } label: {
+    /// Fecha o teclado antes de sair: se ele voltasse junto com a tela, cobriria o Salvar.
+    private func open(_ c: Choice) { typing = false; naming = false; choosing = c }
+    @ViewBuilder private func chooser(_ c: Choice) -> some View {
+        switch c {
+        case .pot: PotChooser(month: Dates.month(t.date), selection: Binding { t.cat } set: { t.cat = $0; pickedPot = true })
+        case .from: AccountChooser(title: "Sai de", accounts: cash, selection: $t.acc)
+        case .to: AccountChooser(title: move == .payment ? "Cartão" : "Vai para", accounts: accounts.filter { $0.isCard == (move == .payment) && $0.id != t.acc }, selection: Binding { t.to ?? "" } set: { t.to = $0 })
+        case .account: AccountChooser(title: t.kind == .income ? "Entrou em" : "Conta ou cartão", accounts: t.kind == .income ? cash : accounts, selection: Binding { t.acc } set: { t.acc = $0; pickedAccount = true; cardBefore = nil })
+        }
+    }
+
+    private func accountRow(_ title: String, _ id: String, _ choice: Choice) -> some View {
+        let a = model.budget.accounts[id]
+        return Button { open(choice) } label: {
             FieldRow(title: title) {
                 if let a { AccountIcon(account: a) } else { FieldIcon(symbol: "building.columns") }
             } content: { Text(a?.name ?? "Escolher").foregroundStyle(a == nil ? Color.soft : Color.primary).lineLimit(1) } trailing: { Chevron() }
@@ -329,7 +343,7 @@ private struct TxEditor: View {
 
     private var canSplit: Bool { t.kind == .expense && t.split == nil && rec == nil }
     private var canTax: Bool { t.kind == .income && model.budget.settings.taxCat != nil }
-    private var canRepeat: Bool { t.kind != .refund && t.split == nil && (isNew || rec != nil) }
+    private var canRepeat: Bool { t.kind != .refund && t.split == nil && result.n == 1 && (isNew || rec != nil) }
 
     @ViewBuilder private var extras: some View {
         if canSplit || canTax || canRepeat {

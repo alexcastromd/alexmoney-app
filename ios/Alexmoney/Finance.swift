@@ -180,49 +180,89 @@ struct AccountIcon: View {
     }
 }
 
-/// Bancos mais comuns no Brasil, todos à vista. Quem usa decide o que um toque faz.
+/// Bancos mais comuns no Brasil, todos à vista.
 struct BankPicker: View {
     var card: Bool
-    var chosen: Set<String>
+    /// O que está escolhido agora, nos formulários de uma conta só.
+    var chosen = ""
+    /// Contas e cartões que já existem: o nome não pode repetir.
+    var taken: Set<String>
+    /// Bancos que a pessoa já usa vêm antes.
+    var first: Set<String> = []
     var pick: (String) -> Void
-    @State private var asking = false
-    @State private var typed = ""
 
     static let shared = ["Nubank", "Itaú", "Bradesco", "Caixa", "Banco do Brasil", "Santander", "Inter", "C6", "Mercado Pago", "PicPay", "Sicoob", "Sicredi"]
     static func names(card: Bool) -> [String] { shared + (card ? ["XP"] : ["PagBank", wallet]) }
     static let wallet = "Carteira"
     /// O nome da conta diz que é conta, para não se confundir com o cartão do mesmo banco.
-    static func title(_ bank: String, card: Bool) -> String { card || bank == wallet ? bank : "\(bank) conta" }
+    static func title(_ bank: String, card: Bool) -> String {
+        let q = Importer.plain(bank)
+        return card || ["carteira", "dinheiro", "poupanca", "cofre", "conta"].contains { q.contains($0) } ? bank : "\(bank) conta"
+    }
     /// "Nubank conta" vira "Nubank" onde a tela já diz que são contas.
     static func short(_ name: String) -> String { name.hasSuffix(" conta") ? String(name.dropLast(6)) : name }
-    /// Os que a pessoa escreveu em "Outro".
-    private var others: [String] { let known = Set(Self.names(card: card).map { Self.title($0, card: card) }); return chosen.filter { !$0.isEmpty && !known.contains($0) }.sorted() }
+    static func same(_ a: String, _ b: String) -> Bool { Importer.plain(a) == Importer.plain(b) }
 
     var body: some View {
-        Flow(spacing: 8) {
-            ForEach(Self.names(card: card), id: \.self) { bank in
-                let name = Self.title(bank, card: card)
-                chip(bank, on: chosen.contains(name)) { Circle().fill(bank == Self.wallet ? Color.potGreen : CardColor.of(bank).0).frame(width: 12, height: 12) } action: { pick(name) }
+        let all = Self.names(card: card)
+        NamePicker(items: (all.filter { first.contains($0) } + all.filter { !first.contains($0) }).map { .init(id: Self.title($0, card: card), title: $0, color: $0 == Self.wallet ? .potGreen : CardColor.of($0).0) },
+                   chosen: chosen, taken: taken, prompt: card ? "Nome do cartão" : "Nome do banco", full: { Self.title($0, card: card) }, pick: pick)
+    }
+}
+
+/// Nomes prontos para tocar. "Outro" abre um campo ali mesmo, sem trocar de tela.
+struct NamePicker: View {
+    struct Item: Identifiable { var id: String; var title: String; var color: Color? }
+    var items: [Item]
+    var chosen = ""
+    var taken: Set<String> = []
+    var other = "Outro"
+    var prompt = "Nome"
+    var full: (String) -> String = { $0 }
+    var pick: (String) -> Void
+    @State private var asking = false
+    @State private var typed = ""
+    @FocusState private var writing: Bool
+
+    private var name: String { let t = typed.trimmingCharacters(in: .whitespaces); return t.isEmpty ? "" : full(t) }
+    private func used(_ name: String) -> Bool { taken.contains { BankPicker.same($0, name) } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Flow(spacing: 8) {
+                ForEach(items) { item in
+                    chip(item.title, on: item.id == chosen, color: item.color, symbol: used(item.id) ? "checkmark" : nil) {
+                        if used(item.id) { ask("\(item.title) \(item.title == BankPicker.wallet ? "2" : "PJ")") } else { asking = false; pick(item.id) }
+                    }
+                }
+                if !chosen.isEmpty && !items.contains(where: { $0.id == chosen }) { chip(BankPicker.short(chosen), on: true) { ask(BankPicker.short(chosen)) } }
+                chip(other, on: false, symbol: "plus") { ask("") }
             }
-            ForEach(others, id: \.self) { name in chip(Self.short(name), on: true) { EmptyView() } action: { pick(name) } }
-            chip("Outro", on: false) { Image(systemName: "plus").font(.footnote.weight(.bold)) } action: { typed = ""; asking = true }
-        }
-        .alert(card ? "Qual é o cartão?" : "Qual é a conta?", isPresented: $asking) {
-            TextField("Nome do banco", text: $typed).textInputAutocapitalization(.words)
-            Button("Cancelar", role: .cancel) {}
-            Button("Adicionar") {
-                let name = typed.trimmingCharacters(in: .whitespaces)
-                if !name.isEmpty && !chosen.contains(name) { pick(name) }
+            if asking {
+                HStack(spacing: 12) {
+                    TextField(prompt, text: $typed).textInputAutocapitalization(.words).submitLabel(.done).focused($writing).onSubmit(add).onAppear { writing = true }
+                        .padding(.horizontal, 14).frame(minHeight: 44).background(Color.act.opacity(0.1), in: .rect(cornerRadius: 12))
+                    Button("Usar", action: add).buttonStyle(.borderless).font(.headline).disabled(name.isEmpty || used(name)).frame(minHeight: 44)
+                }
+                if used(name) { Hint("Você já tem \(name). Dê outro nome.", alert: true).font(.footnote) }
+                else if items.contains(where: { used($0.id) && typed.hasPrefix($0.title) }) { Text("Você já tem esse banco. Como quer chamar esta outra?").font(.footnote).foregroundStyle(Color.soft) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
         .sensoryFeedback(.selection, trigger: chosen)
     }
 
-    private func chip(_ title: String, on: Bool, @ViewBuilder mark: () -> some View, action: @escaping () -> Void) -> some View {
+    private func ask(_ text: String) { typed = text; withAnimation { asking = true }; writing = true }
+    private func add() {
+        let name = name
+        if name.isEmpty || used(name) { return }
+        writing = false; asking = false
+        pick(name)
+    }
+    private func chip(_ title: String, on: Bool, color: Color? = nil, symbol: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if on { Image(systemName: "checkmark").font(.footnote.weight(.bold)) } else { mark() }
+                if on || symbol != nil { Image(systemName: on ? "checkmark" : symbol ?? "").font(.footnote.weight(.bold)) } else if let color { Circle().fill(color).frame(width: 12, height: 12) }
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
             }
             .padding(.horizontal, 14).frame(minHeight: 44)
@@ -341,16 +381,38 @@ struct Chevron: View {
     var body: some View { Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft).accessibilityHidden(true) }
 }
 
-/// Dia do mês escolhido em uma lista: não dá para errar o número.
+/// Dia do mês em uma grade que abre na própria linha: todos os dias à vista.
 struct DayField: View {
     var title: String
     var symbol: String?
     @Binding var value: Int?
+    var missing = false
+    @State private var open = false
     var body: some View {
-        Picker(selection: $value) {
-            Text("Escolha").tag(Int?.none)
-            ForEach(1...31, id: \.self) { Text("Dia \($0)").tag(Int?.some($0)) }
-        } label: { FieldLabel(title: title, symbol: symbol) }
+        VStack(spacing: 10) {
+            Button { hideKeyboard(); withAnimation { open.toggle() } } label: {
+                HStack {
+                    FieldLabel(title: title, symbol: symbol).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(value.map { "Dia \($0)" } ?? "Escolha").foregroundStyle(missing && value == nil ? Color.miss : value == nil ? Color.soft : Color.brand)
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.soft).rotationEffect(.degrees(open ? 180 : 0)).accessibilityHidden(true)
+                }
+                .frame(minHeight: 32).contentShape(.rect)
+            }
+            .buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value.map { "Dia \($0)" } ?? "Não escolhido").accessibilityAddTraits(.isButton)
+            if open {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                    ForEach(1...31, id: \.self) { d in
+                        let on = d == value
+                        Button { value = d; withAnimation { open = false } } label: {
+                            Text("\(d)").font(.body.weight(on ? .bold : .regular)).monospacedDigit().frame(maxWidth: .infinity, minHeight: 44)
+                                .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.08), in: .rect(cornerRadius: 10)).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Dia \(d)").accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: value)
     }
 }
 

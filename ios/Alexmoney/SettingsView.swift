@@ -21,6 +21,8 @@ enum Theme: String, CaseIterable {
 }
 
 struct SettingsView: View {
+    /// Aparência da tela de trás. Uma janela não volta sozinha do escuro quando recebe "nenhuma".
+    var behind: ColorScheme
     @Environment(AppModel.self) private var model
     @AppStorage(Theme.key) private var theme = Theme.auto
     @Environment(\.dismiss) private var dismiss
@@ -37,7 +39,7 @@ struct SettingsView: View {
         NavigationStack { list }
             .overlay(alignment: .bottom) { ToastView(inset: 24) }
             .presentationDragIndicator(.visible)
-            .preferredColorScheme(theme.scheme)
+            .preferredColorScheme(theme.scheme ?? behind)
     }
 
     private var list: some View {
@@ -53,7 +55,7 @@ struct SettingsView: View {
         .fileExporter(isPresented: $exporting, document: copy, contentType: .json, defaultFilename: "alexmoney-\(model.today)") { result in
             switch result {
             case .success: model.toast = .init(text: "Cópia salva")
-            case .failure: model.toast = .init(text: "A cópia não foi salva")
+            case .failure: model.toast = .init(text: "A cópia não foi salva", failed: true)
             }
         }
     }

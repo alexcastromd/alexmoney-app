@@ -294,16 +294,27 @@ struct AmountField: View {
     var title: String
     var symbol: String?
     @Binding var value: Int
-    var body: some View { FieldLine(title: title, symbol: symbol) { MoneyInput(title: title, value: $value) } }
+    var focus: FieldFocus?
+    var body: some View { FieldLine(title: title, symbol: symbol) { MoneyInput(title: title, value: $value, focus: focus) } }
 }
+
+/// Para uma tela poder abrir o teclado em um campo certo.
+struct FieldFocus { var state: FocusState<String?>.Binding; var id: String }
+
+/// Fecha o teclado, qualquer que seja o campo aberto.
+@MainActor func hideKeyboard() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
 
 /// Só o campo do valor, para linhas que já têm o próprio nome.
 struct MoneyInput: View {
     var title: String
     @Binding var value: Int
+    var focus: FieldFocus?
     @State private var text = ""
 
     var body: some View {
+        if let focus { field.focused(focus.state, equals: focus.id) } else { field }
+    }
+    private var field: some View {
         TextField("0,00", text: $text).keyboardType(.decimalPad).monospacedDigit().accessibilityLabel(title)
             .onAppear { text = value == 0 ? "" : plainNum(value) }
             .onChange(of: text) { _, new in value = Importer.money(new) ?? 0 }

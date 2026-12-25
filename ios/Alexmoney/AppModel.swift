@@ -5,7 +5,7 @@ import Observation
 /// Estado do app: o orçamento, o que é calculado a partir dele e a gravação em disco.
 @MainActor @Observable
 final class AppModel {
-    struct Toast: Equatable { var id = UUID(); var text: String; var canUndo = false }
+    struct Toast: Equatable { var id = UUID(); var text: String; var canUndo = false; var failed = false }
     enum Section: Hashable { case month, log, accounts, analysis }
 
     private(set) var budget = Budget()
@@ -142,7 +142,7 @@ final class AppModel {
             try backup().write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])
             hasPrevious = true
             for f in [Self.file, Self.draft] where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
-        } catch { toast = Toast(text: "Não consegui apagar. Tente de novo."); return }
+        } catch { toast = Toast(text: "Não consegui apagar. Tente de novo.", failed: true); return }
         previous = budget; finished = nil; budget = Budget(); saveError = nil
         logFilter = .all; showingSettings = false; section = .month; month = now
         recalc()
@@ -160,7 +160,7 @@ final class AppModel {
             previous = nil; toast = Toast(text: "Orçamento recuperado")      // a volta é por Configurações
             if saveError != nil { return }
             if let current { try current.write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen]) } else { discardPrevious() }
-        } catch { toast = Toast(text: "Não consegui recuperar. Tente de novo.") }
+        } catch { toast = Toast(text: "Não consegui recuperar. Tente de novo.", failed: true) }
     }
     func discardPrevious() {
         try? FileManager.default.removeItem(at: Self.old)

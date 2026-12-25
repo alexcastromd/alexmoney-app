@@ -58,3 +58,11 @@ func guideProblems() throws {
     back.resume(today: "2026-12-25")
     #expect(back.step == .cash && back.day == "2026-12-25")
 }
+
+@Test("guia: compara o planejado com o que entra por mês, já sem o imposto da PJ")
+func guideMonthly() {
+    let m = answers().monthly(on: Seed.starter())
+    #expect(m.plan == 332_000)                                               // aluguel, mercado, cachorro e FIES
+    #expect(m.income == 485_000)
+    #expect(Guide(today: today).monthly(on: Seed.starter()) == (0, 0))
+}

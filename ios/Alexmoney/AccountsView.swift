@@ -168,10 +168,10 @@ private struct AccountFields: View {
                 } else if let old {
                     TotalPanel(title: name.isEmpty ? "Sua conta" : name, value: Engine.accountBalance(model.budget, old.id), note: "Saldo atual", color: colors.1, water: colors.0)
                 } else {
-                    AmountPanel(title: name.isEmpty ? "Saldo da conta" : "Saldo em \(BankPicker.short(name))", value: $balance, note: from == model.today ? "O que aparece no banco agora" : "No começo de \(dayShort(from))", color: colors.1, water: colors.0)
+                    AmountPanel(title: name.isEmpty ? "Saldo da conta" : "Saldo em \(BankPicker.short(name))", value: $balance, note: from == model.today ? (name == BankPicker.wallet ? "Quanto você tem em dinheiro agora" : "O que aparece no banco agora") : "No começo de \(dayShort(from))", color: colors.1, water: colors.0)
                 }
             }
-            if old == nil { Section { BankPicker(card: isCard, chosen: [name]) { name = $0 } } header: { Text("Qual banco?") } }
+            if old == nil { Section { BankPicker(card: isCard, chosen: name, taken: Set(model.budget.accounts.values.map(\.name))) { name = $0 } } header: { Text("Qual banco?") } }
             if old != nil || isCard {
                 Section {
                     if old != nil { TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: isCard ? "Nubank" : "Nubank conta") }
@@ -188,7 +188,7 @@ private struct AccountFields: View {
                         AmountField(title: "Fatura aberta até agora", symbol: "doc.text", value: $open)
                     } else {
                         DateRow(title: "Começar em", symbol: "calendar", date: $from)
-                        Toggle("Está no cheque especial", isOn: $negative)
+                        if name != BankPicker.wallet { Toggle("Está no cheque especial", isOn: $negative) }
                     }
                 } footer: {
                     Text(isCard ? "Informe só o total e as compras anteriores a hoje não entram de novo ao importar. Se quiser ver compra por compra, deixe os dois em branco e importe as faturas. Lançando à mão uma compra parcelada em andamento, não inclua a parcela dela aqui."
@@ -204,6 +204,7 @@ private struct AccountFields: View {
     private func save() throws {
         let name = name.trimmingCharacters(in: .whitespaces), today = model.today
         if name.isEmpty { throw Invalid(old == nil ? "Escolha o banco." : "Dê um nome.") }
+        if name != old?.name && model.budget.accounts.values.contains(where: { $0.id != old?.id && BankPicker.same($0.name, name) }) { throw Invalid("Você já tem \(name). Dê outro nome.") }
         var a = old ?? Account(id: Budget.newId(), name: name, type: type, ord: (model.budget.accountList.last?.ord ?? -1) + 1)
         a.name = name
         if isCard {
@@ -219,7 +220,7 @@ private struct AccountFields: View {
                 let inv = Engine.invoiceOf(a, today)
                 if closed > 0 { b.put(Tx(kind: .start, acc: a.id, v: closed, date: today, desc: "Fatura fechada que já existia", inv: Dates.add(inv, -1))) }
                 if open > 0 { b.put(Tx(kind: .start, acc: a.id, v: open, date: today, desc: "Fatura aberta que já existia", inv: inv)) }
-            } else { b.put(Tx(kind: .start, acc: a.id, v: negative ? -balance : balance, date: from, desc: "Saldo inicial")) }   // mesmo zerado: a data vale para a importação
+            } else { b.put(Tx(kind: .start, acc: a.id, v: negative && a.name != BankPicker.wallet ? -balance : balance, date: from, desc: "Saldo inicial")) }   // mesmo zerado: a data vale para a importação
         }
     }
 

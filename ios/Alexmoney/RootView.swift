@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Theme.key) private var theme = Theme.auto
+    @Environment(\.colorScheme) private var scheme
     @State private var sheet: Sheet?
 
     var body: some View {
@@ -23,14 +24,14 @@ struct RootView: View {
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
                 .tabViewBottomAccessory(isEnabled: !model.activeAccounts.isEmpty) {
-                    Button { sheet = .say } label: { Label("Registrar", systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect) }
-                        .buttonStyle(.plain).foregroundStyle(Color.brand)
+                    Button { sheet = .say } label: { Label("Registrar", systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(Color.onAct).background(Color.act, in: .capsule).contentShape(.capsule) }
+                        .buttonStyle(.plain)
                 }
             }
         }
         .overlay(alignment: .bottom) { ToastView() }
         .sheets($sheet)
-        .sheet(isPresented: $model.showingSettings) { SettingsView() }
+        .sheet(isPresented: $model.showingSettings) { SettingsView(behind: scheme) }
         .preferredColorScheme(theme.scheme)
         #if DEBUG
         .task { await tour() }
@@ -119,6 +120,7 @@ struct ToastView: View {
         ZStack {
             if let t = model.toast {
                 HStack(spacing: 14) {
+                    if t.failed { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.miss).accessibilityHidden(true) }
                     Text(t.text)
                     if t.canUndo { Button { model.undo() } label: { Text("Desfazer").fontWeight(.bold).frame(minHeight: 44).contentShape(.rect) } }
                 }
@@ -134,7 +136,7 @@ struct ToastView: View {
             }
         }
         .animation(.snappy, value: model.toast)
-        .sensoryFeedback(.success, trigger: model.toast) { $1 != nil }
+        .sensoryFeedback(trigger: model.toast) { _, new in new.map { $0.failed ? .error : .success } }
     }
 }
 
