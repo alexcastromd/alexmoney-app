@@ -29,17 +29,23 @@ struct MonthView: View {
                 if model.month != model.now {
                     ToolbarItem(placement: .topBarLeading) { Button("Hoje") { withAnimation { model.month = model.now } } }
                 }
-                ToolbarOverflowMenu {
-                    Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
-                    Button("Importar extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }
-                    Button("Configurações", systemImage: "gearshape") { model.showingSettings = true }
-                }
+                #if FOTOS26
+                ToolbarItem(placement: .topBarTrailing) { Menu("Mais ações", systemImage: "ellipsis") { more } }
+                #else
+                ToolbarOverflowMenu { more }
+                #endif
             }
         }
         .sheets($sheet)
         #if DEBUG
         .onChange(of: PhotoTour.shared.screen, initial: true) { _, name in if PhotoTour.on { path = name == "fatura" ? ["c1"] : [] } }
         #endif
+    }
+
+    @ViewBuilder private var more: some View {
+        Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
+        Button("Importar extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }
+        Button("Configurações", systemImage: "gearshape") { model.showingSettings = true }
     }
 
     @ViewBuilder private var firstAccounts: some View {

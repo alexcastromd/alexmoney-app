@@ -9,7 +9,8 @@ limite() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }   # limite <seg
 hora() { echo "$(date +%T) $*"; }
 phone=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
-all = [d for r, l in json.load(sys.stdin)["devices"].items() if "iOS-27" in r for d in l if d["name"].startswith("iPhone")]
+by = {tuple(map(int, r.split("iOS-")[1].split("-"))): l for r, l in json.load(sys.stdin)["devices"].items() if "iOS-" in r}
+all = [d for v in sorted(by, reverse=True) for d in by[v] if v >= (26, 1) and d["name"].startswith("iPhone")]      # o iOS mais novo da máquina
 print(next((d for d in all if d["name"].endswith("Pro")), all[0])["udid"])') || exit 1
 
 app=$1

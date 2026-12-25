@@ -20,7 +20,7 @@ struct InvoiceView: View {
         .navigationBarTitleDisplayMode(.inline)
         .bandBar(CardColor.of(model.accountName(id)).1)
         .toolbar {
-            ToolbarItem(placement: .topBarPinnedTrailing) {
+            ToolbarItem(placement: .pinned) {
                 Menu("Mais ações", systemImage: "ellipsis") {
                     Button("Parcelei a fatura", systemImage: "square.split.2x1") { sheet = .refinance(id) }
                     Button("Lançar juros", systemImage: "percent") { sheet = .interest(id) }

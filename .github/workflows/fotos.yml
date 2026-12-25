@@ -1,5 +1,6 @@
 name: Fotos
-# Só as fotos das telas do iPhone, com dados fictícios. Roda quando o dono pede, pelo botão "Run workflow".
+# Só as fotos das telas do iPhone, com dados fictícios. Usa o Xcode 26, que tem mais máquinas livres; o app de verdade é feito no 27.
+# FOTOS26 troca o pouco que só existe no iOS 27. Roda quando o dono pede, pelo botão "Run workflow".
 on:
   workflow_dispatch:
 permissions:
@@ -10,16 +11,17 @@ concurrency:
 jobs:
   fotos:
     name: Fotos das telas
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Compilar para o simulador
         timeout-minutes: 5
         run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)"
           xcodebuild -version
           xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO ARCHS="$(uname -m)" COMPILER_INDEX_STORE_ENABLE=NO > build.log 2>&1 || { grep -E 'error:' build.log | sort -u; tail -20 build.log; exit 1; }
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=26.1 SWIFT_ACTIVE_COMPILATION_CONDITIONS='DEBUG FOTOS26' ARCHS="$(uname -m)" COMPILER_INDEX_STORE_ENABLE=NO > build.log 2>&1 || { grep -E 'error:' build.log | sort -u; tail -20 build.log; exit 1; }
       - name: Fotografar as telas
         timeout-minutes: 13
         run: ios/fotos.sh build/Build/Products/Debug-iphonesimulator/Alexmoney.app

@@ -185,6 +185,15 @@ extension View {
     func pageBackground() -> some View { scrollContentBackground(.hidden).background(Color.page) }
 }
 
+extension ToolbarItemPlacement {
+    /// Botão do topo que nunca vai para o menu. As fotos usam o Xcode 26, que ainda não tem esse lugar.
+    #if FOTOS26
+    static var pinned: ToolbarItemPlacement { .topBarTrailing }
+    #else
+    static var pinned: ToolbarItemPlacement { .topBarPinnedTrailing }
+    #endif
+}
+
 struct HeroButton: View {
     var title: String
     var filled = true

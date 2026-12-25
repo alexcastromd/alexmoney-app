@@ -21,7 +21,7 @@ struct LogView: View {
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
             .toolbar {
-                ToolbarItem(placement: .topBarPinnedTrailing) {
+                ToolbarItem(placement: .pinned) {
                     Menu("Filtrar", systemImage: model.logFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
                         Picker("Mostrar", selection: $model.logFilter) {
                             Text("Tudo").tag(AppModel.LogFilter.all)
