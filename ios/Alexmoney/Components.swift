@@ -181,8 +181,8 @@ extension View {
     }
     /// Faixa escura atrás do relógio, nas telas sem barra de navegação.
     func bandStrip() -> some View { overlay(alignment: .top) { Color.band.frame(height: 0).background(Color.band, ignoresSafeAreaEdges: .top) } }
-    /// Fundo claro de petróleo nas listas e formulários.
-    func pageBackground() -> some View { scrollContentBackground(.hidden).background(Color.page) }
+    /// Fundo claro de petróleo e a margem do app nas listas e formulários.
+    func pageBackground() -> some View { contentMargins(.horizontal, side, for: .scrollContent).scrollContentBackground(.hidden).background(Color.page) }
 }
 
 extension ToolbarItemPlacement {

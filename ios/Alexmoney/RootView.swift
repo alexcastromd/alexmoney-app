@@ -56,7 +56,7 @@ struct RootView: View {
         }
     }
     private func show(_ name: String) {
-        if name == "inicio" { return }
+        if name == "inicio" { model.leaveDemo(); return }
         model.startDemo()
         PhotoTour.shared.screen = name
         switch name {
