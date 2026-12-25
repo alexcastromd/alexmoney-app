@@ -1,0 +1,22 @@
+name: Compilar
+# Só confere se o app do iPhone compila. Roda quando o dono pede, pelo botão "Run workflow".
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: compilar-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compilar:
+    name: Compilar para iPhone
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar
+        run: |
+          xcodebuild -version
+          xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E 'error:' build.log | sort -u; tail -20 build.log; exit 1; }
+          echo "Compilou sem erros."
