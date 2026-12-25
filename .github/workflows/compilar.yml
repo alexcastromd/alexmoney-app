@@ -1,5 +1,5 @@
 name: Compilar
-# Só confere se o app do iPhone compila. Roda quando o dono pede, pelo botão "Run workflow".
+# Compila o app do iPhone e gera o IPA sem assinatura, sem testes nem fotos. Roda quando o dono pede, pelo botão "Run workflow".
 on:
   workflow_dispatch:
 permissions:
@@ -17,6 +17,17 @@ jobs:
       - name: Compilar
         run: |
           xcodebuild -version
-          xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Debug \
+          xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E 'error:' build.log | sort -u; tail -20 build.log; exit 1; }
           echo "Compilou sem erros."
+      - name: Montar o IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Alexmoney.app Payload/
+          zip -qry Alexmoney-sem-assinatura.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Alexmoney-ipa
+          path: Alexmoney-sem-assinatura.ipa
+          if-no-files-found: error
+          retention-days: 14
