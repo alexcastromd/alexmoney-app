@@ -5,7 +5,7 @@ import Foundation
 public enum TxKind: String, Codable, Sendable { case expense, income, transfer, refund, start, adjust }
 public enum AccountType: String, Codable, Sendable { case cash, card }
 public enum GoalKind: String, Codable, Sendable { case month, refill, by }
-public enum Frequency: String, Codable, CaseIterable, Sendable { case week, month, year }
+public enum Frequency: String, Codable, CaseIterable, Sendable { case once, week, month, year }
 
 public struct SplitPart: Codable, Equatable, Sendable {
     public var cat: String?
@@ -38,15 +38,21 @@ public struct Tx: Equatable, Identifiable, Sendable {
     public var split: [SplitPart]?
     /// Conferido com o banco.
     public var clr = false
+    /// Observação da pessoa sobre este lançamento.
+    public var note = ""
 
     public init(id: String = "", kind: TxKind = .expense, acc: String = "", to: String? = nil, cat: String? = nil, v: Int = 0, date: String = "", desc: String = "",
-                n: Int = 1, first: Int = 1, inv: String? = nil, ref: String? = nil, tax: Int = 0, taxCat: String? = nil, split: [SplitPart]? = nil, clr: Bool = false) {
+                n: Int = 1, first: Int = 1, inv: String? = nil, ref: String? = nil, tax: Int = 0, taxCat: String? = nil, split: [SplitPart]? = nil, clr: Bool = false, note: String = "") {
         self.id = id; self.kind = kind; self.acc = acc; self.to = to; self.cat = cat; self.v = v; self.date = date; self.desc = desc
-        self.n = n; self.first = first; self.inv = inv; self.ref = ref; self.tax = tax; self.taxCat = taxCat; self.split = split; self.clr = clr
+        self.n = n; self.first = first; self.inv = inv; self.ref = ref; self.tax = tax; self.taxCat = taxCat; self.split = split; self.clr = clr; self.note = note
     }
 
     public var isPurchase: Bool { kind == .expense || kind == .refund }
     public var isSplit: Bool { !(split ?? []).isEmpty }
+    /// As partes de uma compra; sem divisão, uma só.
+    public var parts: [SplitPart] { if let split, !split.isEmpty { split } else { [SplitPart(cat: cat, v: v)] } }
+    /// Gasto ou estorno com alguma parte ainda sem pote.
+    public var lacksPot: Bool { isPurchase && parts.contains { $0.cat == nil || $0.cat == noCategory } }
 }
 
 public struct Account: Equatable, Identifiable, Sendable {
@@ -72,7 +78,9 @@ public struct Goal: Equatable, Sendable {
     public var since: String?
     /// Total a juntar: a meta de todo mês para de pedir quando o pote chega nele.
     public var cap: Int?
-    public init(t: GoalKind, v: Int, by: String? = nil, rep: Int? = nil, since: String? = nil, cap: Int? = nil) { self.t = t; self.v = v; self.by = by; self.rep = rep; self.since = since; self.cap = cap }
+    /// Meta com data que olha o saldo do pote: o que saiu antes da data volta a ser pedido.
+    public var bal: Bool
+    public init(t: GoalKind, v: Int, by: String? = nil, rep: Int? = nil, since: String? = nil, cap: Int? = nil, bal: Bool = false) { self.t = t; self.v = v; self.by = by; self.rep = rep; self.since = since; self.cap = cap; self.bal = bal }
 }
 
 public struct Pot: Equatable, Identifiable, Sendable {
@@ -107,7 +115,7 @@ public struct Loan: Equatable, Identifiable, Sendable {
     }
 }
 
-/// Modelo de um lançamento que se repete.
+/// Modelo de um lançamento que se repete ou que ainda vai entrar uma vez.
 public struct Recurring: Equatable, Identifiable, Sendable {
     public var id = ""
     public var tx: Tx

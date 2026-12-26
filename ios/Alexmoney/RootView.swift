@@ -240,7 +240,7 @@ enum Sheet: Identifiable, Hashable {
     case say, distribute, fix, importFile, taxes
     case importInto(String), transfer(String)
     case cover(String)
-    case tx(String), recurring(String)
+    case tx(String), recurring(String), refund(String)
     case pay(String), interest(String)
     case pot(String), editPot(String?)
     case account(String), newAccount(AccountType)
@@ -264,6 +264,7 @@ struct SheetContent: View {
         case .taxes: TaxSheet()
         case .tx(let id): TxForm(mode: .edit(id))
         case .recurring(let id): TxForm(mode: .recurring(id))
+        case .refund(let id): TxForm(mode: .refund(id))
         case .pay(let c): TxForm(mode: .pay(c))
         case .interest(let c): TxForm(mode: .interest(c))
         case .pot(let k): PotSheet(key: k)

@@ -143,7 +143,8 @@ export function propose(state, accId, rows, flip, today = '9999-12-31') {
     for (const t of txs) {
       if (t.ref && (t.acc === id || t.to === id)) refs.add(t.ref);
       if (t.kind === 'expense' || t.kind === 'refund') {
-        if (t.acc === id) for (const l of expand(t, state.accounts)) known.push({ date: l.date, v: -l.out, n: l.n });
+        if (t.acc === id && t.kind === 'refund') known.push({ date: t.date, v: t.v, n: 1 });   // o banco credita de uma vez
+        else if (t.acc === id) for (const l of expand(t, state.accounts)) known.push({ date: l.date, v: -l.out, n: l.n });
       } else {
         if (t.acc === id) known.push({ date: t.date, v: t.kind === 'transfer' ? -t.v : t.v, n: 1 });
         if (t.to === id) known.push({ date: t.date, v: t.v, n: 1 });

@@ -73,11 +73,19 @@ struct MonthView: View {
             }
             .padding(.horizontal, side)
         }
-        let loose = model.envelope(noCategory).spent
-        if loose != 0 {
+        let hole = model.month >= model.now ? Engine.shortfall(model.calc, model.month) : 0
+        if hole > 0 {
+            Card {
+                Label("Cubra os potes no vermelho: sem isso, faltam \(reais(hole)) em \(monthLong(Dates.add(model.month, 1)))", systemImage: "exclamationmark.triangle.fill")
+                    .fontWeight(.semibold).foregroundStyle(Color.miss).cardRow()
+            }
+            .padding(.top, 12)
+        }
+        let loose = model.budget.tx.values.filter(\.lacksPot).count
+        if loose > 0 {
             Card {
                 Button { model.logFilter = .noPot; model.section = .log } label: {
-                    Label("\(reais(loose)) em gastos sem pote", systemImage: "exclamationmark.triangle.fill")
+                    Label(loose == 1 ? "1 lançamento sem pote" : "\(loose) lançamentos sem pote", systemImage: "exclamationmark.triangle.fill")
                         .fontWeight(.semibold).foregroundStyle(Color.miss).frame(maxWidth: .infinity, alignment: .leading).cardRow()
                 }
                 .buttonStyle(.plain)
@@ -250,6 +258,7 @@ private struct PotRow: View {
         let had = env.carry + env.assigned + env.inflow, use = "Gastou \(num(env.spent)) de \(num(had))"
         if env.avail < 0 { return had > 0 ? use : "Gastou mais que o pote" }
         let n = model.need(pot)
+        if n.used > 0 { return (n.need > 0 ? "Falta \(num(n.need))" : "Meta cumprida") + ", já usou \(num(n.used))" }
         if n.need > 0 { return "Falta \(num(n.need))" + (n.due.map { ", para \(monthShort($0))" } ?? "") }
         if env.spent > 0 { return env.avail > 0 ? use : "Pago" }
         if pot.target == nil { return env.avail > 0 ? "Sem meta" : "Vazio" }

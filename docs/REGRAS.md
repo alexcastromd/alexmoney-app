@@ -24,7 +24,11 @@ Um teste confere essa igualdade em 400 históricos aleatórios, mês a mês.
 
 > livre = livre anterior + rendas + saldos iniciais e ajustes − distribuído − estouros com dinheiro do mês anterior
 
-Distribuir em meses futuros reduz o livre de hoje, salvo se a renda daquele mês já cobrir. Renda só pode ser lançada depois de recebida.
+Distribuir em meses futuros reduz o livre de hoje, salvo se a renda daquele mês já cobrir. Renda só entra depois de recebida.
+
+Se um estouro de agora for deixar o mês seguinte no negativo, a tela do mês avisa quanto falta. O livre de hoje não muda.
+
+O que você lança com data futura fica agendado e só mexe no saldo, no pote e na fatura quando a data chega.
 
 ## 4. Cartão
 
@@ -33,6 +37,7 @@ Cada cartão tem um pote de pagamento.
 - Compra com dinheiro no pote: o valor sai da categoria e vai para a reserva da fatura.
 - Pagar a fatura é transferência, não gasto. Sai da reserva.
 - Estorno volta para a categoria e sai da reserva.
+- Estorno de compra parcelada: o que já caiu volta agora; as parcelas que ainda viriam são anuladas mês a mês. O crédito entra inteiro em uma fatura.
 - Dívida que já existia não tem dinheiro separado; é preciso distribuir para o cartão.
 
 ## 5. Adaptações ao Brasil (não existem no YNAB)
@@ -51,7 +56,7 @@ Cada cartão tem um pote de pagamento.
 - **Guardar mais X todo mês:** falta = X − distribuído no mês.
 - **Guardar X todo mês até juntar T** (reserva): falta = o menor entre X e T − saldo que veio, menos o distribuído. Ao chegar em T, para de pedir; se o dinheiro for usado, volta a pedir. A sugestão de T é 3 ou 6 vezes o gasto de um mês comum.
 - **Completar até X:** falta = X − (saldo que veio + distribuído). Em mês futuro, o saldo que viria não conta, porque ainda pode ser gasto.
-- **Juntar X até uma data:** (X − já juntado no período) ÷ meses que restam, incluindo este. Conta o que foi distribuído, não o saldo, para que pagar uma parte antes não reabra a meta. Se repete todo ano, o período novo começa no mês seguinte ao vencimento e aproveita o saldo que sobrou. Trocar uma data que já passou recomeça a contagem.
+- **Juntar X até uma data:** (X − já juntado no período) ÷ meses que restam, incluindo este. Conta o que foi distribuído, não o saldo, para que pagar uma parte antes não reabra a meta. O pote mostra quanto já saiu; com "Repor o que sair antes da data", a meta passa a olhar o saldo. Se repete todo ano, o período novo começa no mês seguinte ao vencimento e aproveita o saldo que sobrou. Trocar uma data que já passou recomeça a contagem.
 - Se o pote estourou, falta pelo menos o valor do estouro.
 
 **Distribuir** segue esta ordem, sem passar do dinheiro livre:
@@ -68,8 +73,9 @@ Cada cartão tem um pote de pagamento.
 - **Metas e renda:** soma o que as metas pedem no mês e compara com a renda comum, que é o maior valor entre a média dos últimos 3 meses com renda e as rendas agendadas (semanal × 52 ÷ 12, anual ÷ 12). Meta adiada ou com data vencida não conta.
 - **Gasto de um mês comum:** média dos últimos 3 meses com gasto; sem histórico, a soma das metas mensais.
 - **Compra dividida:** cada parte vai para o seu pote e tem as suas parcelas. As partes precisam somar o total.
-- **Agendados:** entram quando a data chega e o app é aberto. O identificador é fixo por data, então dois aparelhos não duplicam. Dia 31 vira o último dia nos meses curtos. Um gasto que ainda vai cair no mês conta no que falta para o pote.
+- **Agendados:** entram quando a data chega e o app é aberto. Podem se repetir ou entrar uma vez só. O identificador é fixo por data, então dois aparelhos não duplicam. Dia 31 vira o último dia nos meses curtos. Um gasto que ainda vai cair no mês conta no que falta para o pote.
 - **Distribuir:** "O que falta" nunca passa do dinheiro livre. As opções por mês passado, gasto ou média podem passar, e a tela avisa.
+- **Sem pote:** o aviso conta os lançamentos de todos os meses, também estornos e partes de compras divididas.
 - **Adiar meta:** a meta não pede dinheiro naquele mês; estouros e agendados continuam pedindo.
 - **Conferência:** o saldo conferido soma só o que foi marcado como visto no banco. Se houver diferença, o app cria um ajuste.
 - **Idade do dinheiro:** média das 10 últimas saídas das contas, usando primeiro o dinheiro que entrou primeiro.

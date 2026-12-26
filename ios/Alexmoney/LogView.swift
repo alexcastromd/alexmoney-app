@@ -98,12 +98,12 @@ struct LogView: View {
         return model.budget.txList.reversed().filter { t in
             switch model.logFilter {
             case .all: break
-            case .noPot: if !(t.isPurchase && (t.isSplit ? t.split!.contains { $0.cat == nil } : t.cat == nil)) { return false }
+            case .noPot: if !t.lacksPot { return false }
             case .account(let id): if t.acc != id && t.to != id { return false }
             }
             if q.isEmpty { return true }
             let pots = ([t.cat] + (t.split ?? []).map(\.cat)).compactMap { $0 }.map(model.potName)
-            return Importer.plain(([t.desc, plainNum(abs(t.v)), num(abs(t.v))] + pots).joined(separator: " ")).contains(q)
+            return Importer.plain(([t.desc, t.note, plainNum(abs(t.v)), num(abs(t.v))] + pots).joined(separator: " ")).contains(q)
         }
     }
 
@@ -140,13 +140,22 @@ struct LogView: View {
         .padding(.top, 16).listPiece()
     }
 
+    private func repeats(_ f: Frequency) -> String {
+        switch f {
+        case .once: "uma vez"
+        case .week: "toda semana"
+        case .month: "todo mês"
+        case .year: "todo ano"
+        }
+    }
+
     @ViewBuilder private var scheduled: some View {
         let list = model.budget.recList
         SmallTitle(title: "Agendados").listPiece()
         Card {
             ForEach(list) { r in
                 Button { sheet = .recurring(r.id) } label: {
-                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + (r.freq == .week ? "toda semana" : r.freq == .month ? "todo mês" : "todo ano")).cardRow()
+                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + repeats(r.freq)).cardRow()
                 }
                 .buttonStyle(.plain)
             }

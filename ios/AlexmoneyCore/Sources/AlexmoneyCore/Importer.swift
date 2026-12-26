@@ -276,7 +276,8 @@ public enum Importer {
         init(_ b: Budget, _ a: Account) {
             for t in b.txList where t.acc == a.id || t.to == a.id {
                 if let r = t.ref { refs.insert(r) }
-                if t.isPurchase {
+                if t.kind == .refund { known.append((Dates.number(t.date), t.v, 1)) }      // o banco credita de uma vez
+                else if t.isPurchase {
                     for l in Engine.expand(t, b.accounts) { known.append((Dates.number(l.date), -l.out, l.n)) }
                 } else { known.append((Dates.number(t.date), Engine.effect(t, on: a.id), 1)) }
                 if t.kind == .start {                       // o que veio antes deste dia já está no valor informado

@@ -181,7 +181,7 @@ test('o dinheiro sempre fecha: 400 históricos aleatórios', () => {
       const cat = ['mer', 'laz', null][r(3)], card = ['nu', 'it'][r(2)], v = 1 + r(60000);
       txs.push([
         () => buy('cc', cat, v, date()), () => buy(card, cat, v, date(), { n: 1 + r(10) }),
-        () => ({ ...buy(card, cat, v, date()), kind: 'refund' }), () => ({ ...buy('cc', cat, v, date()), kind: 'refund' }),
+        () => { const n = 1 + r(10); return { ...buy(card, cat, v, date(), { n, first: 1 + r(n) }), kind: 'refund' }; }, () => ({ ...buy('cc', cat, v, date()), kind: 'refund' }),
         () => pay(card, v, date()), () => ({ kind: 'income', acc: 'cc', date: date(), v, tax: v >> 3, taxCat: 'laz' }),
         () => ({ kind: 'adjust', acc: ['cc', 'nu'][r(2)], date: date(), v: r(2000) - 1000 }),
       ][r(7)]());
@@ -330,4 +330,50 @@ test('guardar todo mês até juntar um total; se usar, volta a pedir', () => {
   assert.deepEqual(need('2026-04'), [20000, 20000]);
   s.assigned['2026-04'] = { res: 20000 };
   assert.deepEqual(need('2026-05'), [0, 0]);
+});
+
+test('data futura: entra uma vez, com parcelas e divisão, e sai da lista', () => {
+  const r = { kind: 'expense', acc: 'nu', cat: null, v: 20000, n: 2, split: [{ cat: 'mer', v: 12000 }, { cat: 'laz', v: 8000 }], freq: 'once', next: '2026-01-20' };
+  const s = mk([start(100000)], {}, {}, { recs: { a: r } });
+  assert.deepEqual(E.dueRecs(s, '2026-01-19'), []);
+  assert.deepEqual(E.upcoming(s, '2026-01', '2026-01-10'), { mer: 6000, laz: 4000 });
+  assert.deepEqual(E.upcoming(s, '2026-02', '2026-01-10'), { mer: 6000, laz: 4000 });
+  const [d] = E.dueRecs(s, '2026-03-01');
+  assert.deepEqual([d.dates.length, d.next], [1, null]);
+});
+
+test('estorno de compra parcelada não mexe no dinheiro livre', () => {
+  const s = mk([start(300000), buy('nu', 'laz', 120000, '2026-01-05', { n: 12 })], { '2026-01': { laz: 10000 }, '2026-02': { laz: 10000 } });
+  s.tx.z = E.refundOf({ ...s.tx.t0001, id: 't0001' }, accounts, '2026-02-05');
+  assert.deepEqual([s.tx.z.v, s.tx.z.n, s.tx.z.first], [120000, 12, 2]);
+  for (const m of ['2026-02', '2026-03', '2026-12']) assert.deepEqual([at(s, m).cats.laz.avail, at(s, m).cats['card:nu'].avail, at(s, m).rta], [20000, 0, 280000], m);
+  const i = E.invoices(s, 'nu', '2026-02-06');
+  assert.equal(i.list.reduce((a, x) => a + x.open, 0) - i.credit, 0);
+  assert.equal(i.list.find((x) => x.total < 0).items.length, 1 + 1);   // a parcela do mês e o crédito inteiro
+  // compra que entrou no app já na parcela 8 de 10: só o que foi lançado volta
+  const t = E.refundOf({ ...buy('nu', null, 100000, '2026-01-10', { n: 10, first: 8, split: [{ cat: 'mer', v: 60000 }, { cat: 'laz', v: 40000 }] }), id: 'x' }, accounts, '2026-02-10');
+  assert.deepEqual([t.v, t.n, t.first, t.split], [30000, 3, 2, [{ cat: 'mer', v: 18000 }, { cat: 'laz', v: 12000 }]]);
+});
+
+test('lançamento sem pote é achado também em compra dividida e em estorno', () => {
+  assert.deepEqual([buy('cc', null, 1), buy('cc', 'mer', 1), { ...buy('cc', null, 1), kind: 'refund' }, buy('cc', null, 2, '', { split: [{ cat: 'mer', v: 1 }, { cat: null, v: 1 }] }), start(1)].map(E.noPot), [true, false, true, true, false]);
+});
+
+test('meta com data: avisa o que saiu e, se pedido, junta de novo', () => {
+  const s = mk([start(1000000), buy('cc', 'laz', 60000, '2026-02-05')], { '2026-01': { laz: 60000 } }), calc = E.compute(s, '2026-06');
+  const need = (bal) => E.targetNeed({ id: 'laz', target: { t: 'by', v: 120000, by: '2026-06', since: '2026-01', bal } }, calc, '2026-03');
+  assert.deepEqual([need(false).need, need(false).used], [15000, 60000]);
+  assert.deepEqual([need(true).need, need(true).used], [30000, 0]);
+});
+
+test('estouro de hoje aparece como falta do mês seguinte', () => {
+  const tx = [start(100000), buy('cc', 'mer', 30000, '2026-01-05')], hole = (a, t = tx) => E.shortfall(E.compute(mk(t, a), '2026-04'), '2026-01');
+  assert.equal(hole({ '2026-02': { laz: 100000 } }), 30000);
+  assert.equal(hole({ '2026-02': { laz: 50000 } }), 0);
+  assert.equal(hole({ '2026-02': { laz: 100000 } }, [tx[0]]), 0);
+});
+
+test('renda agendada uma vez não conta como renda de todo mês', () => {
+  const s = mk([start(100000)], {}, {}, { recs: { a: { kind: 'income', acc: 'cc', v: 90000, freq: 'once', next: '2026-01-20' } } });
+  assert.equal(E.usualIncome(s, E.compute(s, '2026-02'), '2026-01'), 0);
 });

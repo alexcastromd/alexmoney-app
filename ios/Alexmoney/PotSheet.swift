@@ -31,7 +31,7 @@ private struct PotEditor: View {
         let need = card != nil ? status?.missing ?? 0 : pot.map { model.need($0).need } ?? 0
         let lack = max(0, -env.avail), avail = base + assigned - env.spent, free = model.free - (assigned - saved), left = need - (assigned - saved)
         let pending = assigned != saved                // mover ou adiar agora descartaria o valor digitado
-        let hole = card != nil ? need : lack
+        let hole = card != nil ? need : lack, used = pot.map { model.need($0).used } ?? 0
 
         FormSheet(title: model.potName(key), enabled: assigned != saved, dirty: assigned != saved) {
             model.change("\(model.potName(key)): \(reais(assigned))") { $0.assign(m, key, assigned) }
@@ -71,6 +71,16 @@ private struct PotEditor: View {
                     if free < 0 { Hint("Passa do dinheiro livre em \(reais(-free)).", alert: true) } else { Hint("Continuam livres \(reais(free)) em \(monthName(m)).") }
                     if avail < 0 && card == nil { Hint(env.overCash > 0 ? "Se não cobrir, sai do dinheiro do mês que vem." : "Se não cobrir, vai faltar para pagar a fatura.", alert: true) }
                 }
+            }
+
+            if used > 0 {
+                Section {
+                    Button("Repor o que saiu") {
+                        model.change("A meta voltou a pedir o que saiu") { $0.cats[key]?.target?.bal = true }
+                        dismiss()
+                    }
+                    .disabled(pending)
+                } footer: { Hint("Já saíram \(reais(used)) do que você juntou para esta meta. Se não foi para ela, peça esse valor de novo.") }
             }
 
             if env.avail > 0 {
@@ -154,6 +164,7 @@ private struct PotFormFields: View {
     @State private var value: Int
     @State private var by: String
     @State private var yearly: Bool
+    @State private var refill: Bool
     @State private var capped: Bool
     @State private var cap: Int
     @State private var newGroup = ""
@@ -169,12 +180,13 @@ private struct PotFormFields: View {
         self.value = initial.target?.v ?? 0
         self.by = initial.target?.by ?? Dates.add(now, 6)
         self.yearly = initial.target?.rep != nil
+        self.refill = initial.target?.bal ?? false
         self.capped = initial.target?.cap != nil
         self.cap = initial.target?.cap ?? 0
     }
 
     var body: some View {
-        FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0), action: save) {
+        FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0) || refill != (initial.target?.bal ?? false), action: save) {
             let look = PotIcon.find(PotIcon.key(id ?? "", p)), env = id.map { model.envelope($0) } ?? Envelope()
             let full = max(kind == nil ? 0 : kind == .month && capped ? cap : value, env.carry + env.assigned + env.inflow)
             let level = full > 0 ? max(0, Double(env.avail) / Double(full)) : 0
@@ -223,6 +235,7 @@ private struct PotFormFields: View {
                     let from = min(by, model.now)
                     Picker("Até", selection: $by) { ForEach(0..<max(121, Dates.diff(from, by) + 1), id: \.self) { let m = Dates.add(from, $0); Text(monthLong(m)).tag(m) } }
                     Toggle("Repete todo ano", isOn: $yearly)
+                    Toggle("Repor o que sair antes da data", isOn: $refill)
                 }
             } footer: { if let kind { Text(help(kind)) } }
             Section {
@@ -241,7 +254,7 @@ private struct PotFormFields: View {
         switch k {
         case .month: capped ? "Pede o valor todo mês até juntar o total. Se você usar o dinheiro, volta a pedir." : "Pede o valor cheio todo mês. O dinheiro vai acumulando."
         case .refill: "Pede só o que falta para voltar ao valor."
-        case .by: "Divide o que falta pelos meses até a data."
+        case .by: "Divide o que falta pelos meses até a data. Se você paga em partes antes do prazo, deixe “Repor” desligado."
         }
     }
 
@@ -258,7 +271,7 @@ private struct PotFormFields: View {
             // A data da meta já passou: a contagem recomeça agora.
             let ended = k == .by && initial.target?.rep == nil && (initial.target?.by ?? model.now) < model.now
             let since = initial.target?.t == k && !ended ? initial.target?.since : nil
-            return Goal(t: k, v: value, by: k == .by ? by : nil, rep: k == .by && yearly ? 12 : nil, since: since ?? model.now, cap: k == .month && capped ? cap : nil)
+            return Goal(t: k, v: value, by: k == .by ? by : nil, rep: k == .by && yearly ? 12 : nil, since: since ?? model.now, cap: k == .month && capped ? cap : nil, bal: k == .by && refill)
         }
         c.hidden = false
         if id == nil { c.id = Budget.newId(); c.ord = (model.budget.catList.last?.ord ?? 0) + 1 }

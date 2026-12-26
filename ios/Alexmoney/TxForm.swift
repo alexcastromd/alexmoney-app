@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Registrar e editar: valor no alto, o tipo logo abaixo e uma linha para cada escolha.
 struct TxForm: View {
-    enum Mode { case new, edit(String), recurring(String), pay(String), interest(String), transfer(String) }
+    enum Mode { case new, edit(String), recurring(String), pay(String), interest(String), transfer(String), refund(String) }
     @Environment(AppModel.self) private var model
     var mode: Mode
 
@@ -15,6 +15,7 @@ struct TxForm: View {
         case .recurring(let id): if let r = b.recs[id] { TxEditor(initial: r.next(), isNew: false, rec: r) }
         case .pay(let card): TxEditor(initial: Tx(kind: .transfer, acc: model.cashAccounts.first?.id ?? "", to: card, v: model.card(card)?.toPay ?? 0, date: model.today, desc: "Pagamento da fatura"))
         case .transfer(let id): TxEditor(initial: Tx(kind: .transfer, acc: id, to: model.cashAccounts.first { $0.id != id }?.id, date: model.today))
+        case .refund(let id): if let t = b.tx[id] { TxEditor(initial: Engine.refund(of: t, b.accounts, today: model.today)) }
         case .interest(let card): TxEditor(initial: Tx(acc: card, cat: b.cats["jur"] == nil ? nil : "jur", date: model.today, desc: "Juros"))
         }
     }
@@ -100,6 +101,7 @@ private struct TxEditor: View {
     @State private var pickedParcels = false
     @State private var cardBefore: String?            // cartão a devolver quando volta de Renda para Gasto
     @State private var choosing: Choice?
+    @State private var nested: Sheet?
     @FocusState private var typing: Bool
     @FocusState private var naming: Bool
 
@@ -120,6 +122,10 @@ private struct TxEditor: View {
     private enum Choice: Hashable { case pot, account, from, to }
 
     private var fixed: Bool { initial.kind == .start || initial.kind == .adjust }
+    /// Lançamento comum, ou agendado para entrar uma única vez.
+    private var once: Bool { rec == nil || rec?.freq == .once }
+    /// Data que ainda não chegou: o lançamento fica agendado e entra no dia.
+    private var later: Bool { !fixed && t.date > model.today }
     private var card: Account? { model.budget.accounts[t.acc].flatMap { $0.isCard ? $0 : nil } }
     private var accounts: [Account] { model.budget.accountList.filter { !$0.archived || $0.id == initial.acc || $0.id == initial.to } }
     private var cash: [Account] { accounts.filter { !$0.isCard } }
@@ -146,7 +152,7 @@ private struct TxEditor: View {
     private var result: Tx {
         var x = t
         x.v = negative && fixed ? -amount : amount
-        if card == nil || t.kind != .expense { x.n = 1; x.first = 1 }
+        if card == nil || !t.isPurchase { x.n = 1; x.first = 1 }
         if !x.isPurchase { x.split = nil; x.cat = nil }
         if card == nil || (t.kind != .expense && t.kind != .refund && !fixed) { x.inv = nil }
         if x.kind != .transfer { x.to = nil }
@@ -162,8 +168,18 @@ private struct TxEditor: View {
                 VStack(spacing: 20) {
                     hero
                     if fixed { fixedFields } else { main; cardFields; splitting; extras }
+                    Fields {
+                        FieldRow(title: "Observação") { FieldIcon(symbol: "note.text") } content: {
+                            TextField("Opcional", text: $t.note).submitLabel(.done).accessibilityLabel("Observação")
+                        } trailing: { EmptyView() }
+                    }
                     if !isNew {
-                        Fields { Button(rec != nil ? "Parar de repetir" : "Apagar lançamento", systemImage: "trash", role: .destructive, action: delete).foregroundStyle(Color.miss).cardRow() }
+                        Fields {
+                            if rec == nil && initial.kind == .expense {
+                                Button("Estornar esta compra", systemImage: "arrow.uturn.backward") { nested = .refund(initial.id) }.disabled(dirty).cardRow()
+                            }
+                            Button(rec == nil ? "Apagar lançamento" : rec?.freq == .once ? "Apagar agendamento" : "Parar de repetir", systemImage: "trash", role: .destructive, action: delete).foregroundStyle(Color.miss).cardRow()
+                        }
                     }
                 }
                 .padding(.bottom, 24)
@@ -182,15 +198,16 @@ private struct TxEditor: View {
                         }
                 }
             }
-            .safeAreaInset(edge: .bottom) { SaveBar(title: "Salvar", enabled: amount > 0 || initial.kind == .start, error: error, action: submit) }
+            .safeAreaInset(edge: .bottom) { SaveBar(title: later && rec == nil ? "Agendar" : "Salvar", enabled: amount > 0 || initial.kind == .start, error: error, action: submit) }
         }
+        .sheets($nested)
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(dirty)
         .sensoryFeedback(.error, trigger: error) { $1 != nil }
         .onAppear { if smart { typing = true } }
         .onChange(of: result) { error = nil }
         .onChange(of: amount) { if pj { suggestTax() } }
-        .onChange(of: result.n) { _, n in if n > 1 { freq = nil } }
+        .onChange(of: result.n) { _, n in if n > 1 { freq = once ? rec?.freq : nil } }
         .onChange(of: pj) { _, on in if on { suggestTax() } }
         .onChange(of: t.acc) { if !fixed { t.inv = nil } }
         .onChange(of: t.date) { if !fixed { t.inv = nil } }
@@ -206,7 +223,7 @@ private struct TxEditor: View {
         let i = impact
         return Band(level: i.level, color: move.colors.0, water: move.colors.1) {
             VStack(spacing: 12) {
-                CentsField(title: t.kind == .expense && t.n > 1 ? "Valor total da compra" : "Valor", value: $amount, focus: $typing)
+                CentsField(title: t.isPurchase && t.n > 1 ? "Valor total da compra" : "Valor", value: $amount, focus: $typing)
                 if fixed { Text(model.accountName(t.acc)).font(.subheadline.weight(.semibold)) } else if rec != nil { kindLabel } else {
                     Menu {
                         Picker("Tipo", selection: Binding { move } set: { choose($0) }) { ForEach(moves, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) } }
@@ -236,6 +253,7 @@ private struct TxEditor: View {
     /// O efeito no pote enquanto se digita: a água da faixa é o que ainda sobra nele.
     private var impact: (note: String, level: Double?, over: Bool) {
         if fixed || rec != nil { return ("", nil, false) }
+        if later { return ("Fica agendado e entra em \(dayShort(t.date))", nil, false) }
         switch move {
         case .income: return ("Entra no dinheiro livre", nil, false)
         case .transfer: return ("Não muda os potes", nil, false)
@@ -301,7 +319,7 @@ private struct TxEditor: View {
     }
 
     private var dateRow: some View {
-        FieldRow(title: rec != nil ? "Próxima vez" : "Data") { FieldIcon(symbol: "calendar") } content: {
+        FieldRow(title: !once ? "Próxima vez" : "Data") { FieldIcon(symbol: "calendar") } content: {
             Text(t.date == model.today ? "Hoje" : t.date == Dates.add(days: -1, to: model.today) ? "Ontem" : dayLong(t.date).capitalizedFirst).lineLimit(1)
         } trailing: {
             DatePicker("Data", selection: Binding { Dates.date(t.date) } set: { t.date = Dates.from($0); pickedDate = true }, in: Dates.date("2000-01-01")...Dates.date("2100-12-31"), displayedComponents: .date).labelsHidden()
@@ -316,19 +334,20 @@ private struct TxEditor: View {
     }
 
     @ViewBuilder private var cardFields: some View {
-        if let card, t.isPurchase, rec == nil {
+        if let card, t.isPurchase, once {
             let auto = Engine.invoiceOf(card, t.date), options = Set([-1, 0, 1].map { Dates.add(auto, $0) } + [t.inv ?? auto]).sorted()
             VStack(alignment: .leading, spacing: 8) {
                 Fields {
-                    if t.kind == .expense {
-                        menu("Parcelas", "square.stack") {
+                    if t.isPurchase {
+                        let buying = t.kind == .expense
+                        menu(buying ? "Parcelas" : "Parcelas da compra", "square.stack") {
                             Picker("Parcelas", selection: Binding { t.n } set: { typing = false; naming = false; t.n = $0; t.first = min(t.first, $0); pickedParcels = true }) {
                                 Text("À vista").tag(1)
                                 ForEach(2...48, id: \.self) { n in Text(amount > 0 ? "\(n)x de \(num(Engine.parcels(amount, n)[1]))" : "\(n)x").tag(n) }
                             }
                         }
                         if t.n > 1 {
-                            menu("Começar na parcela", "forward.end") { Picker("Começar na parcela", selection: $t.first) { ForEach(1...t.n, id: \.self) { Text("\($0) de \(t.n)").tag($0) } } }
+                            menu(buying ? "Começar na parcela" : "Já caíram", "forward.end") { Picker(buying ? "Começar na parcela" : "Quantas já caíram, com a deste mês", selection: $t.first) { ForEach(1...t.n, id: \.self) { Text("\($0) de \(t.n)").tag($0) } } }
                         }
                     }
                     menu("Fatura", "doc.text") {
@@ -337,7 +356,7 @@ private struct TxEditor: View {
                         }
                     }
                 }
-                if t.kind == .expense && t.n > 1 { Text("Cada mês do orçamento recebe só a sua parcela.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner) }
+                if t.n > 1 { Text(t.kind == .expense ? "Cada mês do orçamento recebe só a sua parcela." : "Conte a parcela deste mês. O que já caiu volta agora para o pote; as que ainda viriam são canceladas mês a mês.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner) }
             }
         }
     }
@@ -351,7 +370,7 @@ private struct TxEditor: View {
         .cardRow(minHeight: 56)
     }
 
-    private var canSplit: Bool { t.kind == .expense && t.split == nil && rec == nil }
+    private var canSplit: Bool { t.kind == .expense && t.split == nil && once }
     private var canTax: Bool { t.kind == .income && model.budget.settings.taxCat != nil }
     private var canRepeat: Bool { t.kind != .refund && t.split == nil && result.n == 1 && (isNew || rec != nil) }
 
@@ -365,13 +384,13 @@ private struct TxEditor: View {
                 if canRepeat {
                     menu("Repetir", "repeat") {
                         Picker("Repetir", selection: $freq) {
-                            if rec == nil { Text("Nunca").tag(Frequency?.none) }
+                            if rec == nil { Text("Nunca").tag(Frequency?.none) } else { Text("Uma vez").tag(Frequency?.some(.once)) }
                             Text("Toda semana").tag(Frequency?.some(.week)); Text("Todo mês").tag(Frequency?.some(.month)); Text("Todo ano").tag(Frequency?.some(.year))
                         }
                     }
                 }
                 if canSplit {
-                    Button { withAnimation { t.split = [SplitPart(cat: t.cat, v: amount), SplitPart()]; freq = nil } } label: {
+                    Button { withAnimation { t.split = [SplitPart(cat: t.cat, v: amount), SplitPart()]; freq = once ? rec?.freq : nil } } label: {
                         HStack(spacing: 14) { FieldIcon(symbol: "arrow.triangle.branch").frame(width: 34); Text("Dividir em vários potes") }.cardRow(minHeight: 56)
                     }
                     .buttonStyle(.plain)
@@ -487,15 +506,18 @@ private struct TxEditor: View {
     private func save() throws {
         var x = result
         if isNew && move == .payment && x.desc.isEmpty { x.desc = "Pagamento da fatura" }
-        if let f = freq {
-            try model.change("Agendado") { try $0.schedule(x, f, id: rec?.id, today: model.today) }
+        if let f = freq ?? (later || rec != nil ? Frequency.once : nil) {
+            try model.change(f != .once ? "Agendado" : later ? "Agendado para \(dayShort(x.date))" : "\(move.title): \(reais(x.v))") {
+                try $0.schedule(x, f, id: rec?.id, today: model.today)
+                if !isNew && rec == nil { $0.tx[initial.id] = nil }      // o lançamento virou agendado
+            }
             return
         }
         try model.budget.validate(x, today: model.today)
         model.change(!isNew ? "Alterado" : x.kind == .expense && !x.isSplit ? "\(model.potName(x.cat)): \(reais(x.v))" : "\(move.title): \(reais(x.v))") { $0.put(x) }
     }
     private func delete() {
-        if let rec { model.change("Não repete mais") { $0.recs[rec.id] = nil } } else { model.change("Apagado") { $0.tx[initial.id] = nil } }
+        if let rec { model.change(rec.freq == .once ? "Agendamento apagado" : "Não repete mais") { $0.recs[rec.id] = nil } } else { model.change("Apagado") { $0.tx[initial.id] = nil } }
         dismiss()
     }
 }

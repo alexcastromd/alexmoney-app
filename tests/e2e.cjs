@@ -110,6 +110,22 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   assert.equal(txs(), 1); await go(a, 'Movimentos'); assert.match(await a.locator('.page').innerText(), /Agendados\s+Academia/); await shot(a, 'agendado');
   await tap(a, 'Desfazer'); await a.waitForTimeout(200); assert.equal(txs(), 0); assert.doesNotMatch(await a.locator('.page').innerText(), /Academia/);
 
+  // data futura: fica agendada uma vez, sem mexer no saldo; quando a data chega, entra e sai da lista
+  const day = (n) => a.evaluate((k) => { const x = new Date(); x.setDate(x.getDate() + k); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; }, n);
+  await tap(a, 'Preencher lançamento'); await a.fill('#v', '70'); await a.fill('#desc', 'Dentista'); await a.fill('#date', await day(3)); await submit(a); await a.waitForTimeout(200);
+  assert.match(await a.locator('.page').innerText(), /Agendados\s+Dentista\s+.*uma vez/); assert.ok(!Object.values(db).some((x) => Object.values(x.tx || {}).some((t) => t?.desc === 'Dentista')));
+  await a.locator('.item', { hasText: 'Dentista' }).click(); await shot(a, 'agendado-uma-vez'); await a.fill('#date', await day(0)); await submit(a); await a.waitForTimeout(200);
+  assert.doesNotMatch(await a.locator('.page').innerText(), /Agendados/); await a.locator('.item', { hasText: 'Dentista' }).click(); await tap(a, 'Apagar lançamento'); await a.waitForTimeout(150);
+
+  // observação no formulário; a busca acha
+  await a.locator('.item', { hasText: 'Atacado' }).click(); await a.fill('#note', 'nota na gaveta'); await shot(a, 'observacao'); await submit(a); await a.waitForTimeout(200);
+  await a.fill('#q', 'gaveta'); assert.match(await a.innerText('#rows'), /Atacado[\s\S]*nota na gaveta/); await a.fill('#q', ''); await a.waitForTimeout(150);
+
+  // estornar a compra parcelada: o formulário vem pronto; desfazer volta
+  await a.locator('.item', { hasText: 'Tênis' }).click(); await tap(a, 'Estornar esta compra'); await wide(a, 'estorno'); await shot(a, 'estorno');
+  assert.deepEqual([await a.inputValue('#v'), await a.inputValue('#n'), await a.inputValue('#first')], ['600,00', '6', '1']);
+  await submit(a); await a.waitForTimeout(200); assert.match(await a.locator('.page').innerText(), /Estorno Tênis/); await tap(a, 'Desfazer'); await a.waitForTimeout(150);
+
   // importar duas vezes: a segunda não traz nada
   await go(a, 'Contas');
   const d = await a.evaluate(() => { const x = new Date(); return `${String(x.getDate()).padStart(2, '0')}/${String(x.getMonth() + 1).padStart(2, '0')}/${x.getFullYear()}`; });

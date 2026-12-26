@@ -33,6 +33,17 @@ export function parcels(total, n) {
   return Array.from({ length: n }, (_, i) => (i ? base : total - base * (n - 1)));
 }
 
+// As partes de uma compra; sem divisão, uma só.
+export const partsOf = (tx) => (tx.split?.length ? tx.split : [{ cat: tx.cat, v: tx.v }]);
+// Gasto ou estorno com alguma parte ainda sem pote.
+export const noPot = (tx) => (tx.kind === 'expense' || tx.kind === 'refund') && partsOf(tx).some((p) => !p.cat || p.cat === NONE);
+// Rascunho do estorno total de uma compra, já com as parcelas que caíram até hoje.
+export function refundOf(tx, accounts, today) {
+  const ls = expand(tx, accounts), n = ls.length ? ls[0].n - ls[0].k + 1 : 1, sum = (l) => l.reduce((a, x) => a + x.out, 0);
+  const size = partsOf(tx).map((p, i) => ({ cat: p.cat, v: sum(ls.slice(i * n, (i + 1) * n)) }));
+  return { kind: 'refund', acc: tx.acc, cat: tx.cat, desc: tx.desc ? `Estorno ${tx.desc}` : 'Estorno', v: sum(ls), split: tx.split?.length ? size : null, date: today, n, first: Math.min(n, Math.max(1, diffM(monthOf(tx.date), monthOf(today)) + 1)) };
+}
+
 // Um gasto (ou estorno) vira uma linha por parcela, cada uma com seu mês de orçamento e sua fatura.
 export function expand(tx, accounts) {
   const sign = tx.kind === 'refund' ? -1 : 1;
@@ -42,7 +53,13 @@ export function expand(tx, accounts) {
   const m0 = monthOf(tx.date);
   const inv0 = card && (tx.inv || invoiceOf(card, tx.date));
   // Compra dividida: cada parte tem a sua categoria e as suas parcelas.
-  const parts = tx.split?.length ? tx.split : [{ cat: tx.cat, v: tx.v }];
+  const parts = partsOf(tx);
+  // Estorno de compra parcelada: `first` = parcelas que já caíram. Elas voltam agora; as outras anulam, mês a mês,
+  // as parcelas que ainda viriam. O crédito entra inteiro em uma fatura só.
+  if (sign < 0 && n > 1) return parts.flatMap((part) => {
+    const all = parcels(part.v, n), back = [all.slice(0, first).reduce((a, b) => a + b, 0), ...all.slice(first)];
+    return back.map((v, i) => ({ id: tx.id, tx, cat: part.cat || NONE, acc: tx.acc, card: true, out: -v, m: addM(m0, i), date: i ? dayIn(addM(m0, i), +tx.date.slice(8)) : tx.date, inv: inv0, k: first + i, n }));
+  });
   return parts.flatMap((part) => parcels(part.v, n).slice(first - 1).map((v, i) => ({
     id: tx.id, tx, cat: part.cat || NONE, acc: tx.acc, card: !!card, out: sign * v,
     m: addM(m0, i),
@@ -153,8 +170,21 @@ export function free(calc, m) {
   return here.rta - worst;
 }
 
+// Quanto faltará no mês seguinte por causa dos estouros de `m`, mesmo que hoje o livre pareça bastar.
+export function shortfall(calc, m) {
+  const here = calc.months[m];
+  if (!here?.overCash) return 0;
+  let run = here.overCash, worst = 0;
+  for (let k = addM(m, 1); k <= calc.until; k = addM(k, 1)) {
+    run += calc.months[k].assigned - calc.months[k].income;
+    worst = Math.max(worst, run);
+  }
+  return Math.max(0, worst - here.rta) - Math.max(0, -free(calc, m));
+}
+
 // ---------- metas ----------
-// Devolve { need, due, period } em centavos para o mês. need = quanto ainda falta distribuir neste mês.
+// Devolve { need, due, ask, used } em centavos para o mês. need = quanto ainda falta distribuir neste mês; ask = quanto a meta pede no mês;
+// used = quanto já saiu do pote no período de uma meta com data (pode ter sido para outra coisa).
 // Em mês futuro (depois de `current`), a sobra de agora não conta: ela ainda pode ser gasta.
 // `coming`: gastos agendados que ainda vão cair neste mês.
 export function targetNeed(cat, calc, m, current = m, coming = 0) {
@@ -163,7 +193,7 @@ export function targetNeed(cat, calc, m, current = m, coming = 0) {
   const put = (c) => (c?.assigned || 0) + (c?.inflow || 0), assigned = put(row), carry = row?.carry || 0;
   const over = Math.max(0, coming - (row?.avail || 0));
   if (!t || m < (t.since || m)) return { need: over };
-  let need = 0, due = null, ask = t.v;
+  let need = 0, due = null, ask = t.v, used = 0;
   // Com um total a juntar, pede a parcela do mês até o saldo chegar lá. Se usar o dinheiro, volta a pedir.
   if (t.t === 'month') { if (t.cap) ask = Math.max(0, Math.min(t.v, t.cap - carry)); need = ask - assigned; }
   else if (t.t === 'refill') need = t.v - (m > current ? 0 : carry) - assigned;
@@ -175,11 +205,13 @@ export function targetNeed(cat, calc, m, current = m, coming = 0) {
       const begin = t.rep ? maxM(t.since || m, addM(due, 1 - t.rep)) : t.since || m;
       let got = begin > current ? 0 : calc.months[begin]?.cats[cat.id]?.carry || 0;
       for (let k = begin; k < m; k = addM(k, 1)) got += put(calc.months[k]?.cats[cat.id]);
+      for (let k = begin; k <= m; k = addM(k, 1)) used += calc.months[k]?.cats[cat.id]?.spent || 0;
+      if (t.bal && begin <= current) got = carry;   // `bal`: a meta olha o saldo do pote, então o que saiu volta a ser pedido
       ask = Math.ceil(Math.max(0, t.v - got) / (diffM(m, due) + 1));
       need = ask - assigned;
     }
   }
-  return { need: Math.max(0, need, over), due, ask };
+  return { need: Math.max(0, need, over), due, ask, used: t.bal ? 0 : Math.max(0, used) };
 }
 
 // ---------- faturas ----------
@@ -200,7 +232,10 @@ export function invoices(state, cardId, today) {
   let pool = 0;
   for (const t of txList(state)) {
     if ((t.kind === 'expense' || t.kind === 'refund') && t.acc === cardId) {
-      for (const l of expand(t, state.accounts)) { const i = at(l.inv); i.total += l.out; i.items.push(l); }
+      if (t.kind === 'refund') for (const p of partsOf(t)) {   // uma linha por parte, com o crédito inteiro
+        const i = at(t.inv || invoiceOf(card, t.date));
+        i.total -= p.v; i.items.push({ id: t.id, tx: t, cat: p.cat || NONE, date: t.date, out: -p.v, k: 1, n: 1 });
+      } else for (const l of expand(t, state.accounts)) { const i = at(l.inv); i.total += l.out; i.items.push(l); }
     } else if ((t.kind === 'start' || t.kind === 'adjust') && t.acc === cardId) {
       const i = at(t.inv || invoiceOf(card, t.date));
       i.total += t.v; i.items.push({ id: t.id, tx: t, date: t.date, out: t.v, k: 1, n: 1 });
@@ -233,8 +268,12 @@ export function cardStatus(state, calc, cardId, today) {
   const future = inv.list.filter((i) => i.inv > limitInv).reduce((a, i) => a + i.open, 0);
   // Dívida deste mês e dos anteriores contra a reserva. `spare`: reserva maior que tudo o que já entrou no orçamento até este mês (ex.: depois de um estorno).
   const month = monthOf(today);
-  const booked = inv.list.reduce((a, i) => a + i.items.reduce((b, l) => b + ((l.m || monthOf(l.date)) <= month ? l.out : 0), 0), 0)
-    - txList(state).reduce((a, t) => a + (t.kind === 'transfer' && t.to === cardId ? t.v : 0), 0);
+  const booked = txList(state).reduce((a, t) => {
+    if (t.kind === 'transfer') return t.to === cardId ? a - t.v : a;
+    if (t.acc !== cardId) return a;
+    if (t.kind === 'expense' || t.kind === 'refund') return a + expand(t, state.accounts).reduce((b, l) => b + (l.m <= month ? l.out : 0), 0);
+    return monthOf(t.date) <= month ? a + t.v : a;
+  }, 0);
   // `uncovered`: já é dívida e ninguém separou o dinheiro, mesmo que a próxima fatura esteja coberta.
   const debt = Math.max(0, booked), missing = Math.max(0, toPay - set);
   return { ...inv, next, toPay, set, missing, uncovered: Math.max(missing, debt - set), owed, future, spare: Math.max(0, set - debt) };
@@ -256,7 +295,7 @@ export function accountBalance(state, accId) {
 export function loanStatus(state, loan) {
   const by = {}, parcel = Math.max(1, loan.parcel), r = (loan.rate || 0) / 100;
   for (const t of txList(state)) if ((t.kind === 'expense' || t.kind === 'refund') && t.date >= loan.since) {
-    for (const p of t.split?.length ? t.split : [t]) if (p.cat === loan.cat) by[monthOf(t.date)] = (by[monthOf(t.date)] || 0) + (t.kind === 'refund' ? -p.v : p.v);
+    for (const p of partsOf(t)) if (p.cat === loan.cat) by[monthOf(t.date)] = (by[monthOf(t.date)] || 0) + (t.kind === 'refund' ? -p.v : p.v);
   }
   const owe = (n) => (r ? (parcel * (1 - (1 + r) ** -n)) / r : parcel * n);
   let n = loan.left, done = 0;
@@ -309,7 +348,7 @@ const past3 = (calc, m) => [3, 2, 1].map((n) => addM(m, -n)).filter((k) => calc.
 const mean = (l) => (l.length ? Math.round(l.reduce((a, b) => a + b, 0) / l.length) : 0);
 // Renda de um mês comum: a média dos últimos 3 meses com renda ou os agendados, o que for maior.
 export function usualIncome(state, calc, m) {
-  const sched = list(state.recs).reduce((a, r) => a + (r.kind !== 'income' ? 0 : r.freq === 'week' ? (r.v * 52) / 12 : r.freq === 'year' ? r.v / 12 : r.v), 0);
+  const sched = list(state.recs).reduce((a, r) => a + (r.kind !== 'income' || r.freq === 'once' ? 0 : r.freq === 'week' ? (r.v * 52) / 12 : r.freq === 'year' ? r.v / 12 : r.v), 0);
   return Math.max(Math.round(sched), mean(report(calc, past3(calc, m)).flow.map((x) => x.in).filter((v) => v > 0)));
 }
 // Gasto de um mês comum: a média dos últimos 3 meses com gasto; sem histórico, o que as metas mensais pedem.
@@ -369,7 +408,9 @@ export function assignLike(state, calc, m, kind) {
 }
 
 // ---------- agendados ----------
+// 'once' é um lançamento com data futura: entra uma vez e sai da lista (next = null).
 export function nextDate(rec, date = rec.next) {
+  if (rec.freq === 'once') return null;
   if (rec.freq === 'week') { const d = new Date(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8) + 7); return iso(d); }
   return dayIn(addM(monthOf(date), rec.freq === 'year' ? 12 : 1), rec.day || +date.slice(8));
 }
@@ -377,15 +418,17 @@ export function nextDate(rec, date = rec.next) {
 export function dueRecs(state, today) {
   return list(state.recs).filter((r) => r.next && r.next <= today).map((r) => {
     const dates = []; let d = r.next;
-    while (d <= today && dates.length < 60) { dates.push(d); d = nextDate(r, d); }
+    while (d && d <= today && dates.length < 60) { dates.push(d); d = nextDate(r, d); }
     return { rec: r, next: d, dates: dates.map((date) => ({ id: `r-${r.id}-${date}`, date })) };
   });
 }
 // Gastos agendados que ainda vão cair no mês, por data.
 function comingList(state, m, today) {
   const out = [];
-  for (const r of list(state.recs)) if (r.kind === 'expense' && r.next && r.cat) {
-    for (let d = r.next, i = 0; monthOf(d) <= m && i < 400; d = nextDate(r, d), i++) if (monthOf(d) === m && d > today) out.push({ cat: r.cat, date: d, v: r.v });
+  for (const r of list(state.recs)) if (r.kind === 'expense' && r.next) {
+    for (let d = r.next, i = 0; d && monthOf(d) <= m && i < 400; d = nextDate(r, d), i++) {
+      if (d > today) for (const l of expand({ ...r, date: d }, state.accounts || {})) if (l.m === m && l.cat !== NONE) out.push({ cat: l.cat, date: l.date, v: l.out });
+    }
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
