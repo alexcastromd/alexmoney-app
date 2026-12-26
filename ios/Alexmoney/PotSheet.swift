@@ -309,7 +309,7 @@ struct CoverSheet: View {
                     ForEach(easy) { pot($0, hole) }
                     if model.free <= 0 && easy.isEmpty { Text("Nenhum pote livre tem dinheiro neste mês.").foregroundStyle(Color.soft) }
                 } header: { Text("De onde tirar") } footer: { Text("Toque para usar. Se não bastar, escolha outro para o resto.") }
-                if !locked.isEmpty { Section { ForEach(locked) { pot($0, hole) } } header: { Text("Já têm compromisso") } footer: { Text("Impostos, empréstimos, metas com data e reservas.") } }
+                if !locked.isEmpty { Section { ForEach(locked) { pot($0, hole) } } header: { Text("Já têm compromisso") } footer: { Text("Impostos, empréstimos, parcelamento de fatura, metas com data e reservas.") } }
             }
         }
         .overlay(alignment: .bottom) { ToastView(inset: 24) }

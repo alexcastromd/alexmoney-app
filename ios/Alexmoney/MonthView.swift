@@ -157,11 +157,14 @@ struct MonthView: View {
         let m = model.month, inv = c.list.first { $0.inv == m }, current = m == model.now
         let owe = current ? c.toPay : max(0, inv?.total ?? 0), set = model.envelope(cardKey(c.id)).avail
         let note: String
-        if current { note = c.missing > 0 ? "Falta \(num(c.missing))" : c.uncovered > 0 ? "Próximas: falta \(num(c.uncovered))" : "Coberta" }
+        let late = current && c.rolled > 0 ? c.lateSince : nil
+        if late != nil { note = c.missing > 0 ? "Atrasada, falta \(num(c.missing))" : "Atrasada: \(num(c.rolled))" }
+        else if current { note = c.missing > 0 ? "Falta \(num(c.missing))" : c.uncovered > 0 ? "Próximas: falta \(num(c.uncovered))" : "Coberta" }
         else if m > model.now { note = owe > 0 ? "Já comprometido" : "Nada ainda" }
         else if let open = inv?.open, open > 0 { note = "Em aberto: \(num(open))" }
         else { note = "Paga" }
-        return .init(name: c.card.name, due: dayShort(current ? c.next.due : inv?.due ?? Engine.dueDate(c.card, m)), total: owe, note: note, level: owe > 0 ? Double(set) / Double(owe) : 1)
+        let due = dayShort(late ?? (current ? c.next.due : inv?.due ?? Engine.dueDate(c.card, m)))
+        return .init(name: c.card.name, due: late == nil ? due : "venceu \(due)", spoken: late == nil ? "Vence \(due)" : "Venceu \(due)", late: late != nil, total: owe, note: note, level: owe > 0 ? Double(set) / Double(owe) : 1)
     }
 
     // ---------- potes ----------
@@ -213,13 +216,13 @@ struct MonthView: View {
 
 /// Fatura do mês: a água é o que já foi separado para ela.
 private struct InvoiceCard: View {
-    struct Bill { var name: String, due: String, total: Int, note: String, level: Double }
+    struct Bill { var name: String, due: String, spoken: String, late: Bool, total: Int, note: String, level: Double }
     var bill: Bill
     var body: some View {
         let colors = CardColor.of(bill.name)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) { Text(bill.name).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading); Text(num(bill.total)).fontWeight(.bold).monospacedDigit().layoutPriority(1).accessibilityLabel(reais(bill.total)) }.minimumScaleFactor(0.8)
-            HStack(spacing: 8) { Text(bill.note).minimumScaleFactor(0.75).frame(maxWidth: .infinity, alignment: .leading); Text(bill.due).fixedSize().accessibilityLabel("Vence \(bill.due)") }.font(.footnote.weight(.medium))
+            HStack(spacing: 8) { if bill.late { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }; Text(bill.note).minimumScaleFactor(0.75).frame(maxWidth: .infinity, alignment: .leading); Text(bill.due).fixedSize().accessibilityLabel(bill.spoken) }.font(.footnote.weight(.medium))
         }
         .lineLimit(1).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 12)
         .background { Water(level: bill.level, color: colors.0, wave: 3, length: 32, moving: false).background(colors.1) }

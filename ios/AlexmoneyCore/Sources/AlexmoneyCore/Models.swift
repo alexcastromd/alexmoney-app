@@ -40,11 +40,13 @@ public struct Tx: Equatable, Identifiable, Sendable {
     public var clr = false
     /// Observação da pessoa sobre este lançamento.
     public var note = ""
+    /// Só em "Fatura parcelada": quanto do dinheiro separado passou do cartão para o pote do parcelamento.
+    public var moved = 0
 
     public init(id: String = "", kind: TxKind = .expense, acc: String = "", to: String? = nil, cat: String? = nil, v: Int = 0, date: String = "", desc: String = "",
-                n: Int = 1, first: Int = 1, inv: String? = nil, ref: String? = nil, tax: Int = 0, taxCat: String? = nil, split: [SplitPart]? = nil, clr: Bool = false, note: String = "") {
+                n: Int = 1, first: Int = 1, inv: String? = nil, ref: String? = nil, tax: Int = 0, taxCat: String? = nil, split: [SplitPart]? = nil, clr: Bool = false, note: String = "", moved: Int = 0) {
         self.id = id; self.kind = kind; self.acc = acc; self.to = to; self.cat = cat; self.v = v; self.date = date; self.desc = desc
-        self.n = n; self.first = first; self.inv = inv; self.ref = ref; self.tax = tax; self.taxCat = taxCat; self.split = split; self.clr = clr; self.note = note
+        self.n = n; self.first = first; self.inv = inv; self.ref = ref; self.tax = tax; self.taxCat = taxCat; self.split = split; self.clr = clr; self.note = note; self.moved = moved
     }
 
     public var isPurchase: Bool { kind == .expense || kind == .refund }

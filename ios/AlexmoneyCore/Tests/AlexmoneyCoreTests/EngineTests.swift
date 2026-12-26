@@ -505,3 +505,60 @@ func onceIncome() {
     b.recs["a"] = Recurring(id: "a", tx: Tx(kind: .income, acc: "cc", v: 90_000), freq: .once, next: "2026-01-20")
     #expect(Engine.usualIncome(b, Engine.compute(b, until: "2026-02"), "2026-01") == 0)
 }
+
+@Test("parcelar a fatura: o dinheiro separado passa para o pote do parcelamento")
+func refinanceMovesReserve() throws {
+    var b = mk([start(500_000), buy("nu", "mer", 200_000, "2026-01-02"), pay("nu", 30_000, "2026-01-10")], ["2026-01": ["mer": 200_000]])
+    let free = Engine.free(at1(b), "2026-01")
+    let s = Engine.cardStatus(b, at1(b), "nu", today: "2026-01-10")!
+    try b.refinance(card: "nu", value: 170_000, parcels: 6, parcel: 35_000, status: s, today: "2026-01-10")
+    var calc = at1(b)
+    #expect(calc.envelope("2026-01", "par").avail == 135_000)
+    #expect(calc.envelope("2026-01", "par").overCard == 0)
+    #expect(calc.envelope("2026-01", "card:nu").avail == 35_000)
+    #expect(Engine.free(calc, "2026-01") == free)
+    // Os juros só faltam no fim.
+    #expect(calc.envelope("2026-04", "par").avail == 30_000)
+    #expect(calc.envelope("2026-05", "par").overCard == 5_000)
+    let after = Engine.cardStatus(b, calc, "nu", today: "2026-01-11")!
+    #expect(after.missing == 0)
+    #expect(after.spare == 0)
+    // Repetir o mês passado não leva o dinheiro de novo, e não desfaz a passagem deste mês.
+    let next = Engine.assignLike(b, calc, "2026-02", .last)
+    #expect(next.first { $0.key == "par" } == nil)
+    #expect(next.first { $0.key == "card:nu" } == nil)
+    #expect(Engine.assignLike(b, calc, "2026-01", .zero).contains { $0.key == "par" } == false)
+    #expect(Engine.sources(b, calc, "2026-01").first { $0.key == "par" }?.locked == true)
+    // A cópia guarda a passagem.
+    var back = Budget()
+    try Backup(Backup.encode(b, today: "2026-01-10")).apply(to: &back)
+    #expect(back.tx.values.first { $0.kind == .adjust }?.moved == 170_000)
+    calc = at1(back)
+    #expect(calc.envelope("2026-01", "par").avail == 135_000)
+}
+
+@Test("parcelar: só passa o que estava separado para esse valor")
+func refinanceMoveLimits() {
+    func moved(_ reserve: Int, _ value: Int, newBuy: Int = 0) -> Int {
+        let b = mk([start(900_000), buy("nu", "mer", 200_000, "2026-01-02")] + (newBuy > 0 ? [buy("nu", "laz", newBuy, "2026-01-05")] : []),
+                   ["2026-01": ["card:nu": reserve, "laz": newBuy]])
+        return b.refinanceMove(value: value, status: Engine.cardStatus(b, at1(b), "nu", today: "2026-01-08")!)
+    }
+    #expect(moved(200_000, 170_000) == 170_000)            // antes de pagar a entrada: ela continua separada
+    #expect(moved(100_000, 170_000) == 70_000)
+    #expect(moved(0, 170_000) == 0)
+    #expect(moved(0, 170_000, newBuy: 50_000) == 0)        // o separado das compras novas não sai
+    #expect(moved(200_000, 170_000, newBuy: 50_000) == 170_000)
+}
+
+@Test("atraso: vencimento da fatura mais antiga em aberto")
+func lateSince() {
+    let b = mk([start(500_000), buy("nu", "mer", 100_000, "2026-01-02")], ["2026-01": ["mer": 100_000]])
+    let before = Engine.cardStatus(b, at1(b), "nu", today: "2026-01-08")!
+    #expect(before.lateSince == nil)
+    let after = Engine.cardStatus(b, at1(b), "nu", today: "2026-01-20")!
+    #expect(after.lateSince == before.next.due)
+    #expect(after.rolled == 100_000)
+}
+
+private func at1(_ b: Budget) -> Calc { Engine.compute(b, until: "2026-07") }

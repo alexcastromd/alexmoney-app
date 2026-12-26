@@ -45,12 +45,27 @@ extension Budget {
         accounts[a.id] = a
     }
 
+    /// Quanto do dinheiro separado no cartão deixa de ser preciso se `value` da fatura for parcelado.
+    /// O que cobre o resto da dívida (entrada e compras novas) continua no cartão.
+    public func refinanceMove(value: Int, status: CardStatus) -> Int {
+        max(0, min(value, status.set - max(0, status.owed - value)))
+    }
+
     /// O banco parcelou a fatura: tira o valor da atual e cria as parcelas nas próximas.
+    /// O dinheiro que já estava separado passa para o pote do parcelamento e vai pagando as parcelas.
     public mutating func refinance(card id: String, value: Int, parcels n: Int, parcel p: Int, status: CardStatus, today: String) throws {
         if value <= 0 || value > status.toPay { throw Invalid("O valor parcelado precisa ficar entre zero e o total da fatura.") }
         if !(1...48).contains(n) || p <= 0 { throw Invalid("Informe o número e o valor das parcelas.") }
-        put(Tx(kind: .adjust, acc: id, v: -value, date: today, desc: "Fatura parcelada", inv: status.next.inv))
-        put(Tx(acc: id, cat: cats["par"] == nil ? nil : "par", v: n * p, date: today, desc: "Parcelamento de fatura", n: n, inv: Dates.add(status.next.inv, 1)))
+        var pot = cats["par"] ?? Pot(id: "par", name: "Parcelamento de fatura", group: "Dívidas", words: "parcelamento", ord: Double(cats.count))
+        pot.hidden = false
+        cats["par"] = pot
+        if !groups.contains(pot.group) { groups.append(pot.group) }
+        let month = Dates.month(today), moved = refinanceMove(value: value, status: status)
+        if moved > 0 {
+            for (key, v) in [(cardKey(id), -moved), ("par", moved)] { assign(month, key, (assigned[month]?[key] ?? 0) + v) }
+        }
+        put(Tx(kind: .adjust, acc: id, v: -value, date: today, desc: "Fatura parcelada", inv: status.next.inv, moved: moved))
+        put(Tx(acc: id, cat: "par", v: n * p, date: today, desc: "Parcelamento de fatura", n: n, inv: Dates.add(status.next.inv, 1)))
     }
 
     /// Cria ou altera um empréstimo e o pote dele. `left` vale a partir de agora.

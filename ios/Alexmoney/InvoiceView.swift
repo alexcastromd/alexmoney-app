@@ -42,8 +42,8 @@ struct InvoiceView: View {
                 MonthStrip(selection: inv, lists: [c.list]) { m in withAnimation { selected = m } }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Vence \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")).font(.subheadline)
-                    Money(value: isNext ? c.toPay : i.total)
-                    Text(isNext ? (c.missing > 0 ? "\(num(max(0, min(c.set, c.toPay)))) separados, falta \(num(c.missing))" : "Coberta") : title(i.status)).font(.subheadline).monospacedDigit()
+                    Money(value: isNext ? c.toPay : i.status == .late ? i.open : i.total)
+                    Text(status(c, i, isNext: isNext)).font(.subheadline).monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
                 if isNext {
@@ -55,7 +55,7 @@ struct InvoiceView: View {
             }
         }
         if isNext && c.rolled > 0 {
-            Label("Inclui \(reais(c.rolled)) de fatura vencida em aberto", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss)
+            Label("Inclui \(reais(c.rolled)) de fatura vencida em aberto" + (c.lateSince.map { ", venceu \(dayShort($0))" } ?? ""), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss)
                 .padding(.horizontal, side).padding(.top, 20)
         }
         GroupTitle(title: "Compras", total: reais(i.total)).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
@@ -75,6 +75,12 @@ struct InvoiceView: View {
             if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
         }
         .padding(.top, 20)
+    }
+
+    private func status(_ c: CardStatus, _ i: Invoice, isNext: Bool) -> String {
+        if !isNext { return i.status == .late ? "\(title(i.status)), de \(reais(i.total))" : title(i.status) }
+        if c.missing > 0 { return "\(num(max(0, min(c.set, c.toPay)))) separados, falta \(num(c.missing))" }
+        return c.rolled > 0 ? "Atrasada, o dinheiro já está separado" : "Coberta"
     }
 
     private func title(_ s: InvoiceStatus) -> String {
@@ -128,6 +134,8 @@ struct RefinanceSheet: View {
                         let extra = min(48, max(0, count ?? 0)) * parcel - value
                         if extra > 0 { Hint("Você vai pagar \(reais(extra)) a mais de juros e encargos.", alert: true) }
                         Hint("Esse valor sai da fatura atual e as parcelas novas entram nas próximas.")
+                        let moved = model.budget.refinanceMove(value: min(max(0, value), c.toPay), status: c)
+                        if moved > 0 { Hint("\(reais(moved)) que já estavam separados passam para o pote do parcelamento e vão pagando as parcelas.") }
                     }
                 }
             }

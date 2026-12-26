@@ -76,6 +76,8 @@ public struct CardStatus: Identifiable, Sendable {
     /// Já é dívida e ninguém separou o dinheiro, mesmo que a próxima fatura esteja coberta.
     public var uncovered: Int
     public var id: String { card.id }
+    /// Vencimento da fatura mais antiga em atraso; sem atraso, nada.
+    public var lateSince: String? { list.first { $0.late }?.due }
 }
 
 /// Um pote de onde dá para tirar dinheiro. `locked`: já tem compromisso.
@@ -409,12 +411,12 @@ public enum Engine {
 
     // ---------- sugestões ----------
     /// De onde tirar dinheiro, do que faz menos falta para o que faz mais: potes sem meta, com meta e, por último (`locked`), os que já têm compromisso
-    /// (imposto, empréstimo, meta com data, total a juntar). `soon`: agendados do mês, que ficam guardados.
+    /// (imposto, empréstimo, parcelamento de fatura, meta com data, total a juntar). `soon`: agendados do mês, que ficam guardados.
     public static func sources(_ b: Budget, _ calc: Calc, _ m: String, for key: String? = nil, soon: [String: Int] = [:]) -> [Source] {
         let loans = Set(b.loans.values.map(\.cat))
         var out: [(source: Source, rank: Int, at: Int)] = []
         for (i, c) in b.catList.enumerated() where c.id != key {
-            let locked = c.id == b.settings.taxCat || loans.contains(c.id) || c.target?.t == .by || (c.target?.cap ?? 0) > 0
+            let locked = c.id == b.settings.taxCat || c.id == "par" || loans.contains(c.id) || c.target?.t == .by || (c.target?.cap ?? 0) > 0
             let v = calc.envelope(m, c.id).avail - (soon[c.id] ?? 0)
             if v > 0 { out.append((Source(key: c.id, value: v, locked: locked), locked ? 2 : c.target != nil ? 1 : 0, i)) }
         }
@@ -508,13 +510,18 @@ public enum Engine {
             if cardId(k) != nil && mode != .last && mode != .zero { return nil }
             var want = 0
             let came = calc.envelope(m, k).inflow          // imposto da PJ já entrou
+            // Dinheiro que o "Parcelei a fatura" levou do cartão para o pote: não é distribuição, não se repete nem se desfaz.
+            func parceled(_ month: String) -> Int {
+                b.tx.values.reduce(0) { $0 + ($1.moved == 0 || Dates.month($1.date) != month ? 0 : k == "par" ? $1.moved : k == cardKey($1.acc) ? -$1.moved : 0) }
+            }
             switch mode {
-            case .last: want = calc.envelope(past[0], k).assigned
+            case .last: want = calc.envelope(past[0], k).assigned - parceled(past[0])
             case .spent: want = max(0, calc.envelope(past[0], k).spent - came)
             case .avg:
                 if !had.isEmpty { want = max(0, Int((Double(had.reduce(0) { $0 + calc.envelope($1, k).spent }) / Double(had.count)).rounded()) - came) }
             case .zero, .need: break
             }
+            want += parceled(m)
             let now = calc.envelope(m, k).assigned
             return want == now ? nil : Allocation(k, want - now)
         }
