@@ -108,7 +108,7 @@ struct LogView: View {
     private func row(_ t: Tx, first: Bool, last: Bool) -> some View {
         HStack(spacing: 4) {
             Button { sheet = .tx(t.id) } label: { TxRow(tx: t) }.buttonStyle(.plain)
-            if checking {
+            if checking && t.kind != .start && t.kind != .adjust {      // saldo inicial e ajuste já contam como conferidos
                 Button { toggle(t) } label: {
                     Image(systemName: t.clr ? "checkmark.circle.fill" : "circle").font(.title3)
                         .foregroundStyle(t.clr ? Color.good : Color.soft).frame(width: 44, height: 44).contentShape(.rect)

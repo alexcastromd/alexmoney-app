@@ -381,7 +381,8 @@ public enum Importer {
 
     /// "tênis 600 em 6x nubank" → rascunho para a pessoa conferir. Valor zero: não entendeu o valor.
     /// `value`: o valor já digitado à mão. A frase continua preenchendo o resto, e "Posto 24 horas" mantém o 24.
-    public static func parseText(_ b: Budget, _ text: String, today: String, value: Int? = nil) -> Tx {
+    /// `usual`: a conta que vale quando a frase não cita nenhuma.
+    public static func parseText(_ b: Budget, _ text: String, today: String, value: Int? = nil, usual: String? = nil) -> Tx {
         // Cada pedaço entendido vira uma marca: ¦ (valor, data, parcelas) ou § (conta). Preposição só sai quando está colada em uma marca.
         var s = " " + noise.replace(plain(text), " ") + " ", date = today, n = 1
         let each = perParcel.test(s)                          // "10x de 250" dá o valor da parcela
@@ -415,7 +416,8 @@ public enum Importer {
             if let r = s.range(of: " \(cut) ", options: .backwards) { s.replaceSubrange(r, with: " § ") }
             let twins = accs.filter { core($0).first == core(found).first }
             if let pick = twins.first(where: { $0.type == (wantsCash ? .cash : .card) }), wantsCard || wantsCash || twins.count > 1 { acc = pick }
-        } else { acc = accs.first { $0.type == (wantsCash ? .cash : .card) } ?? accs.first }
+        } else if let a = accs.first(where: { $0.id == usual }), (wantsCash ? !a.isCard : (!wantsCard || a.isCard)) { acc = a }
+        else { acc = accs.first { $0.type == (wantsCash ? .cash : .card) } ?? accs.first }
 
         let nums = number.all(s), pick: Rx.Match?
         if let value { pick = nums.last(where: { $0.text.hasPrefix("r$") || money($0.groups[1]) == value }) } else {

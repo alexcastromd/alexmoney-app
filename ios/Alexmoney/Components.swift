@@ -304,7 +304,7 @@ struct FieldFocus { var state: FocusState<String?>.Binding; var id: String }
 /// Fecha o teclado, qualquer que seja o campo aberto.
 @MainActor func hideKeyboard() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
 
-/// Só o campo do valor, para linhas que já têm o próprio nome.
+/// Só o campo do valor. Os números entram pelos centavos, como em Registrar: 4000 é 40,00.
 struct MoneyInput: View {
     var title: String
     @Binding var value: Int
@@ -315,10 +315,19 @@ struct MoneyInput: View {
         if let focus { field.focused(focus.state, equals: focus.id) } else { field }
     }
     private var field: some View {
-        TextField("0,00", text: $text).keyboardType(.decimalPad).monospacedDigit().accessibilityLabel(title)
-            .onAppear { text = value == 0 ? "" : plainNum(value) }
-            .onChange(of: text) { _, new in value = Importer.money(new) ?? 0 }
-            .onChange(of: value) { _, new in if (Importer.money(text) ?? 0) != new { text = new == 0 ? "" : plainNum(new) } }
+        TextField("0,00", text: $text).keyboardType(.numberPad).monospacedDigit().accessibilityLabel(title)
+            .onAppear { text = show(value) }
+            .onChange(of: text) { _, new in
+                let v = read(new)
+                if v != value { value = v }
+                if show(v) != new { text = show(v) }
+            }
+            .onChange(of: value) { _, new in if read(text) != new { text = show(new) } }
+    }
+    private func show(_ v: Int) -> String { v == 0 ? "" : num(v) }
+    private func read(_ s: String) -> Int {
+        let v = Int(String(s.filter { ("0"..."9").contains($0) }.drop { $0 == "0" }.prefix(12))) ?? 0
+        return s.contains("-") || s.contains("−") ? -v : v
     }
 }
 

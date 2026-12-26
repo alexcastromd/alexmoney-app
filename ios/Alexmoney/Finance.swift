@@ -231,7 +231,7 @@ struct NamePicker: View {
         VStack(alignment: .leading, spacing: 12) {
             Flow(spacing: 8) {
                 ForEach(items) { item in
-                    chip(item.title, on: item.id == chosen, color: item.color, symbol: used(item.id) ? "checkmark" : nil) {
+                    chip(item.title, on: item.id == chosen, color: item.color, dim: used(item.id)) {
                         if used(item.id) { ask("\(item.title) \(item.title == BankPicker.wallet ? "2" : "PJ")") } else { asking = false; pick(item.id) }
                     }
                 }
@@ -259,16 +259,16 @@ struct NamePicker: View {
         writing = false; asking = false
         pick(name)
     }
-    private func chip(_ title: String, on: Bool, color: Color? = nil, symbol: String? = nil, action: @escaping () -> Void) -> some View {
+    private func chip(_ title: String, on: Bool, color: Color? = nil, symbol: String? = nil, dim: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 if on || symbol != nil { Image(systemName: on ? "checkmark" : symbol ?? "").font(.footnote.weight(.bold)) } else if let color { Circle().fill(color).frame(width: 12, height: 12) }
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
             }
             .padding(.horizontal, 14).frame(minHeight: 44)
-            .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
+            .foregroundStyle(on ? Color.onAct : dim ? Color.soft : Color.primary).background(on ? Color.act : Color.act.opacity(dim ? 0.05 : 0.1), in: .capsule).contentShape(.capsule)
         }
-        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityHint(dim ? "Você já tem. Toque para adicionar outra com outro nome" : "")
     }
 }
 
@@ -381,7 +381,7 @@ struct Chevron: View {
     var body: some View { Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft).accessibilityHidden(true) }
 }
 
-/// Dia do mês em uma grade que abre na própria linha: todos os dias à vista.
+/// Dia do mês em uma grade que abre logo abaixo: todos os dias à vista. São duas linhas da lista, para a de cima não sair do lugar ao abrir.
 struct DayField: View {
     var title: String
     var symbol: String?
@@ -389,30 +389,29 @@ struct DayField: View {
     var missing = false
     @State private var open = false
     var body: some View {
-        VStack(spacing: 10) {
-            Button { hideKeyboard(); withAnimation { open.toggle() } } label: {
-                HStack {
-                    FieldLabel(title: title, symbol: symbol).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(value.map { "Dia \($0)" } ?? "Escolha").foregroundStyle(missing && value == nil ? Color.miss : value == nil ? Color.soft : Color.brand)
-                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.soft).rotationEffect(.degrees(open ? 180 : 0)).accessibilityHidden(true)
-                }
-                .frame(minHeight: 32).contentShape(.rect)
+        Button { hideKeyboard(); withAnimation { open.toggle() } } label: {
+            HStack {
+                FieldLabel(title: title, symbol: symbol).frame(maxWidth: .infinity, alignment: .leading)
+                Text(value.map { "Dia \($0)" } ?? "Escolha").foregroundStyle(missing && value == nil ? Color.miss : value == nil ? Color.soft : Color.brand)
+                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.soft).rotationEffect(.degrees(open ? 180 : 0)).accessibilityHidden(true)
             }
-            .buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value.map { "Dia \($0)" } ?? "Não escolhido").accessibilityAddTraits(.isButton)
-            if open {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
-                    ForEach(1...31, id: \.self) { d in
-                        let on = d == value
-                        Button { value = d; withAnimation { open = false } } label: {
-                            Text("\(d)").font(.body.weight(on ? .bold : .regular)).monospacedDigit().frame(maxWidth: .infinity, minHeight: 44)
-                                .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.08), in: .rect(cornerRadius: 10)).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain).accessibilityLabel("Dia \(d)").accessibilityAddTraits(on ? .isSelected : [])
+            .frame(minHeight: 32).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value.map { "Dia \($0)" } ?? "Não escolhido").accessibilityAddTraits(.isButton)
+        .listRowSeparator(open ? .hidden : .automatic, edges: .bottom)
+        .sensoryFeedback(.selection, trigger: value)
+        if open {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                ForEach(1...31, id: \.self) { d in
+                    let on = d == value
+                    Button { value = d; withAnimation { open = false } } label: {
+                        Text("\(d)").font(.body.weight(on ? .bold : .regular)).monospacedDigit().frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.08), in: .rect(cornerRadius: 10)).contentShape(.rect)
                     }
+                    .buttonStyle(.plain).accessibilityLabel("Dia \(d)").accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
         }
-        .sensoryFeedback(.selection, trigger: value)
     }
 }
 

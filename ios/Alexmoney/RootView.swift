@@ -29,7 +29,7 @@ struct RootView: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) { ToastView() }
+        .overlay(alignment: .top) { ToastView(top: true) }      // embaixo, taparia o pote que acabou de mudar
         .sheets($sheet)
         .sheet(isPresented: $model.showingSettings) { SettingsView(behind: scheme) }
         .preferredColorScheme(theme.scheme)
@@ -115,7 +115,8 @@ private struct NoticeBar: View {
 
 struct ToastView: View {
     @Environment(AppModel.self) private var model
-    var inset = 128.0
+    var inset = 0.0
+    var top = false
     var body: some View {
         ZStack {
             if let t = model.toast {
@@ -125,9 +126,9 @@ struct ToastView: View {
                     if t.canUndo { Button { model.undo() } label: { Text("Desfazer").fontWeight(.bold).frame(minHeight: 44).contentShape(.rect) } }
                 }
                 .font(.subheadline).padding(.horizontal, 18).frame(minHeight: 48)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .background(Color.card, in: .capsule).overlay { Capsule().strokeBorder(Color.soft.opacity(0.25), lineWidth: 1) }.shadow(color: .black.opacity(0.18), radius: 12, y: 4)
                 .padding(.bottom, inset)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.move(edge: top ? .top : .bottom).combined(with: .opacity))
                 .task(id: t.id) {
                     AccessibilityNotification.Announcement(t.text).post()
                     try? await Task.sleep(for: .seconds(6))

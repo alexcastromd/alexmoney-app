@@ -177,3 +177,14 @@ func marketIsAPlace() {
     #expect(acc("aluguel pago 1800") == "a")
     #expect(acc("padaria 20 no mercado pago") == "b")
 }
+
+@Test("frase: sem citar conta, fica a de costume; parcelado e débito ainda pedem o tipo certo")
+func usualAccount() {
+    var b = Budget()
+    b.accounts["c"] = Account(id: "c", name: "Nubank", type: .card, close: 3, due: 10, ord: 0)
+    b.accounts["a"] = Account(id: "a", name: "Itaú conta", type: .cash, ord: 1)
+    func acc(_ t: String, _ usual: String?) -> String { Importer.parseText(b, t, today: "2026-01-15", usual: usual).acc }
+    #expect(acc("picolé 5", nil) == "c" && acc("picolé 5", "a") == "a")
+    #expect(acc("tênis 600 em 6x", "a") == "c" && acc("picolé 5 no débito", "c") == "a")
+    #expect(acc("picolé 5 no nubank", "a") == "c")
+}

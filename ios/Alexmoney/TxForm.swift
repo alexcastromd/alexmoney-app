@@ -8,14 +8,22 @@ struct TxForm: View {
     var mode: Mode
 
     var body: some View {
-        let acc = model.activeCards.first?.id ?? model.activeAccounts.first?.id ?? "", b = model.budget
+        let b = model.budget
         switch mode {
-        case .new: TxEditor(initial: Tx(acc: acc, date: model.today), smart: true)
+        case .new: TxEditor(initial: Tx(acc: usual, date: model.today), smart: true)
         case .edit(let id): if let t = b.tx[id] { TxEditor(initial: t, isNew: false) }
         case .recurring(let id): if let r = b.recs[id] { TxEditor(initial: r.next(), isNew: false, rec: r) }
         case .pay(let card): TxEditor(initial: Tx(kind: .transfer, acc: model.cashAccounts.first?.id ?? "", to: card, v: model.card(card)?.toPay ?? 0, date: model.today, desc: "Pagamento da fatura"))
         case .interest(let card): TxEditor(initial: Tx(acc: card, cat: b.cats["jur"] == nil ? nil : "jur", date: model.today, desc: "Juros"))
         }
+    }
+
+    /// A conta aberta em Movimentos; senão, a do último gasto lançado à mão; senão, o primeiro cartão.
+    private var usual: String {
+        let active = Set(model.activeAccounts.map(\.id))
+        if model.section == .log, case .account(let id) = model.logFilter, active.contains(id) { return id }
+        if let last = model.budget.txList.last(where: { $0.kind == .expense && $0.ref == nil && active.contains($0.acc) }) { return last.acc }
+        return model.activeCards.first?.id ?? model.activeAccounts.first?.id ?? ""
     }
 }
 
@@ -263,7 +271,7 @@ private struct TxEditor: View {
             FieldRow(title: "Pote") {
                 if let c = t.cat { Seal(symbol: model.symbol(c), color: model.color(c)) } else { FieldIcon(symbol: "tray") }
             } content: {
-                Text(t.cat == nil ? "Escolher" : model.potName(t.cat)).foregroundStyle(t.cat == nil ? Color.soft : Color.primary).lineLimit(1)
+                Text(t.cat == nil ? (amount > 0 ? "Sem pote, escolha um" : "Escolher") : model.potName(t.cat)).foregroundStyle(t.cat != nil ? Color.primary : amount > 0 ? Color.miss : Color.soft).lineLimit(1)
             } trailing: { Chevron() }
         }
         .buttonStyle(.plain)
@@ -312,7 +320,7 @@ private struct TxEditor: View {
                 Fields {
                     if t.kind == .expense {
                         menu("Parcelas", "square.stack") {
-                            Picker("Parcelas", selection: Binding { t.n } set: { t.n = $0; t.first = min(t.first, $0); pickedParcels = true }) {
+                            Picker("Parcelas", selection: Binding { t.n } set: { typing = false; naming = false; t.n = $0; t.first = min(t.first, $0); pickedParcels = true }) {
                                 Text("À vista").tag(1)
                                 ForEach(2...48, id: \.self) { n in Text(amount > 0 ? "\(n)x de \(num(Engine.parcels(amount, n)[1]))" : "\(n)x").tag(n) }
                             }
@@ -433,7 +441,7 @@ private struct TxEditor: View {
         }
         // Valor digitado à mão não é trocado; conta, data, parcelas e nome continuam vindo da frase.
         let byHand = amount != 0 && amount != parsed
-        let x = Importer.parseText(model.budget, text, today: model.today, value: byHand ? amount : nil)
+        let x = Importer.parseText(model.budget, text, today: model.today, value: byHand ? amount : nil, usual: initial.acc)
         if !byHand { parsed = x.v; amount = x.v }
         t.desc = x.desc
         if !pickedKind && t.split == nil { t.kind = x.kind }

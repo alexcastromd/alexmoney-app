@@ -60,7 +60,11 @@ private struct PotEditor: View {
                     Stepper("Distribuído, de 10 em 10 reais", value: $assigned, step: 1_000).labelsHidden()
                 }
                 level(top: max(card != nil ? goal : pot?.target?.v ?? 0, saved + need, saved) + 50_000)
-                if left > 0 { Button("Completar \(card != nil ? "a fatura" : "a meta") com \(num(left))") { withAnimation { assigned = saved + need } } }
+                if card != nil || pot?.target != nil {
+                    if left > 0 { Button("Completar \(card != nil ? "a fatura" : "a meta") com \(num(left))") { withAnimation { assigned = saved + need } } }
+                } else if min(left, free) > 0 {         // sem meta, só o que gastou a mais, até onde o livre alcança
+                    Button("Cobrir com o dinheiro livre: \(num(min(left, free)))") { withAnimation { assigned += min(left, free) } }
+                }
                 if hole > 0 { Button("Cobrir com outro pote") { nested = .cover(key) }.disabled(pending) }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
