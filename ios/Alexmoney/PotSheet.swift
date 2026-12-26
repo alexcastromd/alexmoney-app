@@ -343,6 +343,8 @@ struct CoverSheet: View {
 struct DistributeSheet: View {
     @Environment(AppModel.self) private var model
     var fixing = false
+    /// A sugestão escolhida no brilho da folha de distribuir.
+    var start = AssignMode.need
     @State private var mode = AssignMode.need
     @State private var plan: [Step] = []
 
@@ -369,9 +371,7 @@ struct DistributeSheet: View {
             if fixing {
                 Section {} footer: { Text("Você distribuiu mais do que tem. Estes potes são os que fazem menos falta; mude o que quiser.") }
             } else {
-                Section {
-                    Chips(items: AssignMode.allCases.map { .init(id: $0.rawValue, name: names[$0]!) }, selection: mode.rawValue) { mode = AssignMode(rawValue: $0) ?? .need }
-                } footer: {
+                Section {} header: { Text(names[mode]!) } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(help[mode]!)
                         if model.usualIncome > 0 && model.goalTotal > model.usualIncome { Hint("Suas metas pedem \(reais(model.goalTotal)) por mês e costumam entrar \(reais(model.usualIncome)). Vale diminuir alguma.", alert: true) }
@@ -400,8 +400,7 @@ struct DistributeSheet: View {
                 } header: { Text("Fica de fora") } footer: { Text("O que faltar de uma fatura no vencimento paga juros.") }
             }
         }
-        .onAppear(perform: rebuild)
-        .onChange(of: mode) { withAnimation { rebuild() } }
+        .onAppear { mode = start; rebuild() }
     }
 
     private var essentials: some View {

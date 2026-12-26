@@ -47,6 +47,7 @@ struct RootView: View {
         .overlay(alignment: .top) { ToastView(top: true) }      // embaixo, taparia o pote que acabou de mudar
         .sheets($sheet)
         .sheet(isPresented: $model.showingSettings) { SettingsView(behind: scheme) }
+        .sheet(isPresented: $model.planEditing) { AssignSheet() }
         .preferredColorScheme(theme.scheme)
         .sheet(item: $arrived) { ImportSheet(text: $0.text) }
         .modifier(ConfirmRestore(copy: $copy))
@@ -85,7 +86,7 @@ struct RootView: View {
         UIView.setAnimationsEnabled(false)
         for name in names.split(separator: ",").map(String.init) + ["fim"] {
             if name != "fim" {
-                sheet = nil; model.showingSettings = false; PhotoTour.shared.screen = ""
+                sheet = nil; model.showingSettings = false; model.planEditing = false; PhotoTour.shared.screen = ""
                 try? await Task.sleep(for: .milliseconds(400))       // a janela anterior fecha antes de abrir outra
                 theme = name.hasSuffix("-escuro") ? .dark : .light
                 show(name.replacing("-escuro", with: ""))
@@ -105,7 +106,7 @@ struct RootView: View {
         case "mes", "fatura": model.section = .month
         case "analise": model.section = .log
         case "pote": sheet = .pot("mer")
-        case "distribuir": sheet = .distribute
+        case "distribuir": model.section = .month; model.planEditing = true
         case "cobrir": sheet = .cover("mer")
         case "corrigir": model.change { $0.assign(model.now, "via", 1_400_000) }; sheet = .fix
         case "reserva": model.change { $0.cats["res"]?.target?.cap = 1_500_000 }; sheet = .editPot("res")

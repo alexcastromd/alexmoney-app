@@ -1,24 +1,15 @@
 import AlexmoneyCore
 import SwiftUI
 
-/// O Plano: quanto há em cada pote e, ao distribuir, o campo de cada um na própria linha.
+/// O Plano: quanto há em cada pote. Distribuir abre uma folha por cima (`AssignSheet`).
 struct MonthView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.scenePhase) private var phase
     @State private var path: [String] = []
     @State private var sheet: Sheet?
-    @State private var draft: Draft?                     // o valor que está sendo digitado
-    @State private var history: [[String: [String: Int]]] = []     // distribuições para o desfazer
-    @State private var undone: [String: [String: Int]]?
     @State private var closed = Set<String>()            // grupos recolhidos
     @State private var explain = false
-    @FocusState private var focus: String?
 
     enum Filter: String, CaseIterable { case all = "Todos", need = "Falta", has = "Sobra" }
-    /// Só é gravado quando a digitação termina, e no mês em que começou.
-    private struct Draft: Equatable { var key: String; var month: String; var value: Int }
-
-    private var editing: Bool { model.planEditing }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -28,11 +19,9 @@ struct MonthView: View {
                 } else {
                     band
                     ScrollView { VStack(alignment: .leading, spacing: 0) { plan }.padding(.bottom, 24) }
-                        .scrollDismissesKeyboard(.interactively)
                 }
             }
             .background(Color.page)
-            .safeAreaInset(edge: .bottom) { keys }
             .navigationTitle("Plano")
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
@@ -40,57 +29,24 @@ struct MonthView: View {
             .navigationDestination(for: String.self) { InvoiceView(id: $0) }
         }
         .sheets($sheet)
-        .alert("Contas no vermelho", isPresented: $explain) { Button("OK") {} } message: {
-            Text("Falta \(reais(-model.free)) nas contas. O próximo dinheiro cobre isso primeiro; depois dá para distribuir.")
-        }
-        .onChange(of: focus) { commit() }
-        .onChange(of: model.budget.assigned) { old, new in
-            if new == undone { undone = nil } else if editing { history.append(old) }
-        }
-        .onChange(of: model.planEditing) { history = [] }
-        .onChange(of: phase) { _, new in if new != .active { focus = nil; commit(all: true) } }
-        .onDisappear { focus = nil; commit(all: true) }
+        .redAccounts($explain)
         #if DEBUG
         .onChange(of: PhotoTour.shared.screen, initial: true) { _, name in if PhotoTour.on { path = name == "fatura" ? ["c1"] : [] } }
         #endif
     }
 
-    /// `all` grava mesmo o campo que ainda tem o teclado: antes de abrir outra coisa ou de distribuir.
-    private func commit(all: Bool = false) {
-        guard let d = draft, all || d.key != focus else { return }
-        draft = nil
-        if d.value != model.calc.envelope(d.month, d.key).assigned {
-            model.change { $0.assign(d.month, d.key, d.value) }
-        }
-    }
-    private func finish() { focus = nil; commit(all: true) }
-    private func undo() {
-        finish()
-        guard let old = history.popLast() else { return }
-        undone = old
-        model.change { $0.assigned = old }
-    }
-
     // ---------- barra do topo ----------
     @ToolbarContentBuilder private var bar: some ToolbarContent {
-        if editing {
-            ToolbarItem(placement: .topBarLeading) { Button("Desfazer", systemImage: "arrow.uturn.backward", action: undo).disabled(history.isEmpty) }
-        } else {
-            ToolbarItemGroup(placement: .topBarLeading) {
-                Button("Distribuir", systemImage: "pencil") { model.planEditing = true }
-                filterMenu
-            }
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button("Distribuir", systemImage: "pencil") { model.planEditing = true }
+            filterMenu
         }
         ToolbarItem(placement: .principal) {
-            MonthButton(month: model.month, note: note) { m in finish(); withAnimation { model.month = m } }
+            MonthButton(month: model.month) { m in withAnimation { model.month = m } }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            if editing {
-                Button("Concluir", systemImage: "checkmark") { finish(); withAnimation { model.planEditing = false } }.buttonStyle(.glassProminent).tint(Color.water)
-            } else {
-                Menu("Mais ações", systemImage: "ellipsis") {
-                    Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
-                }
+            Menu("Mais ações", systemImage: "ellipsis") {
+                Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
             }
         }
     }
@@ -99,12 +55,6 @@ struct MonthView: View {
         return Menu("Filtrar", systemImage: model.planFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
             Picker("Mostrar", selection: $model.planFilter) { ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) } }
         }
-    }
-    /// Só ao distribuir: quanto ainda falta para as metas do mês.
-    private var note: String? {
-        guard editing, model.month >= model.now else { return nil }
-        let lack = Engine.lacking(model.budget, model.calc, model.month, today: model.today)
-        return lack > 0 ? "Faltam \(num(lack))" : nil
     }
 
     // ---------- faixa ----------
@@ -115,28 +65,24 @@ struct MonthView: View {
             Button(action: tapPill) {
                 HStack(spacing: 16) {
                     Money(value: free)
-                    Image(systemName: free < 0 ? "exclamationmark.triangle" : editing ? "sparkles" : "chevron.right")
+                    Image(systemName: free < 0 ? "exclamationmark.triangle" : "chevron.right")
                         .font(.body.weight(.semibold)).foregroundStyle(Color.band)
                         .frame(width: 40, height: 40).background(.white, in: .circle)
                 }
                 .padding(.leading, 22).padding(.trailing, 8).padding(.vertical, 8).contentShape(.capsule)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.tint(.white.opacity(0.16)).interactive(), in: .capsule)
+            .glassEffect(.clear.interactive(), in: .capsule)
+            .overlay { Capsule().strokeBorder(.white.opacity(0.3), lineWidth: 1).allowsHitTesting(false) }
             .frame(maxWidth: .infinity)
             .accessibilityLabel("\(free < 0 ? "Falta nas contas ou a mais nos potes" : "Para distribuir"): \(reais(free))")
-            .accessibilityHint(free < 0 ? "Ver o que fazer" : editing ? "Sugerir divisão" : "Distribuir")
+            .accessibilityHint(free < 0 ? "Ver o que fazer" : "Distribuir")
         }
     }
     private func tapPill() {
-        finish()
-        if model.free < 0 {
-            if model.canFix { sheet = .fix } else { explain = true }
-        } else if editing {
-            sheet = .distribute
-        } else {
-            withAnimation { model.planEditing = true }
-        }
+        if model.free >= 0 { model.planEditing = true }
+        else if model.canFix { sheet = .fix }
+        else { explain = true }
     }
 
     // ---------- conteúdo ----------
@@ -185,7 +131,6 @@ struct MonthView: View {
         let all = model.budget.catList.filter { p in
             let env = model.envelope(p.id)
             if p.hidden && env.avail == 0 && env.spent == 0 { return false }
-            if p.id == focus { return true }                 // não some da lista enquanto se digita nele
             switch model.planFilter {
             case .all: return true
             case .need: return env.avail < 0 || model.need(p).need > 0
@@ -197,22 +142,11 @@ struct MonthView: View {
 
     @ViewBuilder private func group(_ g: (name: String, pots: [Pot])) -> some View {
         let open = !closed.contains(g.name)
-        Button { withAnimation { closed.formSymmetricDifference([g.name]) } } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).rotationEffect(.degrees(open ? 0 : -90))
-                Text(g.name).frame(maxWidth: .infinity, alignment: .leading)
-                Text(editing ? "Distribuído" : num(g.pots.reduce(0) { $0 + model.envelope($1.id).avail })).monospacedDigit()
-            }
-            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft)
-            .padding(.horizontal, inner - 4).padding(.top, 8).frame(minHeight: 44).contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityAddTraits(.isHeader).accessibilityValue(open ? "aberto" : "recolhido")
+        GroupToggle(name: g.name, total: num(g.pots.reduce(0) { $0 + model.envelope($1.id).avail }), open: open) { closed.formSymmetricDifference([g.name]) }
         if open {
             Card {
                 ForEach(g.pots) { p in
-                    PlanRow(pot: p, editing: editing, assigned: Binding { draft?.key == p.id ? draft!.value : model.envelope(p.id).assigned }
-                                                                 set: { draft = Draft(key: p.id, month: model.month, value: $0) },
-                            focus: $focus) { finish(); sheet = .pot(p.id) }
+                    PlanRow(pot: p) { sheet = .pot(p.id) }
                         .contextMenu { actions(p, g) }
                 }
             }
@@ -231,26 +165,191 @@ struct MonthView: View {
     private func move(_ p: Pot, _ group: String, before: String?) {
         withAnimation { model.change("Pote movido") { $0.moveCategories([p.id], to: group, before: before) } }
     }
+}
 
-    // ---------- atalhos sobre o teclado ----------
-    @ViewBuilder private var keys: some View {
-        if let key = focus, let p = model.budget.cats[key] {
-            let saved = model.envelope(key).assigned, lack = model.need(p).need
-            let last = model.calc.envelope(Dates.add(model.month, -1), key).assigned
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    if lack > 0 { chip("Falta \(num(lack))", key, saved + lack) }
-                    if last != 0 { chip("Mês passado \(num(last))", key, last) }
-                    chip("Zerar", key, 0)
-                    Button("Pronto") { focus = nil }.buttonStyle(.glassProminent)
-                }
-                .padding(.horizontal, side).padding(.vertical, 8)
+/// Distribuir o mês: uma folha por cima do Plano, com um campo em cada pote.
+struct AssignSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @State private var sheet: Sheet?
+    @State private var draft: Draft?                     // o valor que está sendo digitado
+    @State private var history: [[String: [String: Int]]] = []     // distribuições para o desfazer
+    @State private var undone: [String: [String: Int]]?
+    @State private var closed = Set<String>()
+    @State private var suggestion = AssignMode.need
+    @State private var suggesting = false
+    @State private var explain = false
+    @FocusState private var focus: String?
+
+    /// Só é gravado quando a digitação termina, e no mês em que começou.
+    private struct Draft: Equatable { var key: String; var month: String; var value: Int }
+
+    private static let suggestions: [(AssignMode, String)] = [(.need, "O que falta"), (.last, "Como no mês passado"), (.spent, "Gasto do mês passado"), (.avg, "Média de gasto"), (.zero, "Zerar")]
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                card
+                ScrollView { VStack(alignment: .leading, spacing: 0) { ForEach(groups, id: \.name) { group($0) } }.padding(.bottom, 24) }
+                    .scrollDismissesKeyboard(.interactively)
             }
-            .scrollIndicators(.hidden)
+            .background(Color.page)
+            .safeAreaInset(edge: .bottom) { bottom }
+            .navigationTitle("Distribuir")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Desfazer", systemImage: "arrow.uturn.backward", action: undo).disabled(history.isEmpty) }
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text("Distribuir").font(.headline)
+                        Text(subtitle).font(.caption).foregroundStyle(Color.soft).monospacedDigit()
+                    }
+                    .lineLimit(1).accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
+        .sheets($sheet)
+        .sheet(isPresented: $suggesting) { DistributeSheet(start: suggestion) }
+        .redAccounts($explain)
+        .onChange(of: focus) { commit() }
+        .onChange(of: model.budget.assigned) { old, new in
+            if new == undone { undone = nil } else { history.append(old) }
+        }
+        .onChange(of: phase) { _, new in if new != .active { finish() } }
+        .onDisappear { finish() }
+    }
+
+    private var subtitle: String {
+        let month = monthName(model.month).capitalizedFirst
+        if model.month < model.now { return month }
+        let lack = Engine.lacking(model.budget, model.calc, model.month, today: model.today)
+        return lack > 0 ? "\(month) · faltam \(num(lack))" : month
+    }
+
+    /// `all` grava mesmo o campo que ainda tem o teclado: antes de abrir outra coisa ou de fechar.
+    private func commit(all: Bool = false) {
+        guard let d = draft, all || d.key != focus else { return }
+        draft = nil
+        if d.value != model.calc.envelope(d.month, d.key).assigned {
+            model.change { $0.assign(d.month, d.key, d.value) }
         }
     }
+    private func finish() { focus = nil; commit(all: true) }
+    private func undo() {
+        finish()
+        guard let old = history.popLast() else { return }
+        undone = old
+        model.change { $0.assigned = old }
+    }
+
+    /// Quanto ainda há para distribuir, e o brilho com as sugestões.
+    private var card: some View {
+        let free = model.free
+        return HStack(spacing: 12) {
+            Money(value: free).frame(maxWidth: .infinity, alignment: .leading)
+            if free < 0 {
+                Button { finish(); if model.canFix { sheet = .fix } else { explain = true } } label: { round("exclamationmark.triangle") }
+                    .accessibilityLabel("Ver o que fazer")
+            } else {
+                Menu {
+                    ForEach(Self.suggestions, id: \.0) { mode, name in
+                        Button(name) { finish(); suggestion = mode; suggesting = true }
+                    }
+                } label: { round("sparkles") }
+                .accessibilityLabel("Sugerir divisão")
+            }
+        }
+        .foregroundStyle(.white).padding(.leading, 22).padding(.trailing, 12).padding(.vertical, 12)
+        .background(Color.band, in: .rect(cornerRadius: 24))
+        .padding(.horizontal, side).padding(.top, 8).padding(.bottom, 4)
+    }
+    private func round(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(Color.band)
+            .frame(width: 48, height: 48).background(.white, in: .circle)
+    }
+
+    private var groups: [(name: String, pots: [Pot])] {
+        model.budget.groupList.map { g in (name: g, pots: model.pots.filter { $0.group == g }) }.filter { !$0.pots.isEmpty }
+    }
+
+    @ViewBuilder private func group(_ g: (name: String, pots: [Pot])) -> some View {
+        let open = !closed.contains(g.name)
+        GroupToggle(name: g.name, total: nil, open: open) { finish(); closed.formSymmetricDifference([g.name]) }
+        if open {
+            Card {
+                ForEach(g.pots) { p in
+                    PlanRow(pot: p, assigned: Binding { draft?.key == p.id ? draft!.value : model.envelope(p.id).assigned }
+                                              set: { draft = Draft(key: p.id, month: model.month, value: $0) },
+                            focus: $focus) { finish(); sheet = .pot(p.id) }
+                }
+            }
+        }
+    }
+
+    /// Com o teclado aberto, os atalhos numa barra própria; sem ele, o botão de concluir.
+    private var bottom: some View {
+        Group {
+            if let key = focus, let p = model.budget.cats[key] {
+                let saved = model.envelope(key).assigned, lack = model.need(p).need
+                let last = model.calc.envelope(Dates.add(model.month, -1), key).assigned
+                HStack(spacing: 8) {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            if lack > 0 { chip("Falta \(num(lack))", key, saved + lack) }
+                            if last != 0 { chip("Mês passado \(num(last))", key, last) }
+                            chip("Zerar", key, 0)
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    Button("Pronto") { focus = nil }.buttonStyle(.glassProminent)
+                }
+                .padding(.vertical, 8)
+            } else {
+                Button { finish(); dismiss() } label: { Text("Concluir").frame(maxWidth: .infinity) }
+                    .buttonStyle(.glassProminent).controlSize(.large).padding(.top, 12).padding(.bottom, 4)
+            }
+        }
+        .padding(.horizontal, side)
+        .background(Color.card, ignoresSafeAreaEdges: .bottom)
+    }
     private func chip(_ title: String, _ key: String, _ v: Int) -> some View {
-        Button(title) { draft = Draft(key: key, month: model.month, value: v) }.buttonStyle(.glass)
+        Button(title) { draft = Draft(key: key, month: model.month, value: v) }.buttonStyle(.bordered)
+    }
+}
+
+/// Nome de um grupo de potes, que recolhe e abre.
+private struct GroupToggle: View {
+    var name: String
+    var total: String?
+    var open: Bool
+    var toggle: () -> Void
+    var body: some View {
+        Button { withAnimation { toggle() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).rotationEffect(.degrees(open ? 0 : -90))
+                Text(name).frame(maxWidth: .infinity, alignment: .leading)
+                if let total { Text(total).monospacedDigit() }
+            }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft)
+            .padding(.horizontal, inner - 4).padding(.top, 8).frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(.isHeader).accessibilityValue(open ? "aberto" : "recolhido")
+    }
+}
+
+extension View {
+    /// Quando são as contas que estão no vermelho, não há o que corrigir nos potes: só explicar.
+    func redAccounts(_ shown: Binding<Bool>) -> some View { modifier(RedAccounts(shown: shown)) }
+}
+private struct RedAccounts: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var shown: Bool
+    func body(content: Content) -> some View {
+        content.alert("Contas no vermelho", isPresented: $shown) { Button("OK") {} } message: {
+            Text("Falta \(reais(-model.free)) nas contas. O próximo dinheiro cobre isso primeiro; depois dá para distribuir.")
+        }
     }
 }
 
@@ -277,13 +376,13 @@ private struct PlanRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var size
     var pot: Pot
-    var editing: Bool
-    @Binding var assigned: Int
-    var focus: FocusState<String?>.Binding
+    var assigned: Binding<Int> = .constant(0)
+    /// Com foco, a linha é a de distribuir, com o campo.
+    var focus: FocusState<String?>.Binding? = nil
     var open: () -> Void
 
     var body: some View {
-        let env = model.envelope(pot.id), typing = focus.wrappedValue == pot.id
+        let env = model.envelope(pot.id)
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
             Button(action: open) {
@@ -294,16 +393,17 @@ private struct PlanRow: View {
                         Text(note(env)).font(.footnote).foregroundStyle(Color.soft)
                     }
                     .lineLimit(size.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
-                    if !editing { Available(value: env.avail) }
+                    if focus == nil { Available(value: env.avail) }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if editing {
-                MoneyInput(title: "Distribuído em \(pot.name)", value: $assigned, focus: FieldFocus(state: focus, id: pot.id))
-                    .multilineTextAlignment(.trailing).font(.subheadline).padding(.horizontal, 8).frame(width: Self.field, height: 44)
-                    .background(Color.soft.opacity(0.12), in: .rect(cornerRadius: 10))
-                    .overlay { if typing { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.brand, lineWidth: 2) } }
+            if let focus {
+                let typing = focus.wrappedValue == pot.id
+                MoneyInput(title: "Distribuído em \(pot.name)", value: assigned, focus: FieldFocus(state: focus, id: pot.id))
+                    .multilineTextAlignment(.trailing).font(.subheadline.weight(typing ? .bold : .semibold)).padding(.horizontal, 10).frame(width: Self.field, height: 44)
+                    .background(Color.card, in: .rect(cornerRadius: 12))
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(typing ? Color.brand : Color.soft.opacity(0.4), lineWidth: typing ? 2.5 : 1) }
                     .contentShape(.rect).onTapGesture { focus.wrappedValue = pot.id }
             }
         }

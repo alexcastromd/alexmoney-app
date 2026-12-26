@@ -28,7 +28,7 @@ final class AppModel {
     var arrival: Arrival?
     var section = Section.home
     var planFilter = MonthView.Filter.all
-    /// O Plano está aberto para distribuir, com um campo por pote.
+    /// A folha de distribuir está aberta.
     var planEditing = false
     var showingSettings = false
     var logFilter = LogFilter.all
