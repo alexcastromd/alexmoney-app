@@ -260,8 +260,8 @@ struct TxRow: View {
     }
     private var subtitle: String {
         if let detail { return detail }
-        var p = [model.accountName(tx.acc)]
-        if tx.kind == .transfer { p.append("para \(model.accountName(tx.to))") }
+        var p = [model.accountTag(tx.acc)]
+        if tx.kind == .transfer { p.append("para \(model.accountTag(tx.to))") }
         if tx.isPurchase { p.append(tx.isSplit ? "\(tx.split!.count) potes" : model.potName(tx.cat)) }
         if tx.n > 1 { p.append("\(tx.n)x") }
         return p.joined(separator: ", ")
@@ -396,7 +396,7 @@ struct AccountPicker: View {
     var body: some View {
         Picker(selection: $selection) {
             if !accounts.contains(where: { $0.id == selection }) { Text("Escolha").tag(selection) }
-            ForEach(accounts) { Text($0.name).tag($0.id) }
+            ForEach(accounts) { Text($0.isCard ? "Cartão \($0.label)" : $0.label).tag($0.id) }
         } label: { FieldLabel(title: title, symbol: symbol) }
     }
 }
@@ -408,6 +408,8 @@ struct FormSheet<Content: View>: View {
     var confirm: String? = "Salvar"
     var enabled = true
     var dirty = false
+    /// Volta um passo dentro da mesma janela, no lugar de Fechar.
+    var back: (() -> Void)?
     var action: () throws -> Void
     @ViewBuilder var content: Content
     @Environment(\.dismiss) private var dismiss
@@ -425,10 +427,13 @@ struct FormSheet<Content: View>: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { if dirty { asking = true } else { dismiss() } }
+                    if let back { Button("Voltar", systemImage: "chevron.backward", action: back) }
+                    else {
+                        Button(role: .close) { if dirty { asking = true } else { dismiss() } }
                         .confirmationDialog("Descartar o que você digitou?", isPresented: $asking, titleVisibility: .visible) {
                             Button("Descartar", role: .destructive) { dismiss() }
                         }
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) { if let confirm { SaveBar(title: confirm, enabled: enabled, error: error, action: submit) } }

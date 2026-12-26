@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AccountsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var size
     @State private var sheet: Sheet?
 
     var body: some View {
@@ -14,7 +15,7 @@ struct AccountsView: View {
             .navigationTitle("Contas")
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
-            .navigationDestination(for: String.self) { InvoiceView(id: $0) }
+            .navigationDestination(for: String.self) { if model.budget.isCard($0) { InvoiceView(id: $0) } else { AccountView(id: $0) } }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Configurações", systemImage: "gearshape") { model.showingSettings = true } } }
         }
         .sheets($sheet)
@@ -48,31 +49,33 @@ struct AccountsView: View {
         .buttonStyle(.plain)
     }
 
+    /// Cada conta é um cartãozinho; o último quadrado adiciona conta ou cartão.
     @ViewBuilder private var cash: some View {
-        header("Dinheiro", model.cashAccounts.count > 1 ? money : nil)
-        Fields {
+        header("Contas", model.cashAccounts.count > 1 ? money : nil)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: size.isAccessibilitySize ? 1 : 2), spacing: 12) {
             ForEach(model.cashAccounts) { a in
                 let v = Engine.accountBalance(model.budget, a.id), wait = v - Engine.clearedBalance(model.budget, a.id)
-                HStack(spacing: 0) {
-                    Button { model.logFilter = .account(a.id); model.section = .log } label: {
-                        Row(title: a.name, detail: wait != 0 ? "\(num(wait)) a conferir" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "", value: num(v), valueColor: v < 0 ? .miss : .primary) { AccountIcon(account: a) }
-                    }
+                NavigationLink(value: a.id) { AccountTile(name: a.label, value: v, note: wait != 0 ? "\(num(wait)) a conferir" : "") }
                     .buttonStyle(.plain)
-                    Menu {
+                    .contextMenu {
                         Button("Conferir com o banco", systemImage: "checkmark.circle") { sheet = .reconcile(a.id) }
                         Button("Editar conta", systemImage: "pencil") { sheet = .account(a.id) }
-                    } label: { Image(systemName: "ellipsis").foregroundStyle(Color.soft).frame(width: 44, height: 44).contentShape(.rect) }
-                        .accessibilityLabel("Opções de \(a.name)").padding(.trailing, -12)
-                }
-                .cardRow(minHeight: 64)
+                    }
             }
-            action("Adicionar conta", "plus.circle.fill") { sheet = .newAccount(.cash) }
+            Button { sheet = .newAccount(.cash) } label: {
+                VStack(spacing: 6) { Image(systemName: "plus").font(.title3.weight(.semibold)).accessibilityHidden(true); Text("Conta ou cartão").font(.subheadline.weight(.semibold)).multilineTextAlignment(.center) }
+                    .foregroundStyle(Color.brand).padding(12).frame(maxWidth: .infinity, minHeight: 100)
+                    .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Color.soft.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
+                    .contentShape(.rect(cornerRadius: 20))
+            }
+            .buttonStyle(.plain).accessibilityLabel("Adicionar conta ou cartão")
         }
+        .padding(.horizontal, side)
     }
 
     @ViewBuilder private var cards: some View {
-        header("Cartões", model.activeCards.count > 1 ? -cardDebt : nil)
         if !model.activeCards.isEmpty {
+            header("Cartões", model.activeCards.count > 1 ? -cardDebt : nil)
             ScrollView(.horizontal) {
                 HStack(spacing: 14) {
                     ForEach(model.activeCards) { c in
@@ -86,7 +89,6 @@ struct AccountsView: View {
             .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden).contentMargins(.horizontal, side, for: .scrollContent)
             note("A dívida total inclui as parcelas futuras.")
         }
-        Card { action("Adicionar cartão", "plus.circle.fill") { sheet = .newAccount(.card) } }.padding(.top, model.activeCards.isEmpty ? 0 : 12)
     }
 
     @ViewBuilder private var loans: some View {
@@ -121,9 +123,85 @@ struct AccountsView: View {
         let old = model.budget.accountList.filter(\.archived)
         if !old.isEmpty {
             header("Encerradas")
-            Fields { ForEach(old) { a in Button { sheet = .account(a.id) } label: { Row(title: a.name) { AccountIcon(account: a) }.cardRow() }.buttonStyle(.plain) } }
+            Fields { ForEach(old) { a in Button { sheet = .account(a.id) } label: { Row(title: a.label) { AccountIcon(account: a) }.cardRow() }.buttonStyle(.plain) } }
         }
     }
+}
+
+/// Tela de uma conta: o saldo, o que dá para fazer e os últimos movimentos.
+struct AccountView: View {
+    @Environment(AppModel.self) private var model
+    var id: String
+    @State private var sheet: Sheet?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let a = model.budget.accounts[id] { content(a) } else { Text("Conta removida").padding(20) }
+            }
+            .padding(.bottom, 24)
+        }
+        .background(Color.page)
+        .navigationTitle(model.accountName(id))
+        .navigationBarTitleDisplayMode(.inline)
+        .bandBar(CardColor.of(model.accountName(id)).1)
+        .toolbar { ToolbarItem(placement: .pinned) { Button("Editar conta", systemImage: "pencil") { sheet = .account(id) } } }
+        .sheets($sheet)
+        .opened(id)
+    }
+
+    @ViewBuilder private func content(_ a: Account) -> some View {
+        let v = Engine.accountBalance(model.budget, id), wait = v - Engine.clearedBalance(model.budget, id), colors = CardColor.of(a.name)
+        let list = model.budget.txList.filter { $0.acc == id || $0.to == id }
+        Band(level: nil, color: colors.1, water: colors.0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Saldo").font(.subheadline)
+                Money(value: v)
+                Text(wait != 0 ? "\(num(wait)) ainda não conferidos" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "Ainda não conferida com o banco").font(.subheadline).monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+        }
+        HStack(spacing: 12) {
+            quick("Conferir", "checkmark.circle") { sheet = .reconcile(id) }
+            if a.name != BankPicker.wallet { quick("Importar", "square.and.arrow.down") { sheet = .importInto(id) } }
+            if model.cashAccounts.count > 1 { quick("Transferir", "arrow.left.arrow.right") { sheet = .transfer(id) } }
+        }
+        .padding(.horizontal, side).padding(.top, 16)
+        GroupTitle(title: "Movimentos").padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
+        Fields {
+            ForEach(list.suffix(10).reversed()) { t in
+                Button { sheet = .tx(t.id) } label: { TxRow(tx: t, detail: detail(t), value: Engine.effect(t, on: id)).cardRow() }.buttonStyle(.plain)
+            }
+            if list.isEmpty { Text("Nenhum lançamento").foregroundStyle(Color.soft).cardRow() }
+            else { Button { model.logFilter = .account(id); model.section = .log } label: { Text("Ver tudo").fontWeight(.medium).foregroundStyle(Color.brand).cardRow() }.buttonStyle(.plain) }
+        }
+    }
+
+    private func detail(_ t: Tx) -> String {
+        var p = [dayShort(t.date)]
+        if t.kind == .transfer { p.append(t.to == id ? "de \(model.accountTag(t.acc))" : "para \(model.accountTag(t.to))") }
+        if t.isPurchase { p.append(t.isSplit ? "\(t.split!.count) potes" : model.potName(t.cat)) }
+        return p.joined(separator: ", ")
+    }
+    private func quick(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            VStack(spacing: 8) { Image(systemName: symbol).font(.title3).accessibilityHidden(true); Text(title).font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7) }
+                .foregroundStyle(Color.brand).frame(maxWidth: .infinity, minHeight: 80).background(Color.card, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct Opened: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var id: String
+    func body(content: Content) -> some View {
+        content.onAppear { model.openAccount = id }.onDisappear { if model.openAccount == id { model.openAccount = nil } }
+    }
+}
+extension View {
+    /// Enquanto esta conta ou cartão está na tela, Registrar já começa nele.
+    func opened(_ id: String) -> some View { modifier(Opened(id: id)) }
 }
 
 struct AccountForm: View {
@@ -137,7 +215,13 @@ private struct AccountFields: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let old: Account?
-    let type: AccountType
+    @State private var type: AccountType
+    /// Conta nova: primeiro o banco, depois o resto.
+    @State private var picked: Bool
+    /// O nome fica à vista quando não é um banco da lista ou quando já existe.
+    @State private var naming = false
+    @State private var bank = ""
+    @FocusState private var typing: Bool
     @State private var name: String
     @State private var close: Int?
     @State private var due: Int?
@@ -151,60 +235,96 @@ private struct AccountFields: View {
     init(old: Account?, type: AccountType) {
         self.old = old
         self.type = old?.type ?? type
-        self.name = old?.name ?? ""
+        self.picked = old != nil
+        self.name = old?.label ?? ""
         self.close = old?.isCard == true ? old?.close : nil
         self.due = old?.isCard == true ? old?.due : nil
     }
 
     private var isCard: Bool { type == .card }
     private var colors: (Color, Color) { CardColor.of(name) }
+    /// O nome gravado diz quando é conta, para a importação não confundir com o cartão.
+    private var full: String {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        if let old, n == old.label { return old.name }
+        return n.isEmpty ? "" : BankPicker.title(n, card: isCard)
+    }
+    private func used(_ full: String, _ t: AccountType? = nil) -> Bool {
+        let t = t ?? type
+        return model.budget.accounts.values.contains { $0.id != old?.id && (BankPicker.same($0.name, full) || ($0.type == t && BankPicker.same($0.label, t == .card ? full : BankPicker.short(full)))) }
+    }
+
+    private var goBack: (() -> Void)? {
+        if old != nil || !picked { return nil }
+        return { hideKeyboard(); withAnimation { picked = false; name = "" } }
+    }
+    private func choose(_ b: String) {
+        bank = b; name = b
+        if b == BankPicker.wallet { type = .cash } else if b == "XP" { type = .card }
+        else if !b.isEmpty && used(full) {                  // já tem a conta: deve ser o cartão, e vice-versa
+            let other: AccountType = isCard ? .cash : .card
+            if !used(BankPicker.title(b, card: other == .card), other) { type = other }
+        }
+        naming = b.isEmpty || used(full)
+        withAnimation { picked = true }
+        if b.isEmpty { typing = true }
+    }
 
     var body: some View {
-        FormSheet(title: old?.name ?? (isCard ? "Novo cartão" : "Nova conta"), dirty: name != (old?.name ?? "") || (old?.isCard == true && (close != old?.close || due != old?.due)) || balance + closed + open != 0, action: save) {
+        FormSheet(title: old?.label ?? "Adicionar", confirm: !picked ? nil : old != nil ? "Salvar" : isCard ? "Adicionar cartão" : "Adicionar conta", dirty: name != (old?.label ?? "") || (old?.isCard == true && (close != old?.close || due != old?.due)) || balance + closed + open != 0, back: goBack, action: save) {
+            if !picked { Section { BankGrid(pick: choose).heroRow() } header: { Text("Qual banco?") } } else { fields }
+        }
+        .onChange(of: type) { if old == nil && !name.isEmpty && used(full) { naming = true } }
+    }
+
+    @ViewBuilder private var fields: some View {
+        if old == nil && bank != BankPicker.wallet {
+            Section {
+                Picker("Tipo", selection: $type) { Text("Conta").tag(AccountType.cash); Text("Cartão").tag(AccountType.card) }.pickerStyle(.segmented).controlSize(.large).heroRow()
+            }
+        }
+        Section {
+            if isCard {
+                let owed = old.flatMap { model.card($0.id) }.map { $0.owed + $0.future }
+                PlasticCard(name: name, close: close, due: due, caption: old == nil ? "Fatura aberta" : "Dívida total", value: owed ?? (open > 0 ? open : nil)).heroRow()
+            } else if let old {
+                TotalPanel(title: name.isEmpty ? "Sua conta" : name, value: Engine.accountBalance(model.budget, old.id), note: "Saldo atual", color: colors.1, water: colors.0)
+            } else {
+                AmountPanel(title: name.isEmpty ? "Saldo da conta" : "Saldo em \(BankPicker.short(name))", value: $balance, note: from == model.today ? (name == BankPicker.wallet ? "Quanto você tem em dinheiro agora" : "O que aparece no banco agora") : "No começo de \(dayShort(from))", color: colors.1, water: colors.0)
+            }
+        }
+        if old != nil || isCard || naming {
+            Section {
+                if old != nil || naming { TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: "Nubank").focused($typing) }
+                if isCard {
+                    DayField(title: "Dia do fechamento", symbol: "calendar.badge.clock", value: $close)
+                    DayField(title: "Dia do vencimento", symbol: "calendar.badge.exclamationmark", value: $due)
+                }
+            } footer: { if old == nil && !name.isEmpty && used(full) { Hint("Você já tem \(name). Dê outro nome para esta, como \(name) PJ.", alert: true) } else if isCard && old != nil { Text("Mudar o fechamento vale da fatura aberta em diante. As que já fecharam não mudam.") } }
+        }
+        if old == nil {
             Section {
                 if isCard {
-                    let owed = old.flatMap { model.card($0.id) }.map { $0.owed + $0.future }
-                    PlasticCard(name: name, close: close, due: due, caption: old == nil ? "Fatura aberta" : "Dívida total", value: owed ?? (open > 0 ? open : nil)).heroRow()
-                } else if let old {
-                    TotalPanel(title: name.isEmpty ? "Sua conta" : name, value: Engine.accountBalance(model.budget, old.id), note: "Saldo atual", color: colors.1, water: colors.0)
+                    AmountField(title: "Fatura fechada a pagar", symbol: "doc.text.fill", value: $closed)
+                    AmountField(title: "Fatura aberta até agora", symbol: "doc.text", value: $open)
                 } else {
-                    AmountPanel(title: name.isEmpty ? "Saldo da conta" : "Saldo em \(BankPicker.short(name))", value: $balance, note: from == model.today ? (name == BankPicker.wallet ? "Quanto você tem em dinheiro agora" : "O que aparece no banco agora") : "No começo de \(dayShort(from))", color: colors.1, water: colors.0)
+                    DateRow(title: "Começar em", symbol: "calendar", date: $from)
+                    if name != BankPicker.wallet { Toggle("Está no cheque especial", isOn: $negative) }
                 }
+            } footer: {
+                Text(isCard ? "Se for importar as faturas para ver cada compra, deixe os dois em branco."
+                    : "Para ver o mês inteiro, use o dia 1 com o saldo daquele dia.")
             }
-            if old == nil { Section { BankPicker(card: isCard, chosen: name, taken: Set(model.budget.accounts.values.map(\.name))) { name = $0 } } header: { Text("Qual banco?") } }
-            if old != nil || isCard {
-                Section {
-                    if old != nil { TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: isCard ? "Nubank" : "Nubank conta") }
-                    if isCard {
-                        DayField(title: "Dia do fechamento", symbol: "calendar.badge.clock", value: $close)
-                        DayField(title: "Dia do vencimento", symbol: "calendar.badge.exclamationmark", value: $due)
-                    }
-                } footer: { if isCard && old != nil { Text("Mudar o fechamento vale da fatura aberta em diante. As que já fecharam não mudam.") } }
-            }
-            if old == nil {
-                Section {
-                    if isCard {
-                        AmountField(title: "Fatura fechada a pagar", symbol: "doc.text.fill", value: $closed)
-                        AmountField(title: "Fatura aberta até agora", symbol: "doc.text", value: $open)
-                    } else {
-                        DateRow(title: "Começar em", symbol: "calendar", date: $from)
-                        if name != BankPicker.wallet { Toggle("Está no cheque especial", isOn: $negative) }
-                    }
-                } footer: {
-                    Text(isCard ? "Informe só o total e as compras anteriores a hoje não entram de novo ao importar. Se quiser ver compra por compra, deixe os dois em branco e importe as faturas. Lançando à mão uma compra parcelada em andamento, não inclua a parcela dela aqui."
-                        : "Começando no meio do mês, use hoje e o saldo de agora. Se quiser ver o mês inteiro, use o dia 1, com o saldo do começo daquele dia, e importe o extrato desde então.")
-                }
-            }
-            if let old {
-                Section { Button(old.archived ? "Reabrir" : "Encerrar", role: old.archived ? nil : .destructive) { archive(old) } } footer: { if let archiveError { Hint(archiveError, alert: true) } }
-            }
+        }
+        if let old {
+            Section { Button(old.archived ? "Reabrir" : "Encerrar", role: old.archived ? nil : .destructive) { archive(old) } } footer: { if let archiveError { Hint(archiveError, alert: true) } }
         }
     }
 
     private func save() throws {
-        let name = name.trimmingCharacters(in: .whitespaces), today = model.today
-        if name.isEmpty { throw Invalid(old == nil ? "Escolha o banco." : "Dê um nome.") }
-        if name != old?.name && model.budget.accounts.values.contains(where: { $0.id != old?.id && BankPicker.same($0.name, name) }) { throw Invalid("Você já tem \(name). Dê outro nome.") }
+        let name = full, today = model.today
+        if name.isEmpty { throw Invalid("Dê um nome.") }
+        if name != old?.name && used(name) { throw Invalid("Você já tem \(self.name). Dê outro nome.") }
         var a = old ?? Account(id: Budget.newId(), name: name, type: type, ord: (model.budget.accountList.last?.ord ?? -1) + 1)
         a.name = name
         if isCard {

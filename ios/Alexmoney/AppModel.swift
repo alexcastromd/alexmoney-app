@@ -6,7 +6,8 @@ import Observation
 @MainActor @Observable
 final class AppModel {
     struct Toast: Equatable { var id = UUID(); var text: String; var canUndo = false; var failed = false }
-    enum Section: Hashable { case month, log, accounts, analysis }
+    /// `add` é o botão de registrar na barra: abre a janela e nunca fica escolhido.
+    enum Section: Hashable { case month, log, accounts, analysis, add }
 
     private(set) var budget = Budget()
     private(set) var calc = Calc()
@@ -23,6 +24,8 @@ final class AppModel {
     var section = Section.month
     var showingSettings = false
     var logFilter = LogFilter.all
+    /// Conta ou cartão aberto em Contas: um gasto novo já começa nele.
+    var openAccount: String?
     var month: String { didSet { if month != oldValue { recalc() } } }
     private var previous: Budget?
     /// Respostas do guia do começo, enquanto ele está aberto.
@@ -50,7 +53,12 @@ final class AppModel {
     func need(_ p: Pot) -> Need { Engine.targetNeed(p, calc, month, current: now, coming: coming[p.id] ?? 0) }
     var goalTotal: Int { Engine.goalTotal(budget, calc, now) }
     var usualIncome: Int { Engine.usualIncome(budget, calc, now) }
-    func accountName(_ id: String?) -> String { id.flatMap { budget.accounts[$0]?.name } ?? "Conta removida" }
+    func accountName(_ id: String?) -> String { id.flatMap { budget.accounts[$0]?.label } ?? "Conta removida" }
+    /// Fora de Contas, o cartão se identifica quando há também uma conta do mesmo banco.
+    func accountTag(_ id: String?) -> String {
+        let name = accountName(id)
+        return budget.isCard(id) && budget.accountList.contains { !$0.isCard && BankPicker.same($0.label, name) } ? "Cartão \(name)" : name
+    }
     func potName(_ id: String?) -> String {
         guard let id, id != noCategory else { return "Sem pote" }
         if let c = cardId(id) { return "Fatura \(accountName(c))" }

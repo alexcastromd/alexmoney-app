@@ -30,6 +30,7 @@ struct InvoiceView: View {
             }
         }
         .sheets($sheet)
+        .opened(id)
     }
 
     @ViewBuilder private func content(_ c: CardStatus) -> some View {

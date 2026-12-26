@@ -16,17 +16,14 @@ struct RootView: View {
             else if model.guide != nil { GuideView() }
             else if model.budget.isEmpty { WelcomeView() }
             else {
-                TabView(selection: $model.section) {
+                TabView(selection: Binding { model.section } set: { if $0 == .add { sheet = .say } else { model.section = $0 } }) {
                     Tab("Mês", systemImage: "drop.fill", value: .month) { MonthView() }
                     Tab("Movimentos", systemImage: "list.bullet", value: .log) { LogView() }
                     Tab("Contas", systemImage: "creditcard.fill", value: .accounts) { AccountsView() }
                     Tab("Análise", systemImage: "chart.bar.fill", value: .analysis) { AnalysisView() }
+                    if !model.activeAccounts.isEmpty { Tab("Registrar", systemImage: "plus", value: .add, role: .apart) { Color.page.ignoresSafeArea() } }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
-                .tabViewBottomAccessory(isEnabled: !model.activeAccounts.isEmpty) {
-                    Button { sheet = .say } label: { Label("Registrar", systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity, maxHeight: .infinity).foregroundStyle(Color.onAct).background(Color.act, in: .capsule).contentShape(.capsule) }
-                        .buttonStyle(.plain)
-                }
             }
         }
         .overlay(alignment: .top) { ToastView(top: true) }      // embaixo, taparia o pote que acabou de mudar
@@ -229,9 +226,19 @@ extension View {
     func restoring(isPresented: Binding<Bool>, failed: Binding<Bool>) -> some View { modifier(Restoring(isPresented: isPresented, failed: failed)) }
 }
 
+extension TabRole {
+    /// Botão redondo separado, ao lado da barra. As fotos usam o Xcode 26, onde só a busca fica ali.
+    #if FOTOS26
+    static var apart: TabRole { .search }
+    #else
+    static var apart: TabRole { .prominent }
+    #endif
+}
+
 // ---------- janelas do app ----------
 enum Sheet: Identifiable, Hashable {
     case say, distribute, fix, importFile, taxes
+    case importInto(String), transfer(String)
     case cover(String)
     case tx(String), recurring(String)
     case pay(String), interest(String)
@@ -252,6 +259,8 @@ struct SheetContent: View {
         case .fix: DistributeSheet(fixing: true)
         case .cover(let k): CoverSheet(key: k)
         case .importFile: ImportSheet()
+        case .importInto(let id): ImportSheet(account: id)
+        case .transfer(let id): TxForm(mode: .transfer(id))
         case .taxes: TaxSheet()
         case .tx(let id): TxForm(mode: .edit(id))
         case .recurring(let id): TxForm(mode: .recurring(id))

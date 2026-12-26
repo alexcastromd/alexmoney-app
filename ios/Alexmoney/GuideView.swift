@@ -265,19 +265,20 @@ struct GuideView: View {
     /// Menu de uma linha do guia.
     private func options<T: Identifiable & Sendable>(_ title: String, _ list: WritableKeyPath<Guide, [T]> & Sendable, _ id: String, _ name: String, @ViewBuilder extra: () -> some View) -> some View where T.ID == String {
         Menu {
-            Button("Renomear", systemImage: "pencil") { newName = name; target = id; renaming = true }
+            Button("Renomear", systemImage: "pencil") { newName = BankPicker.short(name); target = id; renaming = true }
             extra()
             Button("Tirar", systemImage: "trash", role: .destructive) { withAnimation { model.guide?[keyPath: list].removeAll { $0.id == id } } }
         } label: { Image(systemName: "ellipsis").font(.headline).foregroundStyle(Color.soft).frame(width: 32, height: 44).contentShape(.rect) }
         .buttonStyle(.plain).textCase(nil).accessibilityLabel("Opções de \(title)")
     }
     private func rename() {
-        let name = newName.trimmingCharacters(in: .whitespaces)
+        var name = newName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty, var g = model.guide else { return }
+        if g.cash.contains(where: { $0.id == target }) { name = BankPicker.title(name, card: false) }
         let others = g.filledCash.filter { $0.id != target }.map(\.name) + g.filledCards.filter { $0.id != target }.map(\.name)
         if let i = g.income.firstIndex(where: { $0.id == target }) { g.income[i].desc = name }
         else if let i = g.loans.firstIndex(where: { $0.id == target }) { g.loans[i].name = name }
-        else if others.contains(where: { BankPicker.same($0, name) }) { error = "Você já tem \(name). Escolha outro nome."; return }
+        else if others.contains(where: { BankPicker.same($0, name) }) { error = "Você já tem \(BankPicker.short(name)). Escolha outro nome."; return }
         else if let i = g.cash.firstIndex(where: { $0.id == target }) { g.cash[i].name = name }
         else if let i = g.cards.firstIndex(where: { $0.id == target }) { g.cards[i].name = name }
         model.guide = g

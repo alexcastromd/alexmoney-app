@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Registrar e editar: valor no alto, o tipo logo abaixo e uma linha para cada escolha.
 struct TxForm: View {
-    enum Mode { case new, edit(String), recurring(String), pay(String), interest(String) }
+    enum Mode { case new, edit(String), recurring(String), pay(String), interest(String), transfer(String) }
     @Environment(AppModel.self) private var model
     var mode: Mode
 
@@ -14,13 +14,15 @@ struct TxForm: View {
         case .edit(let id): if let t = b.tx[id] { TxEditor(initial: t, isNew: false) }
         case .recurring(let id): if let r = b.recs[id] { TxEditor(initial: r.next(), isNew: false, rec: r) }
         case .pay(let card): TxEditor(initial: Tx(kind: .transfer, acc: model.cashAccounts.first?.id ?? "", to: card, v: model.card(card)?.toPay ?? 0, date: model.today, desc: "Pagamento da fatura"))
+        case .transfer(let id): TxEditor(initial: Tx(kind: .transfer, acc: id, to: model.cashAccounts.first { $0.id != id }?.id, date: model.today))
         case .interest(let card): TxEditor(initial: Tx(acc: card, cat: b.cats["jur"] == nil ? nil : "jur", date: model.today, desc: "Juros"))
         }
     }
 
-    /// A conta aberta em Movimentos; senão, a do último gasto lançado à mão; senão, o primeiro cartão.
+    /// A conta aberta em Contas ou em Movimentos; senão, a do último gasto lançado à mão; senão, o primeiro cartão.
     private var usual: String {
         let active = Set(model.activeAccounts.map(\.id))
+        if model.section != .log, let id = model.openAccount, active.contains(id) { return id }
         if model.section == .log, case .account(let id) = model.logFilter, active.contains(id) { return id }
         if let last = model.budget.txList.last(where: { $0.kind == .expense && $0.ref == nil && active.contains($0.acc) }) { return last.acc }
         return model.activeCards.first?.id ?? model.activeAccounts.first?.id ?? ""
@@ -293,7 +295,7 @@ private struct TxEditor: View {
         return Button { open(choice) } label: {
             FieldRow(title: title) {
                 if let a { AccountIcon(account: a) } else { FieldIcon(symbol: "building.columns") }
-            } content: { Text(a?.name ?? "Escolher").foregroundStyle(a == nil ? Color.soft : Color.primary).lineLimit(1) } trailing: { Chevron() }
+            } content: { Text(a == nil ? "Escolher" : model.accountTag(id)).foregroundStyle(a == nil ? Color.soft : Color.primary).lineLimit(1) } trailing: { Chevron() }
         }
         .buttonStyle(.plain)
     }
@@ -559,7 +561,7 @@ private struct AccountChooser: View {
         let c = model.card(a.id)
         return Button { selection = a.id; dismiss() } label: {
             HStack(spacing: 8) {
-                Row(title: a.name, detail: c.map { "Vence \(dayShort($0.next.due))" } ?? "Saldo", value: num(c?.toPay ?? Engine.accountBalance(model.budget, a.id))) { AccountIcon(account: a) }
+                Row(title: a.label, detail: c.map { "Vence \(dayShort($0.next.due))" } ?? "Saldo", value: num(c?.toPay ?? Engine.accountBalance(model.budget, a.id))) { AccountIcon(account: a) }
                 if a.id == selection { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Color.brand).accessibilityHidden(true) }
             }
         }

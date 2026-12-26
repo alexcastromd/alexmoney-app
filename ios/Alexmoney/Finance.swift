@@ -180,6 +180,69 @@ struct AccountIcon: View {
     }
 }
 
+extension Account {
+    /// O nome como aparece nas telas: "Nubank conta" é só "Nubank".
+    var label: String { isCard ? name : BankPicker.short(name) }
+}
+
+/// Uma conta em um cartãozinho na cor do banco.
+struct AccountTile: View {
+    var name: String
+    var value: Int
+    var note = ""
+    var body: some View {
+        let colors = CardColor.of(name)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            if !note.isEmpty { Text(note).font(.caption).lineLimit(1).minimumScaleFactor(0.8) }
+            Spacer(minLength: 10)
+            Text(num(value)).font(.title3.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .foregroundStyle(.white).padding(16)
+        .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
+        .background(LinearGradient(colors: [colors.0, colors.1], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 20))
+        .contentShape(.rect(cornerRadius: 20))
+        .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue([reais(value), note].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+}
+
+/// Os bancos em quadrados, com as iniciais na cor de cada um.
+struct BankGrid: View {
+    var pick: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var size
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: size.isAccessibilitySize ? 2 : 3), spacing: 12) {
+            ForEach(BankPicker.shared + ["PagBank", "XP", BankPicker.wallet], id: \.self) { bank in
+                tile(bank) {
+                    Group {
+                        if bank == BankPicker.wallet { Image(systemName: "wallet.bifold.fill") } else { Text(Self.initials(bank)) }
+                    }
+                    .font(.headline.weight(.bold)).foregroundStyle(.white).frame(width: 46, height: 46).background(CardColor.of(bank).0, in: .rect(cornerRadius: 14))
+                } action: { pick(bank) }
+            }
+            tile("Outro") {
+                Image(systemName: "plus").font(.headline.weight(.bold)).foregroundStyle(Color.brand).frame(width: 46, height: 46).background(Color.act.opacity(0.1), in: .rect(cornerRadius: 14))
+            } action: { pick("") }
+        }
+    }
+    private func tile(_ title: String, @ViewBuilder icon: () -> some View, action: @escaping () -> Void) -> some View {
+        let mark = icon()
+        return Button(action: action) {
+            VStack(spacing: 8) {
+                mark.accessibilityHidden(true)
+                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.primary).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+            }
+            .padding(8).frame(maxWidth: .infinity, minHeight: 108).background(Color.card, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))
+        }
+        .buttonStyle(.plain)
+    }
+    /// "Banco do Brasil" é BB, "Nubank" é Nu.
+    static func initials(_ bank: String) -> String {
+        let words = bank.split(separator: " ").filter { $0.count > 2 }
+        return words.count > 1 ? words.prefix(2).map { String($0.prefix(1)) }.joined() : String(bank.prefix(2))
+    }
+}
+
 /// Bancos mais comuns no Brasil, todos à vista.
 struct BankPicker: View {
     var card: Bool
@@ -200,7 +263,7 @@ struct BankPicker: View {
         return card || ["carteira", "dinheiro", "poupanca", "cofre", "conta"].contains { q.contains($0) } ? bank : "\(bank) conta"
     }
     /// "Nubank conta" vira "Nubank" onde a tela já diz que são contas.
-    static func short(_ name: String) -> String { name.hasSuffix(" conta") ? String(name.dropLast(6)) : name }
+    static func short(_ name: String) -> String { name.hasSuffix(" conta") && name != "Minha conta" ? String(name.dropLast(6)) : name }
     static func same(_ a: String, _ b: String) -> Bool { Importer.plain(a) == Importer.plain(b) }
 
     var body: some View {
@@ -244,7 +307,7 @@ struct NamePicker: View {
                         .padding(.horizontal, 14).frame(minHeight: 44).background(Color.act.opacity(0.1), in: .rect(cornerRadius: 12))
                     Button("Usar", action: add).buttonStyle(.borderless).font(.headline).disabled(name.isEmpty || used(name)).frame(minHeight: 44)
                 }
-                if used(name) { Hint("Você já tem \(name). Dê outro nome.", alert: true).font(.footnote) }
+                if used(name) { Hint("Você já tem \(BankPicker.short(name)). Dê outro nome.", alert: true).font(.footnote) }
                 else if items.contains(where: { used($0.id) && typed.hasPrefix($0.title) }) { Text("Você já tem esse banco. Como quer chamar esta outra?").font(.footnote).foregroundStyle(Color.soft) }
             }
         }

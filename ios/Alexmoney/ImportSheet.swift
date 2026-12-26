@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ImportSheet: View {
     @Environment(AppModel.self) private var model
+    var account = ""
     @State private var acc = ""
     @State private var raw: [StatementRow] = []
     @State private var rows: [ImportRow] = []
@@ -48,7 +49,7 @@ struct ImportSheet: View {
             guard case .success(let url) = result else { return }
             load((try? readFile(url)).map { Importer.decode($0) } ?? "")
         }
-        .onAppear { if acc.isEmpty { acc = model.activeAccounts.first?.id ?? "" } }
+        .onAppear { if acc.isEmpty { acc = account.isEmpty ? model.activeAccounts.first?.id ?? "" : account } }
         .onChange(of: acc) { restart() }
         .onChange(of: flip) { propose() }
     }
@@ -80,7 +81,7 @@ private struct ImportLine: View {
             Toggle(isOn: $row.on) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.desc.isEmpty ? TxRow.title(t.kind) : t.desc)
-                    Text([dayShort(t.date), reais(t.kind == .expense || t.kind == .transfer ? -v : v), t.n > 1 ? "parcela \(t.first) de \(t.n)" : nil, t.clr ? nil : model.accountName(t.acc), row.skip ?? row.warn].compactMap { $0 }.joined(separator: ", "))
+                    Text([dayShort(t.date), reais(t.kind == .expense || t.kind == .transfer ? -v : v), t.n > 1 ? "parcela \(t.first) de \(t.n)" : nil, t.clr ? nil : model.accountTag(t.acc), row.skip ?? row.warn].compactMap { $0 }.joined(separator: ", "))
                         .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
                 }
             }

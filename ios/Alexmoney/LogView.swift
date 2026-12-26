@@ -26,7 +26,9 @@ struct LogView: View {
                         Picker("Mostrar", selection: $model.logFilter) {
                             Text("Tudo").tag(AppModel.LogFilter.all)
                             Text("Sem pote").tag(AppModel.LogFilter.noPot)
-                            ForEach(model.budget.accountList) { Text($0.name).tag(AppModel.LogFilter.account($0.id)) }
+                            ForEach([false, true], id: \.self) { card in
+                                Section(card ? "Cartões" : "Contas") { ForEach(model.budget.accountList.filter { $0.isCard == card }) { Text($0.label).tag(AppModel.LogFilter.account($0.id)) } }
+                            }
                         }
                     }
                 }
