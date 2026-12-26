@@ -144,10 +144,21 @@ private struct AnyKey: CodingKey {
     init?(intValue: Int) { nil }
 }
 
+/// O que o iPhone guarda fora do orçamento e vai junto na cópia. A versão web ignora.
+public struct Phone: Codable, Equatable, Sendable {
+    public var theme: String?
+    /// Mês cuja virada a pessoa já viu.
+    public var turned: String?
+    /// O orçamento guardado (de antes de "Apagar tudo" ou de restaurar), no mesmo formato da cópia.
+    public var previous: String?
+    public init(theme: String? = nil, turned: String? = nil, previous: String? = nil) { self.theme = theme; self.turned = turned; self.previous = previous }
+}
+
 /// Uma cópia lida, ainda não aplicada.
 public struct Backup {
     /// Dia em que a cópia foi feita; vazio se o arquivo não diz.
     public private(set) var date = ""
+    public private(set) var phone = Phone()
     private var base = BaseDoc()
     private var months: [String: MonthDoc] = [:]
 
@@ -155,6 +166,7 @@ public struct Backup {
         var app: String
         var date: String?
         var docs: Docs
+        var iphone: Phone?
     }
     private struct Docs: Codable {
         var base: BaseDoc
@@ -184,7 +196,7 @@ public struct Backup {
             for case let t? in (d.tx ?? [:]).values { try check(Dates.isDate(t.date)) }
             for case let v? in (d.assigned ?? [:]).values { _ = try amount(v) }
         }
-        date = f.date ?? ""; base = f.docs.base; months = f.docs.months
+        date = f.date ?? ""; phone = f.iphone ?? Phone(); base = f.docs.base; months = f.docs.months
     }
 
     /// Os itens da cópia substituem os atuais; o que não está nela continua.
@@ -203,14 +215,14 @@ public struct Backup {
         }
     }
 
-    public static func encode(_ b: Budget, today: String) throws -> Data {
+    public static func encode(_ b: Budget, today: String, phone: Phone? = nil) throws -> Data {
         let base = BaseDoc(settings: b.settings, groups: b.groups, accounts: b.accounts.mapValues { $0 }, cats: b.cats.mapValues { $0 }, loans: b.loans.mapValues { $0 }, recs: b.recs.mapValues { $0 })
         var months: [String: MonthDoc] = [:]
         for (m, a) in b.assigned { months[m] = MonthDoc(assigned: a.mapValues { $0 }, tx: [:]) }
         for (k, t) in b.tx { months[Dates.month(t.date), default: MonthDoc(assigned: [:], tx: [:])].tx?[k] = t }
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys]
-        return try e.encode(File(app: "alexmoney", date: today, docs: Docs(base: base, months: months)))
+        return try e.encode(File(app: "alexmoney", date: today, docs: Docs(base: base, months: months), iphone: phone))
     }
 
     /// O orçamento só com o que está na cópia.

@@ -128,9 +128,16 @@ final class AppModel {
 
     func retry() { if unreadable { load() } else { save() } }
     func backup() throws -> Data { try Backup.encode(budget, today: today) }
+    /// A cópia que a pessoa leva: o orçamento e o que o iPhone guarda fora dele.
+    func exportCopy() throws -> Data {
+        let kept = FileManager.default.fileExists(atPath: Self.old.path) ? String(decoding: try Data(contentsOf: Self.old), as: UTF8.self) : nil
+        let saved = UserDefaults.standard
+        return try Backup.encode(budget, today: today, phone: Phone(theme: saved.string(forKey: Theme.key), turned: saved.string(forKey: "virada"), previous: kept))
+    }
     func unreadableFile() -> Data? { try? Data(contentsOf: Self.file) }
 
     /// Restaurar troca o orçamento inteiro pela cópia. O de agora fica guardado em outro arquivo, como em "Apagar tudo".
+    /// O orçamento guardado que a cópia leva só entra se esse lugar estiver livre.
     /// Também é a saída quando o arquivo está ilegível.
     func restore(_ copy: Backup) throws {
         let broken = unreadable
@@ -142,6 +149,12 @@ final class AppModel {
             hasPrevious = true
         }
         unreadable = false
+        if !hasPrevious, let kept = copy.phone.previous.map({ Data($0.utf8) }), (try? Backup(kept)) != nil,
+           (try? kept.write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])) != nil {
+            hasPrevious = true
+        }
+        if let theme = copy.phone.theme { UserDefaults.standard.set(theme, forKey: Theme.key) }
+        if let turned = copy.phone.turned { UserDefaults.standard.set(turned, forKey: "virada") }
         guide = nil; guidePlan = nil; logFilter = .all; openAccount = nil
         change("Cópia restaurada") { $0 = copy.budget() }
         if broken { previous = nil; toast = Toast(text: "Cópia restaurada") }   // não há orçamento anterior para voltar

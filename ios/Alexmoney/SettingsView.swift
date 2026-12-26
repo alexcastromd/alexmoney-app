@@ -85,7 +85,7 @@ struct SettingsView: View {
             Button("Salvar cópia", systemImage: "square.and.arrow.up", action: save)
             Button("Restaurar cópia", systemImage: "arrow.counterclockwise") { restoring = true }
         } header: { Text("Seus dados") } footer: {
-            Text("A cópia serve também na versão web. Ao restaurar, o app fica igual à cópia, e o orçamento de agora fica guardado para recuperar.")
+            Text("A cópia leva também a aparência e o orçamento guardado, e serve na versão web. Ao restaurar, o app fica igual à cópia, e o orçamento de agora fica guardado para recuperar.")
         }
     }
 
@@ -122,7 +122,8 @@ struct SettingsView: View {
     }
 
     private func save() {
-        copy = (try? model.backup()).map { BackupDocument(data: $0) }
+        copy = (try? model.exportCopy()).map { BackupDocument(data: $0) }
+        if copy == nil { model.toast = .init(text: "Não consegui montar a cópia", failed: true) }
         exporting = copy != nil
     }
 }

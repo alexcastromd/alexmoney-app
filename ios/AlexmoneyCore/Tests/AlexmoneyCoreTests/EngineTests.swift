@@ -657,3 +657,15 @@ func backupReplaces() throws {
     #expect(copy.date == "2026-01-20")
     #expect(copy.budget() == demo)
 }
+
+@Test("a cópia leva os ajustes do iPhone e o orçamento guardado")
+func backupPhone() throws {
+    let demo = Seed.demo(today: "2026-01-20")
+    let old = try Backup.encode(Seed.starter(), today: "2026-01-19")
+    let phone = Phone(theme: "dark", turned: "2026-01", previous: String(decoding: old, as: UTF8.self))
+    let copy = try Backup(Backup.encode(demo, today: "2026-01-20", phone: phone))
+    #expect(copy.phone == phone)
+    #expect(copy.budget() == demo)
+    #expect(try Backup.load(Data(copy.phone.previous!.utf8)) == Seed.starter())
+    #expect(try Backup(old).phone == Phone())
+}

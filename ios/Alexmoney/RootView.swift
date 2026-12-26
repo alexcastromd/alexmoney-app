@@ -254,6 +254,7 @@ private struct Restoring: ViewModifier {
         if !model.budget.isEmpty {
             text += "\n\nO app fica igual à cópia. O orçamento de agora fica guardado em Configurações, para recuperar se precisar."
             if model.hasPrevious { text += " Ele toma o lugar do que já estava guardado." }
+            if copy.phone.previous != nil { text += " O orçamento antigo que vem dentro da cópia não é trazido." }
         }
         return text
     }
