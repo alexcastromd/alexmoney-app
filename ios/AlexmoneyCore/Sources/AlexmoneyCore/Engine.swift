@@ -63,10 +63,25 @@ public struct Invoice: Identifiable, Sendable {
     public var status: InvoiceStatus = .future
     public var items: [Line] = []
     public var id: String { inv }
+    /// Venceu com pagamento parcial: saldo em aberto foi para o rotativo.
+    public var revolving: Bool { late && paid > 0 }
     public init(inv: String, close: String, due: String) { self.inv = inv; self.close = close; self.due = due }
 }
 
 public struct Invoices: Sendable { public var list: [Invoice]; public var rolled: Int; public var credit: Int }
+
+/// Estimativa de encargos de um saldo no rotativo (juros + IOF). Só visual: não entra na conta até ser lançado.
+public struct RevolvingEstimate: Equatable, Sendable {
+    public var balance: Int
+    public var interest: Int
+    public var iof: Int
+    public var rate: Double
+    public var days: Int
+    public var total: Int { interest + iof }
+    public init(balance: Int, interest: Int, iof: Int, rate: Double, days: Int) {
+        self.balance = balance; self.interest = interest; self.iof = iof; self.rate = rate; self.days = days
+    }
+}
 
 public struct CardStatus: Identifiable, Sendable {
     public var card: Account
@@ -78,6 +93,11 @@ public struct CardStatus: Identifiable, Sendable {
     public var id: String { card.id }
     /// Vencimento da fatura mais antiga em atraso; sem atraso, nada.
     public var lateSince: String? { list.first { $0.late }?.due }
+    /// Quanto do saldo vencido veio de pagamento parcial (rotativo) e quanto veio sem nenhum pagamento (atraso).
+    public var revolving: Int { list.filter(\.revolving).reduce(0) { $0 + $1.open } }
+    public var unpaid: Int { rolled - revolving }
+    /// Pagamento mínimo sugerido (100% do anterior em aberto + 100% de parcelamentos + 15% das compras novas).
+    public var minPayment: Int { Engine.minimumPayment(rolled: rolled, next: next) }
 }
 
 /// Um pote de onde dá para tirar dinheiro. `locked`: já tem compromisso.
@@ -365,6 +385,26 @@ public enum Engine {
         let debt = max(0, booked), missing = max(0, toPay - set)
         return CardStatus(card: card, list: r.list, next: next, rolled: r.rolled, toPay: toPay, set: set, missing: missing,
                           owed: owed, future: future, spare: max(0, set - debt), uncovered: max(missing, debt - set))
+    }
+
+    /// Pagamento mínimo sugerido (Resolução BCB 96/2021): 100% do que veio em aberto de faturas anteriores,
+    /// 100% das parcelas de parcelamento de fatura e `pct`% (padrão 15%) sobre o restante da fatura atual.
+    public static func minimumPayment(rolled: Int, next: Invoice, pct: Double = 15) -> Int {
+        let open = max(0, next.open), prev = max(0, rolled), toPay = open + prev
+        guard toPay > 0 else { return 0 }
+        let par = min(open, next.items.filter { $0.cat == "par" && $0.out > 0 }.reduce(0) { $0 + $1.out })
+        let rest = open - par
+        let part = rest > 0 && pct > 0 ? max(1, Int((Double(rest) * pct / 100).rounded())) : 0
+        return min(toPay, prev + par + part)
+    }
+
+    /// Estimativa de juros e IOF de um saldo no rotativo (padrão: 15% a.m. em 30 dias; IOF PF = 0,38% + 0,0082%/dia).
+    public static func revolvingEstimate(_ balance: Int, rate: Double = 15, days: Int = 30) -> RevolvingEstimate {
+        let b = max(0, balance), d = max(0, days), r = max(0, rate)
+        guard b > 0 else { return RevolvingEstimate(balance: 0, interest: 0, iof: 0, rate: r, days: d) }
+        let interest = Int((Double(b) * (r / 100) * (Double(d) / 30)).rounded())
+        let iof = Int((Double(b) * (0.0038 + 0.000082 * Double(min(d, 365)))).rounded())
+        return RevolvingEstimate(balance: b, interest: interest, iof: iof, rate: r, days: d)
     }
 
     /// Quanto um lançamento muda o saldo de uma conta.

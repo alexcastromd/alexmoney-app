@@ -45,6 +45,7 @@ Cada cartão tem um pote de pagamento.
 - **Fatura:** compra antes do dia do fechamento entra na fatura que está fechando; no dia do fechamento ou depois, na seguinte. Dá para trocar a fatura em cada lançamento. Mudar o fechamento ou o vencimento vale da fatura aberta em diante; as compras de faturas fechadas ficam onde estavam.
 - **Parcelas:** 12x ocupa uma parcela por mês no orçamento e uma por fatura. Os centavos que sobram ficam na primeira.
 - **Pagamento parcial:** pagamentos quitam a fatura mais antiga primeiro. O que venceu em aberto soma na próxima. Juros não são adivinhados: lance quando aparecerem.
+  - No iPhone, pagar a fatura sugere também o pagamento mínimo (100% do saldo anterior em aberto + 100% de parcelas de parcelamento de fatura + 15% do restante, editável), diferencia rotativo (pagamento parcial) de atraso (sem pagamento) e mostra estimativa visual de juros (~15% a.m.) e IOF (0,38% + 0,0082%/dia em 30 dias), sem lançar encargos automaticamente.
 - **Fatura parcelada pelo banco:** tira o valor da fatura atual e cria as parcelas novas, já com juros, nas próximas.
   - No iPhone, o dinheiro que já estava separado para esse valor passa do cartão para o pote "Parcelamento de fatura" e vai pagando as parcelas. Os juros faltam no fim. "Repetir o mês passado" não repete essa passagem.
 - **Dívida sem dinheiro separado:** dívida deste mês e dos anteriores menos a reserva do cartão. Aparece mesmo com a próxima fatura coberta.

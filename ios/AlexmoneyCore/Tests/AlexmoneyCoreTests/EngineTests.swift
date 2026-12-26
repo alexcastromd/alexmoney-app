@@ -561,4 +561,63 @@ func lateSince() {
     #expect(after.rolled == 100_000)
 }
 
+@Test("pagamento mínimo: 15% das compras novas + 100% do rotativo anterior e de parcelamentos")
+func minimumPayment() throws {
+    // Só compras novas: 15% de R$ 1.000 = R$ 150.
+    var b = mk([start(500_000), buy("nu", "mer", 100_000, "2026-01-02")])
+    var s = Engine.cardStatus(b, at1(b), "nu", today: "2026-01-08")!
+    #expect(s.minPayment == 15_000)
+
+    // Com parcelamento de fatura na mesma fatura: 100% da parcela (R$ 400) + 15% de R$ 600 (R$ 90) = R$ 490.
+    b = mk([start(500_000), buy("nu", "mer", 60_000, "2026-01-02")])
+    b.cats["par"] = Pot(id: "par", name: "Parcelamento de fatura", group: "Dívidas")
+    b.put(Tx(acc: "nu", cat: "par", v: 40_000, date: "2026-01-02", desc: "Parcelamento de fatura"))
+    s = Engine.cardStatus(b, at1(b), "nu", today: "2026-01-08")!
+    #expect(s.minPayment == 49_000)
+
+    // Com saldo que veio do rotativo anterior (R$ 850) + compra nova na próxima fatura (R$ 1.000): 850 + 15% de 1.000 = R$ 1.000.
+    b = mk([start(500_000), buy("nu", "mer", 100_000, "2026-01-02"), pay("nu", 15_000, "2026-01-10"), buy("nu", "mer", 100_000, "2026-01-20")])
+    s = Engine.cardStatus(b, at1(b), "nu", today: "2026-01-25")!
+    #expect(s.rolled == 85_000)
+    #expect(s.toPay == 185_000)
+    #expect(s.minPayment == 100_000)
+
+    // Fatura zerada: mínimo é 0.
+    b = mk([start(500_000)])
+    s = Engine.cardStatus(b, at1(b), "nu", today: "2026-01-08")!
+    #expect(s.minPayment == 0)
+}
+
+@Test("estimativa de rotativo: juros e IOF de pessoa física em 30 dias")
+func revolvingEstimate() {
+    let est = Engine.revolvingEstimate(100_000)                 // R$ 1.000 a 15% a.m. em 30 dias
+    #expect(est.balance == 100_000)
+    #expect(est.interest == 15_000)                             // R$ 150,00
+    #expect(est.iof == 626)                                     // 0,38% (R$ 3,80) + 0,0082% * 30 (R$ 2,46) = R$ 6,26
+    #expect(est.total == 15_626)
+
+    let zero = Engine.revolvingEstimate(0)
+    #expect(zero.total == 0)
+}
+
+@Test("rotativo vs atraso: fatura vencida com pagamento parcial vai para o rotativo")
+func revolvingVsUnpaid() {
+    // Sem nenhum pagamento: atraso (unpaid), não rotativo.
+    var b = mk([start(500_000), buy("nu", "mer", 100_000, "2026-01-02")])
+    var s = Engine.cardStatus(b, at1(b), "nu", today: "2026-01-20")!
+    #expect(s.rolled == 100_000)
+    #expect(s.revolving == 0)
+    #expect(s.unpaid == 100_000)
+
+    // Pagou o mínimo (R$ 150): R$ 850 vai para o rotativo, unpaid == 0, e entra na dívida da próxima fatura.
+    b.put(pay("nu", 15_000, "2026-01-10"))
+    s = Engine.cardStatus(b, at1(b), "nu", today: "2026-01-20")!
+    #expect(s.rolled == 85_000)
+    #expect(s.revolving == 85_000)
+    #expect(s.unpaid == 0)
+    #expect(s.toPay == 85_000)
+    #expect(s.owed == 85_000)
+    #expect(s.list.first { $0.late }?.revolving == true)
+}
+
 private func at1(_ b: Budget) -> Calc { Engine.compute(b, until: "2026-07") }

@@ -55,8 +55,29 @@ struct InvoiceView: View {
             }
         }
         if isNext && c.rolled > 0 {
-            Label("Inclui \(reais(c.rolled)) de fatura vencida em aberto" + (c.lateSince.map { ", venceu \(dayShort($0))" } ?? ""), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.miss)
-                .padding(.horizontal, side).padding(.top, 20)
+            let est = Engine.revolvingEstimate(c.rolled)
+            let headline = c.revolving > 0 && c.unpaid == 0
+                ? "No rotativo: \(reais(c.revolving))" + (c.lateSince.map { ", venceu \(dayShort($0))" } ?? "")
+                : c.revolving > 0
+                ? "Inclui \(reais(c.revolving)) no rotativo e \(reais(c.unpaid)) em atraso"
+                : "Inclui \(reais(c.rolled)) de fatura vencida em aberto" + (c.lateSince.map { ", venceu \(dayShort($0))" } ?? "")
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label(headline, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.miss)
+                    Text("Estimativa de encargos em 30 dias: ~\(reais(est.total)) (juros ~15% a.m. + IOF). Na próxima fatura é preciso quitar esse saldo ou parcelar.")
+                        .font(.footnote).foregroundStyle(Color.soft)
+                    HStack(spacing: 10) {
+                        Button("Lançar juros", systemImage: "percent") { sheet = .interest(id) }
+                            .font(.footnote.weight(.semibold)).buttonStyle(.bordered)
+                        Button("Parcelei a fatura", systemImage: "square.split.2x1") { sheet = .refinance(id) }
+                            .font(.footnote.weight(.semibold)).buttonStyle(.bordered)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+            }
+            .padding(.top, 20)
         }
         GroupTitle(title: "Compras", total: reais(i.total)).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
         Card {
@@ -69,6 +90,9 @@ struct InvoiceView: View {
             if i.items.isEmpty { Text("Nada lançado").foregroundStyle(Color.soft).cardRow() }
         }
         Card {
+            if isNext && c.toPay > 0 && c.minPayment > 0 && c.minPayment < c.toPay {
+                LabeledContent("Pagamento mínimo sugerido", value: reais(c.minPayment)).cardRow()
+            }
             LabeledContent("Dívida até a fatura aberta", value: reais(c.owed)).cardRow()
             LabeledContent("Parcelas depois dela", value: reais(c.future)).cardRow()
             if c.uncovered > 0 { LabeledContent("Dívida sem dinheiro separado") { Text(reais(c.uncovered)).foregroundStyle(Color.miss) }.cardRow() }
@@ -78,9 +102,13 @@ struct InvoiceView: View {
     }
 
     private func status(_ c: CardStatus, _ i: Invoice, isNext: Bool) -> String {
-        if !isNext { return i.status == .late ? "\(title(i.status)), de \(reais(i.total))" : title(i.status) }
+        if !isNext {
+            if i.revolving { return "No rotativo, de \(reais(i.total))" }
+            return i.status == .late ? "\(title(i.status)), de \(reais(i.total))" : title(i.status)
+        }
         if c.missing > 0 { return "\(num(max(0, min(c.set, c.toPay)))) separados, falta \(num(c.missing))" }
-        return c.rolled > 0 ? "Atrasada, o dinheiro já está separado" : "Coberta"
+        if c.rolled > 0 { return c.revolving > 0 && c.unpaid == 0 ? "No rotativo, o dinheiro já está separado" : "Atrasada, o dinheiro já está separado" }
+        return "Coberta"
     }
 
     private func title(_ s: InvoiceStatus) -> String {

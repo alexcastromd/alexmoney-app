@@ -167,7 +167,7 @@ private struct TxEditor: View {
             ScrollView {
                 VStack(spacing: 20) {
                     hero
-                    if fixed { fixedFields } else { main; cardFields; splitting; extras }
+                    if fixed { fixedFields } else { paymentFields; main; cardFields; splitting; extras }
                     Fields {
                         FieldRow(title: "Observação") { FieldIcon(symbol: "note.text") } content: {
                             TextField("Opcional", text: $t.note).submitLabel(.done).accessibilityLabel("Observação")
@@ -257,7 +257,10 @@ private struct TxEditor: View {
         switch move {
         case .income: return ("Entra no dinheiro livre", nil, false)
         case .transfer: return ("Não muda os potes", nil, false)
-        case .payment: return (model.card(t.to ?? "").map { "Fatura de \(reais($0.toPay)), vence \(dayShort($0.next.due))" } ?? "", nil, false)
+        case .payment:
+            guard let c = model.card(t.to ?? "") else { return ("", nil, false) }
+            if isNew && amount > 0 && amount < c.toPay { return ("Fica \(reais(c.toPay - amount)) no rotativo", nil, true) }
+            return ("Fatura de \(reais(c.toPay)), vence \(dayShort(c.next.due))", nil, false)
         case .expense, .refund: break
         }
         guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", nil, false) }
@@ -268,6 +271,59 @@ private struct TxEditor: View {
     }
 
     // ---------- linhas ----------
+    @ViewBuilder private var paymentFields: some View {
+        if move == .payment && isNew && rec == nil, let c = model.card(t.to ?? ""), c.toPay > 0 {
+            let minPay = c.minPayment
+            VStack(alignment: .leading, spacing: 12) {
+                if minPay > 0 && minPay < c.toPay {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            paymentOption("Total", value: c.toPay)
+                            paymentOption("Mínimo", value: minPay)
+                        }
+                        .padding(.horizontal, side)
+                        Text("Mínimo sugerido (15% + rotativo/parcelas). Se o banco mostrar outro valor, digite acima.")
+                            .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)
+                    }
+                }
+                if amount > 0 && amount < c.toPay {
+                    let rest = c.toPay - amount, est = Engine.revolvingEstimate(rest)
+                    Card {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Vai para o rotativo: \(reais(rest))", systemImage: "exclamationmark.triangle.fill")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(Color.miss)
+                            if minPay > 0 && amount < minPay {
+                                Text("Abaixo do mínimo sugerido (\(reais(minPay))): pode gerar multa de 2% e atraso.")
+                                    .font(.footnote.weight(.medium)).foregroundStyle(Color.miss)
+                            }
+                            Text("Esse valor continua como dívida na próxima fatura. Em 30 dias, a estimativa de encargos é de \(reais(est.total)) (juros ~15% a.m. + IOF).")
+                                .font(.footnote).foregroundStyle(Color.soft)
+                            Text("Pela regra do Banco Central, o saldo só fica no rotativo até a próxima fatura: lá precisa quitar ou parcelar. Lance os juros reais quando a fatura fechar.")
+                                .font(.footnote).foregroundStyle(Color.soft)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                    }
+                }
+            }
+        }
+    }
+
+    private func paymentOption(_ title: String, value: Int) -> some View {
+        let selected = amount == value
+        return Button { amount = value; typing = false } label: {
+            VStack(spacing: 2) {
+                Text(title).font(.caption.weight(.semibold))
+                Text(reais(value)).font(.subheadline.weight(.bold)).monospacedDigit()
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 10).padding(.horizontal, 12)
+            .foregroundStyle(selected ? .white : Color.primary)
+            .background(selected ? Color.brand : Color.card, in: .rect(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var main: some View {
         Fields {
             FieldRow(title: t.isPurchase ? "Onde foi" : t.kind == .income ? "De onde veio" : "Descrição") { FieldIcon(symbol: t.isPurchase ? "storefront" : "text.alignleft") } content: {

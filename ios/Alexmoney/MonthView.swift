@@ -158,7 +158,10 @@ struct MonthView: View {
         let owe = current ? c.toPay : max(0, inv?.total ?? 0), set = model.envelope(cardKey(c.id)).avail
         let note: String
         let late = current && c.rolled > 0 ? c.lateSince : nil
-        if late != nil { note = c.missing > 0 ? "Atrasada, falta \(num(c.missing))" : "Atrasada: \(num(c.rolled))" }
+        if late != nil {
+            let tag = c.revolving > 0 && c.unpaid == 0 ? "Rotativo" : "Atrasada"
+            note = c.missing > 0 ? "\(tag), falta \(num(c.missing))" : "\(tag): \(num(c.rolled))"
+        }
         else if current { note = c.missing > 0 ? "Falta \(num(c.missing))" : c.uncovered > 0 ? "Próximas: falta \(num(c.uncovered))" : "Coberta" }
         else if m > model.now { note = owe > 0 ? "Já comprometido" : "Nada ainda" }
         else if let open = inv?.open, open > 0 { note = "Em aberto: \(num(open))" }
