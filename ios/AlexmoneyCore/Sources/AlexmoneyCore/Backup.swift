@@ -74,17 +74,18 @@ extension Goal: Codable {
 }
 
 extension Pot: Codable {
-    enum CodingKeys: String, CodingKey { case name, group, words, ord, hidden, target, icon, note, snooze }
+    enum CodingKeys: String, CodingKey { case name, group, words, ord, hidden, target, icon, note, snooze, pinned }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(name: try c.get(.name, ""), group: try c.get(.group, "Geral"), words: try c.get(.words, ""), ord: try c.get(.ord, 0), hidden: try c.get(.hidden, false),
-                  target: try c.opt(.target), icon: try c.opt(.icon), note: try c.get(.note, ""), snooze: try c.opt(.snooze))
+                  target: try c.opt(.target), icon: try c.opt(.icon), note: try c.get(.note, ""), snooze: try c.opt(.snooze), pinned: try c.get(.pinned, false))
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name); try c.encode(group, forKey: .group); try c.encode(words, forKey: .words); try c.encode(ord, forKey: .ord)
         try c.encode(hidden, forKey: .hidden); try c.encode(target, forKey: .target); try c.encode(icon, forKey: .icon)
         try c.encode(note, forKey: .note); try c.encode(snooze, forKey: .snooze)
+        if pinned { try c.encode(pinned, forKey: .pinned) }
     }
 }
 

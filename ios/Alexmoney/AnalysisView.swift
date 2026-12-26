@@ -9,15 +9,13 @@ struct AnalysisView: View {
     private func months(_ n: Int) -> [String] { (0..<n).map { Dates.add(model.now, $0 - n + 1) } }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) { spending; goals; wealth; flow; age }.padding(.bottom, 24)
-            }
-            .background(Color.page)
-            .navigationTitle("Análise")
-            .navigationBarTitleDisplayMode(.inline)
-            .bandBar()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) { spending; goals; wealth; flow; age }.padding(.bottom, 24)
         }
+        .background(Color.page)
+        .navigationTitle("Análise")
+        .navigationBarTitleDisplayMode(.inline)
+        .bandBar()
     }
 
     private func header(_ title: String, _ total: String? = nil) -> some View { GroupTitle(title: title, total: total).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10) }

@@ -7,7 +7,7 @@ struct RootView: View {
     @AppStorage(Theme.key) private var theme = Theme.auto
     @Environment(\.colorScheme) private var scheme
     @State private var sheet: Sheet?
-    @State private var tab = AppModel.Section.month
+    @State private var tab = AppModel.Section.home
     @State private var arrived: AppModel.Arrival?      // arquivo aberto na janela de importar
     @State private var copy: Backup?
 
@@ -20,10 +20,10 @@ struct RootView: View {
             else if model.budget.isEmpty { WelcomeView() }
             else {
                 TabView(selection: $tab) {
-                    Tab("Mês", systemImage: "drop.fill", value: AppModel.Section.month) { MonthView() }
+                    Tab("Início", systemImage: "house.fill", value: AppModel.Section.home) { HomeView() }
+                    Tab("Plano", systemImage: "drop.fill", value: AppModel.Section.month) { MonthView() }
                     Tab("Movimentos", systemImage: "list.bullet", value: AppModel.Section.log) { LogView() }
                     Tab("Contas", systemImage: "creditcard.fill", value: AppModel.Section.accounts) { AccountsView() }
-                    Tab("Análise", systemImage: "chart.bar.fill", value: AppModel.Section.analysis) { AnalysisView() }
                     if !model.activeAccounts.isEmpty { Tab("Registrar", systemImage: "plus", value: AppModel.Section.add, role: .apart) {} }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
@@ -38,6 +38,7 @@ struct RootView: View {
                     }
                 }
                 .onChange(of: model.section) { _, new in
+                    if new == .home { model.month = model.now }         // o Início é sempre do mês atual
                     if new != .add && tab != new { tab = new }
                 }
                 .onAppear { tab = model.section }
@@ -101,7 +102,8 @@ struct RootView: View {
         switch name {
         case "movimentos": model.section = .log
         case "contas": model.section = .accounts
-        case "analise": model.section = .analysis
+        case "mes", "fatura": model.section = .month
+        case "analise": model.section = .home
         case "pote": sheet = .pot("mer")
         case "distribuir": sheet = .distribute
         case "cobrir": sheet = .cover("mer")
