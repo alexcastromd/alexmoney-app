@@ -7,6 +7,7 @@ struct RootView: View {
     @AppStorage(Theme.key) private var theme = Theme.auto
     @Environment(\.colorScheme) private var scheme
     @State private var sheet: Sheet?
+    @State private var tab = AppModel.Section.month
 
     var body: some View {
         @Bindable var model = model
@@ -16,14 +17,28 @@ struct RootView: View {
             else if model.guide != nil { GuideView() }
             else if model.budget.isEmpty { WelcomeView() }
             else {
-                TabView(selection: Binding { model.section } set: { if $0 == .add { sheet = .say } else { model.section = $0 } }) {
-                    Tab("Mês", systemImage: "drop.fill", value: .month) { MonthView() }
-                    Tab("Movimentos", systemImage: "list.bullet", value: .log) { LogView() }
-                    Tab("Contas", systemImage: "creditcard.fill", value: .accounts) { AccountsView() }
-                    Tab("Análise", systemImage: "chart.bar.fill", value: .analysis) { AnalysisView() }
-                    if !model.activeAccounts.isEmpty { Tab("Registrar", systemImage: "plus", value: .add, role: .apart) { Color.page.ignoresSafeArea() } }
+                TabView(selection: $tab) {
+                    Tab("Mês", systemImage: "drop.fill", value: AppModel.Section.month) { MonthView() }
+                    Tab("Movimentos", systemImage: "list.bullet", value: AppModel.Section.log) { LogView() }
+                    Tab("Contas", systemImage: "creditcard.fill", value: AppModel.Section.accounts) { AccountsView() }
+                    Tab("Análise", systemImage: "chart.bar.fill", value: AppModel.Section.analysis) { AnalysisView() }
+                    if !model.activeAccounts.isEmpty { Tab("Registrar", systemImage: "plus", value: AppModel.Section.add, role: .apart) {} }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
+                .onChange(of: tab) { old, new in
+                    if new == .add {
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) { tab = old }
+                        sheet = .say
+                    } else if model.section != new {
+                        model.section = new
+                    }
+                }
+                .onChange(of: model.section) { _, new in
+                    if new != .add && tab != new { tab = new }
+                }
+                .onAppear { tab = model.section }
             }
         }
         .overlay(alignment: .top) { ToastView(top: true) }      // embaixo, taparia o pote que acabou de mudar
