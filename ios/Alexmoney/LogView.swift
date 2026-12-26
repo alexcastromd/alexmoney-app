@@ -55,12 +55,9 @@ struct LogView: View {
     @ViewBuilder private var summary: some View {
         if let f = Engine.report(model.calc, [model.now]).flow.first {
             Band(level: f.income > 0 ? waterLevel(f.income - f.out, of: f.income) : nil) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(monthLong(model.now).capitalizedFirst).font(.subheadline)
-                    HStack(alignment: .top, spacing: 16) {
-                        stat("Entrou", f.income, "arrow.down.left")
-                        stat("Saiu", f.out, "arrow.up.right")
-                    }
+                HStack(alignment: .top, spacing: 16) {
+                    stat("Entrou", f.income, "arrow.down.left")
+                    stat("Saiu", f.out, "arrow.up.right")
                 }
             }
             .listPiece()
@@ -87,7 +84,8 @@ struct LogView: View {
 
     private var title: String {
         switch model.logFilter {
-        case .all: "Movimentos"
+        // Com o resumo na tela, o título diz de que mês ele é.
+        case .all: query.isEmpty && !model.budget.txList.isEmpty ? monthLong(model.now).capitalizedFirst : "Movimentos"
         case .noPot: "Sem pote"
         case .account(let id): model.accountName(id)
         }
