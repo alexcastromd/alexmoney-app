@@ -28,6 +28,8 @@ final class AppModel {
     var arrival: Arrival?
     var section = Section.home
     var planFilter = MonthView.Filter.all
+    /// O Plano está aberto para distribuir, com um campo por pote.
+    var planEditing = false
     var showingSettings = false
     var logFilter = LogFilter.all
     /// Conta ou cartão aberto em Contas: um gasto novo já começa nele.
@@ -53,6 +55,10 @@ final class AppModel {
     var cashAccounts: [Account] { activeAccounts.filter { !$0.isCard } }
     var pots: [Pot] { budget.catList.filter { !$0.hidden } }
     var free: Int { Engine.free(calc, month) }
+    /// Há dinheiro em potes para devolver quando o livre fica negativo; senão são as contas que estão no vermelho.
+    var canFix: Bool { (pots.map(\.id) + activeCards.map { cardKey($0.id) }).contains { envelope($0).avail > 0 } }
+    /// Dinheiro nas contas hoje, sem cartões.
+    var cashToday: Int { cashAccounts.reduce(0) { $0 + Engine.accountBalance(budget, $1.id) } }
 
     func envelope(_ key: String) -> Envelope { calc.envelope(month, key) }
     func card(_ id: String) -> CardStatus? { cards.first { $0.id == id } }

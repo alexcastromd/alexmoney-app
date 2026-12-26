@@ -13,7 +13,27 @@ public struct Reminder: Equatable, Identifiable, Sendable {
     public enum Source: Equatable, Sendable { case invoice(card: String), scheduled(String), loan(String) }
 }
 
+/// Um agendado numa data.
+public struct Scheduled: Equatable, Identifiable, Sendable {
+    public var rec: Recurring
+    public var date: String
+    public var id: String { "\(rec.id)-\(date)" }
+}
+
 extension Engine {
+    /// Os agendados que caem no mês, em ordem de data.
+    public static func scheduled(_ b: Budget, in m: String) -> [Scheduled] {
+        var out: [Scheduled] = []
+        for r in b.recList {
+            var date: String? = r.next, k = 0
+            while let d = date, Dates.month(d) <= m, k < 600 {
+                if Dates.month(d) == m { out.append(Scheduled(rec: r, date: d)) }
+                date = nextDate(r.freq, day: r.day, after: d); k += 1
+            }
+        }
+        return out.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+    }
+
     public static func reminders(_ b: Budget, today: String, days: Int = 60) -> [Reminder] {
         let last = Dates.add(days: days, to: today)
         var out: [Reminder] = []

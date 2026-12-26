@@ -9,6 +9,7 @@ struct LogView: View {
     @State private var picked: String?
 
     private var month: String { picked ?? model.now }
+    @State private var analysing = false
 
     var body: some View {
         @Bindable var model = model
@@ -20,13 +21,16 @@ struct LogView: View {
             .listStyle(.plain).environment(\.defaultMinListRowHeight, 0).contentMargins(.top, 0, for: .scrollContent).contentMargins(.bottom, 24, for: .scrollContent)
             .scrollContentBackground(.hidden)
             // Ao puxar a tela para baixo, aparece a cor da faixa. As linhas têm fundo próprio.
-            .background { VStack(spacing: 0) { if overview && !all.isEmpty { Color.band.frame(height: 200) }; Color.page }.ignoresSafeArea() }
+            .background { VStack(spacing: 0) { if overview && !all.isEmpty { Color.band.frame(height: 100) }; Color.page }.ignoresSafeArea() }
             .overlay { if all.isEmpty { if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) } } }
             .searchable(text: $query, prompt: "Nome, pote ou valor")
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
             .toolbar {
+                if overview && !all.isEmpty {
+                    ToolbarItem(placement: .principal) { MonthButton(month: month) { m in withAnimation { picked = m == model.now ? nil : m } } }
+                }
                 if overview && month != model.now {
                     ToolbarItem(placement: .topBarLeading) { Button("Hoje") { withAnimation { picked = nil } } }
                 }
@@ -42,16 +46,18 @@ struct LogView: View {
                     }
                 }
             }
+            .navigationDestination(isPresented: $analysing) { AnalysisView() }
         }
         .sheets($sheet)
+        #if DEBUG
+        .onChange(of: PhotoTour.shared.screen, initial: true) { _, name in if PhotoTour.on { analysing = name == "analise" } }
+        #endif
     }
 
     @ViewBuilder private func content(_ days: [(key: String, value: [Tx])], empty: Bool) -> some View {
         if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
-        if overview && !empty { summary }
-        // Agendados são o que ainda vem: ficam no mês atual.
-        if overview && month == model.now && !model.budget.recs.isEmpty { scheduled }
-        if overview && !empty && days.isEmpty {
+        if overview && !empty { summary; analysis }
+        if overview && !empty && days.isEmpty && (month < model.now || upcoming.isEmpty) {
             Text("Nenhum lançamento em \(monthName(month))").foregroundStyle(Color.soft).frame(maxWidth: .infinity).padding(.top, 32).listPiece()
         }
         ForEach(days, id: \.key) { day, txs in
@@ -59,25 +65,36 @@ struct LogView: View {
             SmallTitle(title: dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))"), total: sum == 0 ? "" : (sum > 0 ? "+" : "") + num(sum)).listPiece()
             ForEach(txs) { t in row(t, first: t.id == txs.first?.id, last: t.id == txs.last?.id) }
         }
+        // O que ainda vem aparece só no próprio mês.
+        if overview && month >= model.now && !upcoming.isEmpty { scheduled }
+    }
+
+    private var upcoming: [Scheduled] { Engine.scheduled(model.budget, in: month) }
+
+    private var analysis: some View {
+        Card {
+            Button { analysing = true } label: {
+                HStack(spacing: 12) {
+                    Row(title: "Análise", detail: "Para onde foi o dinheiro") { Seal(symbol: "chart.bar.fill", color: .brand) }
+                    Chevron()
+                }
+                .cardRow()
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 14).listPiece()
     }
 
     /// Lista inteira, sem filtro nem busca.
     private var overview: Bool { model.logFilter == .all && query.isEmpty }
 
-    /// Escolher o mês e, nele, o que entrou e o que saiu. A água é o que ainda não saiu.
+    /// O que entrou e o que saiu no mês escolhido. A água é o que ainda não saiu.
     private var summary: some View {
-        let first = model.budget.txList.first.map { Dates.month($0.date) }
-        let from = min(first ?? model.now, Dates.add(model.now, -3), month), to = max(Dates.add(model.now, 11), month)
-        let flow = Engine.report(model.calc, (0...max(0, Dates.diff(from, to))).map { Dates.add(from, $0) }).flow
-        let spent = Dictionary(uniqueKeysWithValues: flow.map { ($0.month, max(0, $0.out)) })
-        let f = flow.first { $0.month == month }, income = f?.income ?? 0, out = f?.out ?? 0
+        let f = Engine.report(model.calc, [month]).flow.first, income = f?.income ?? 0, out = f?.out ?? 0
         return Band(level: income > 0 ? waterLevel(income - out, of: income) : nil) {
-            VStack(alignment: .leading, spacing: 10) {
-                MonthStrip(selection: month, lists: [], spent: spent, first: first) { m in withAnimation { picked = m == model.now ? nil : m } }
-                HStack(alignment: .top, spacing: 16) {
-                    stat("Entrou", income, "arrow.down.left")
-                    stat("Saiu", out, "arrow.up.right")
-                }
+            HStack(alignment: .top, spacing: 16) {
+                stat("Entrou", income, "arrow.down.left")
+                stat("Saiu", out, "arrow.up.right")
             }
         }
         .listPiece()
@@ -91,11 +108,11 @@ struct LogView: View {
         return sum
     }
     private func stat(_ title: String, _ v: Int, _ symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(spacing: 4) {
             HStack(spacing: 6) { Image(systemName: symbol); Text(title) }.font(.subheadline)
             Text(reais(v)).font(.title2.weight(.bold)).monospacedDigit()
         }
-        .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+        .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity).accessibilityElement(children: .combine)
     }
 
     /// O círculo de conferido só aparece ao olhar uma conta; nas outras telas, a marca fica no toque longo e no deslizar.
@@ -167,12 +184,11 @@ struct LogView: View {
     }
 
     @ViewBuilder private var scheduled: some View {
-        let list = model.budget.recList
-        SmallTitle(title: "Agendados").listPiece()
+        SmallTitle(title: month == model.now ? "Ainda em \(monthName(month))" : "Agendados").listPiece()
         Card {
-            ForEach(list) { r in
-                Button { sheet = .recurring(r.id) } label: {
-                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + repeats(r.freq)).cardRow()
+            ForEach(upcoming) { s in
+                Button { sheet = .recurring(s.rec.id) } label: {
+                    TxRow(tx: s.rec.tx, detail: "\(dayShort(s.date)), " + repeats(s.rec.freq)).cardRow()
                 }
                 .buttonStyle(.plain)
             }

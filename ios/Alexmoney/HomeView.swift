@@ -1,7 +1,7 @@
 import AlexmoneyCore
 import SwiftUI
 
-/// A primeira tela: o dinheiro livre, o que pede atenção, o que vence e os potes fixados. Sempre do mês atual.
+/// A primeira tela, "o que faço agora?": o dinheiro nas contas, o que pede atenção, o que vem e os potes fixados. Sempre do mês atual.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var size
@@ -10,7 +10,7 @@ struct HomeView: View {
     @AppStorage("virada") private var turned = ""        // mês cuja virada a pessoa já viu
     @State private var turnedDemo = false
 
-    enum Destination: Hashable { case invoice(String), analysis }
+    enum Destination: Hashable { case invoice(String) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -27,15 +27,11 @@ struct HomeView: View {
             .navigationDestination(for: Destination.self) { d in
                 switch d {
                 case .invoice(let id): InvoiceView(id: id)
-                case .analysis: AnalysisView()
                 }
             }
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Configurações", systemImage: "gearshape") { model.showingSettings = true } } }
         }
         .sheets($sheet)
-        #if DEBUG
-        .onChange(of: PhotoTour.shared.screen, initial: true) { _, name in if PhotoTour.on { path = name == "analise" ? [.analysis] : [] } }
-        #endif
     }
 
     @ViewBuilder private var content: some View {
@@ -45,38 +41,20 @@ struct HomeView: View {
         upcoming
         receivables
         pins
-        Card {
-            NavigationLink(value: Destination.analysis) {
-                HStack(spacing: 12) {
-                    Row(title: "Análise", detail: "Gastos, patrimônio e renda") { Seal(symbol: "chart.bar.fill", color: .brand) }
-                    Chevron()
-                }
-                .cardRow()
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.top, 24)
     }
 
     private func header(_ title: String) -> some View { GroupTitle(title: title).padding(.horizontal, side).padding(.top, 18).padding(.bottom, 10) }
 
     // ---------- faixa ----------
     private var band: some View {
-        let free = model.free, cash = model.calc.months[model.month]?.cash ?? 0
-        return Band(level: free > 0 && cash > 0 ? 0.14 + min(1, Double(free) / Double(cash)) * 0.39 : 0.08) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .bottom) { summary(free); Spacer(minLength: 12); distribute }
-                VStack(alignment: .leading, spacing: 12) { summary(free); distribute }
+        Band {
+            VStack(spacing: 2) {
+                Text("Nas contas hoje").font(.subheadline)
+                Money(value: model.cashToday)
             }
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
         }
-    }
-    private var distribute: some View { HeroButton(title: model.free < 0 ? "Corrigir" : "Distribuir") { sheet = model.free < 0 ? .fix : .distribute } }
-    private func summary(_ free: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(free < 0 ? "Distribuído a mais" : "Livre para distribuir").font(.subheadline)
-            Money(value: free)
-        }
-        .accessibilityElement(children: .combine)
     }
 
     // ---------- virada do mês ----------
@@ -114,6 +92,21 @@ struct HomeView: View {
 
     private var alerts: [Warning] {
         var out: [Warning] = []
+        let free = model.free
+        if free > 0 {
+            out.append(.init(id: "livre", title: "\(reais(free)) sem pote", detail: "Dinheiro esperando destino", button: "Distribuir",
+                             symbol: "drop.fill", color: .potBlue) { model.planFilter = .all; model.planEditing = true; model.section = .month })
+        } else if free < 0 && model.canFix {
+            out.append(.init(id: "a-mais", title: "Potes passam do dinheiro", detail: "\(reais(-free)) a mais", button: "Corrigir",
+                             symbol: "drop.fill", color: .potOrange) { sheet = .fix })
+        }
+        for a in model.cashAccounts {
+            let balance = Engine.accountBalance(model.budget, a.id)
+            if balance >= 0 { continue }
+            let pay = model.budget.recList.first { $0.tx.kind == .income && $0.tx.acc == a.id }
+            out.append(.init(id: "cheque-\(a.id)", title: "\(a.label) no vermelho", detail: num(balance) + (pay.map { ". Entra dinheiro \(dayShort($0.next))" } ?? ""), button: "Ver",
+                             symbol: "building.columns.fill", color: .potOrange) { model.section = .accounts })
+        }
         for c in model.activeCards where c.rolled > 0 && c.lateSince != nil {
             let tag = c.revolving > 0 && c.unpaid == 0 ? "no rotativo" : "atrasada"
             let owe = c.missing > 0 ? "Falta separar \(num(c.missing))" : "Em aberto: \(num(c.rolled))"
@@ -135,12 +128,16 @@ struct HomeView: View {
             out.append(.init(id: "sem-pote", title: loose == 1 ? "1 lançamento sem pote" : "\(loose) lançamentos sem pote", detail: "Escolha de onde saiu", button: "Ver",
                              symbol: "questionmark", color: .potOrange) { model.logFilter = .noPot; model.section = .log })
         }
+        if !model.pots.isEmpty && model.pots.allSatisfy({ $0.target == nil }) {
+            out.append(.init(id: "metas", title: "Diga quanto gasta por mês", detail: "Sem isso nada é sugerido", button: "Definir",
+                             symbol: "target", color: .potBlue) { model.planFilter = .all; model.section = .month })
+        }
         return out
     }
 
     @ViewBuilder private var needs: some View {
         let list = alerts
-        header("Precisa de você")
+        header("O que fazer agora")
         Card {
             ForEach(list) { a in
                 HStack(spacing: 8) {
@@ -154,7 +151,7 @@ struct HomeView: View {
     }
 
     // ---------- vencimentos ----------
-    private struct Due: Identifiable { var id: String; var date: String; var name: String; var detail: String; var value: Int; var symbol: String; var color: Color; var run: () -> Void }
+    private struct Due: Identifiable { var id: String; var date: String; var name: String; var detail: String; var value: Int; var symbol: String; var color: Color; var income = false; var run: () -> Void }
 
     /// Contas, empréstimos e faturas dos próximos 7 dias, e a próxima fatura de cada cartão mesmo que venha depois.
     private var dues: [Due] {
@@ -172,6 +169,10 @@ struct HomeView: View {
             }
         }
         for st in model.activeCards where !cards.contains(st.id) && st.rolled == 0 && st.toPay > 0 { out.append(invoice(st, date: st.next.due, value: st.toPay)) }
+        for r in model.budget.recList where r.tx.kind == .income && r.next <= Dates.add(days: 31, to: model.today) {
+            let name = r.tx.desc.isEmpty ? "Dinheiro a entrar" : r.tx.desc
+            out.append(.init(id: "entra-\(r.id)", date: r.next, name: name, detail: dayShort(r.next), value: r.tx.v, symbol: "arrow.down.left", color: .potGreen, income: true) { sheet = .recurring(r.id) })
+        }
         return out.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
     private func invoice(_ st: CardStatus, date: String, value: Int) -> Due {
@@ -182,10 +183,10 @@ struct HomeView: View {
     @ViewBuilder private var upcoming: some View {
         let list = dues
         if !list.isEmpty {
-            header("Próximos 7 dias e faturas")
+            header("A seguir")
             Card {
                 ForEach(list) { d in
-                    Button(action: d.run) { Row(title: d.name, detail: d.detail, value: num(d.value)) { Seal(symbol: d.symbol, color: d.color) }.cardRow() }
+                    Button(action: d.run) { Row(title: d.name, detail: d.detail, value: (d.income ? "+" : "") + num(d.value)) { Seal(symbol: d.symbol, color: d.color) }.cardRow() }
                         .buttonStyle(.plain)
                 }
             }
@@ -225,9 +226,9 @@ struct HomeView: View {
                     let env = model.envelope(p.id)
                     Button { sheet = .pot(p.id) } label: {
                         VStack(spacing: 4) {
-                            Jar(level: potLevel(p, env), color: model.color(p.id), over: env.avail < 0, symbol: model.symbol(p.id), width: 40)
+                            Jar(level: potLevel(p, env), color: model.color(p.id), symbol: model.symbol(p.id), width: 40)
                             Text(p.name).font(.footnote.weight(.medium))
-                            Text(num(env.avail)).fontWeight(.bold).monospacedDigit().foregroundStyle(env.avail < 0 ? Color.miss : env.avail > 0 ? Color.good : Color.soft)
+                            Available(value: env.avail)
                         }
                         .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6).padding(.vertical, 12).frame(maxWidth: .infinity)
                         .background(Color.card, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))

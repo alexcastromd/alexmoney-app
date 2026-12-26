@@ -1,18 +1,24 @@
 import AlexmoneyCore
 import SwiftUI
 
-/// O Plano: distribuir o dinheiro do mês, digitando direto na linha de cada pote.
+/// O Plano: quanto há em cada pote e, ao distribuir, o campo de cada um na própria linha.
 struct MonthView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
     @State private var path: [String] = []
     @State private var sheet: Sheet?
     @State private var draft: Draft?                     // o valor que está sendo digitado
+    @State private var history: [[String: [String: Int]]] = []     // distribuições para o desfazer
+    @State private var undone: [String: [String: Int]]?
+    @State private var closed = Set<String>()            // grupos recolhidos
+    @State private var explain = false
     @FocusState private var focus: String?
 
     enum Filter: String, CaseIterable { case all = "Todos", need = "Falta", has = "Sobra" }
     /// Só é gravado quando a digitação termina, e no mês em que começou.
     private struct Draft: Equatable { var key: String; var month: String; var value: Int }
+
+    private var editing: Bool { model.planEditing }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -30,23 +36,18 @@ struct MonthView: View {
             .navigationTitle("Plano")
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
-            .toolbar {
-                if !model.activeAccounts.isEmpty {
-                    ToolbarItem(placement: .principal) {                 // os meses ficam no lugar do título
-                        MonthStrip(selection: model.month, lists: model.activeCards.map(\.list), bars: false) { m in focus = nil; commit(all: true); withAnimation { model.month = m } }
-                            .frame(maxWidth: .infinity).foregroundStyle(.white)
-                    }
-                }
-                #if FOTOS26
-                ToolbarItem(placement: .topBarTrailing) { Menu("Mais ações", systemImage: "ellipsis") { more } }
-                #else
-                ToolbarOverflowMenu { more }
-                #endif
-            }
+            .toolbar { if !model.activeAccounts.isEmpty { bar } }
             .navigationDestination(for: String.self) { InvoiceView(id: $0) }
         }
         .sheets($sheet)
+        .alert("Contas no vermelho", isPresented: $explain) { Button("OK") {} } message: {
+            Text("Falta \(reais(-model.free)) nas contas. O próximo dinheiro cobre isso primeiro; depois dá para distribuir.")
+        }
         .onChange(of: focus) { commit() }
+        .onChange(of: model.budget.assigned) { old, new in
+            if new == undone { undone = nil } else if editing { history.append(old) }
+        }
+        .onChange(of: model.planEditing) { history = [] }
         .onChange(of: phase) { _, new in if new != .active { focus = nil; commit(all: true) } }
         .onDisappear { focus = nil; commit(all: true) }
         #if DEBUG
@@ -59,95 +60,123 @@ struct MonthView: View {
         guard let d = draft, all || d.key != focus else { return }
         draft = nil
         if d.value != model.calc.envelope(d.month, d.key).assigned {
-            model.change("\(model.potName(d.key)): \(reais(d.value))") { $0.assign(d.month, d.key, d.value) }
+            model.change { $0.assign(d.month, d.key, d.value) }
         }
+    }
+    private func finish() { focus = nil; commit(all: true) }
+    private func undo() {
+        finish()
+        guard let old = history.popLast() else { return }
+        undone = old
+        model.change { $0.assigned = old }
+    }
+
+    // ---------- barra do topo ----------
+    @ToolbarContentBuilder private var bar: some ToolbarContent {
+        if editing {
+            ToolbarItem(placement: .topBarLeading) { Button("Desfazer", systemImage: "arrow.uturn.backward", action: undo).disabled(history.isEmpty) }
+        } else {
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button("Distribuir", systemImage: "pencil") { model.planEditing = true }
+                filterMenu
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            MonthButton(month: model.month, note: note) { m in finish(); withAnimation { model.month = m } }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            if editing {
+                Button("Concluir", systemImage: "checkmark") { finish(); withAnimation { model.planEditing = false } }.buttonStyle(.glassProminent).tint(Color.water)
+            } else {
+                Menu("Mais ações", systemImage: "ellipsis") {
+                    Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
+                }
+            }
+        }
+    }
+    private var filterMenu: some View {
+        @Bindable var model = model
+        return Menu("Filtrar", systemImage: model.planFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
+            Picker("Mostrar", selection: $model.planFilter) { ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) } }
+        }
+    }
+    /// Só ao distribuir: quanto ainda falta para as metas do mês.
+    private var note: String? {
+        guard editing, model.month >= model.now else { return nil }
+        let lack = Engine.lacking(model.budget, model.calc, model.month, today: model.today)
+        return lack > 0 ? "Faltam \(num(lack))" : nil
     }
 
     // ---------- faixa ----------
+    /// Um valor só, numa pílula de vidro do tamanho dele.
     private var band: some View {
-        let free = model.free, past = model.month < model.now
-        let given = (model.budget.assigned[model.month] ?? [:]).values.reduce(0, +)
-        let lack = past ? 0 : Engine.lacking(model.budget, model.calc, model.month, today: model.today)
-        return Band {
-            HStack(spacing: 10) {
-                number(free < 0 ? "A mais" : "Livre", free)
-                number("Distribuído", given)
-                if !past { number("Falta", lack) }
+        let free = model.free
+        return Band(level: free > 0 ? 0.35 : nil) {
+            Button(action: tapPill) {
+                HStack(spacing: 16) {
+                    Money(value: free)
+                    Image(systemName: free < 0 ? "exclamationmark.triangle" : editing ? "sparkles" : "chevron.right")
+                        .font(.body.weight(.semibold)).foregroundStyle(Color.band)
+                        .frame(width: 40, height: 40).background(.white, in: .circle)
+                }
+                .padding(.leading, 22).padding(.trailing, 8).padding(.vertical, 8).contentShape(.capsule)
             }
-            .padding(.horizontal, 4)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.tint(.white.opacity(0.16)).interactive(), in: .capsule)
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("\(free < 0 ? "Falta nas contas ou a mais nos potes" : "Para distribuir"): \(reais(free))")
+            .accessibilityHint(free < 0 ? "Ver o que fazer" : editing ? "Sugerir divisão" : "Distribuir")
         }
     }
-    private func number(_ title: String, _ v: Int) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.footnote)
-            Text(num(v)).font(.headline).monospacedDigit().contentTransition(.numericText(value: Double(v)))
+    private func tapPill() {
+        finish()
+        if model.free < 0 {
+            if model.canFix { sheet = .fix } else { explain = true }
+        } else if editing {
+            sheet = .distribute
+        } else {
+            withAnimation { model.planEditing = true }
         }
-        .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder private var more: some View {
-        @Bindable var model = model
-        Picker("Mostrar", selection: $model.planFilter) { ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) } }
-        Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
-        Button("Importar fatura ou extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }
-        Button("Configurações", systemImage: "gearshape") { model.showingSettings = true }
     }
 
     // ---------- conteúdo ----------
     @ViewBuilder private var plan: some View {
-        actions
         if model.planFilter != .all {
             Button("Mostrando: \(model.planFilter.rawValue). Ver todos") { model.planFilter = .all }.font(.footnote).frame(minHeight: 44).padding(.horizontal, inner)
         }
         let groups = potGroups
         ForEach(groups, id: \.name) { group($0) }
         if groups.isEmpty { Text("Nenhum pote neste filtro.").foregroundStyle(Color.soft).padding(.horizontal, side).padding(.top, 20) }
-        if !model.activeCards.isEmpty {
+        let bills = model.activeCards.compactMap { c in bill(c).map { (card: c, bill: $0) } }
+        if !bills.isEmpty {
             SmallTitle(title: "Faturas")
             VStack(spacing: 10) {
-                ForEach(model.activeCards) { c in
-                    NavigationLink(value: c.id) { InvoiceCard(bill: bill(c)) }.buttonStyle(.plain)
+                ForEach(bills, id: \.card.id) { b in
+                    NavigationLink(value: b.card.id) { InvoiceCard(bill: b.bill) }.buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, side)
         }
     }
 
-    private var actions: some View {
-        HStack(spacing: 10) {
-            if model.free < 0 {
-                Button { sheet = .fix } label: { Text("Corrigir").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent)
-            } else {
-                Button(action: complete) { Text("Completar o que falta").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent)
-                Button("Outras formas") { sheet = .distribute }.buttonStyle(.glass)
-            }
-        }
-        .controlSize(.large).padding(.horizontal, side).padding(.top, 12)
-    }
-    private func complete() {
-        focus = nil; commit(all: true)
-        let changes = Engine.autoAssign(model.budget, model.month, today: model.today)
-        if changes.isEmpty { model.toast = .init(text: model.free > 0 ? "Nada faltando" : "Não há dinheiro livre") }
-        else { model.change("Dinheiro distribuído") { $0.add(changes, in: model.month) } }
-    }
-
     // ---------- faturas ----------
-    private func bill(_ c: CardStatus) -> InvoiceCard.Bill {
+    /// A fatura só aparece aqui quando ainda falta separar dinheiro para ela.
+    private func bill(_ c: CardStatus) -> InvoiceCard.Bill? {
         let m = model.month, inv = c.list.first { $0.inv == m }, current = m == model.now
+        if m < model.now { return nil }
         let owe = current ? c.toPay : max(0, inv?.total ?? 0), set = model.envelope(cardKey(c.id)).avail
-        let note: String
         let late = current && c.rolled > 0 ? c.lateSince : nil
+        // Fora do mês atual a água é só o que está separado para aquela fatura.
+        let covered = current ? set : c.covered(m, reserve: set)
+        let missing = current ? c.missing : max(0, owe - covered)
+        if late == nil && missing == 0 { return nil }
+        let note: String
         if late != nil {
             let tag = c.revolving > 0 && c.unpaid == 0 ? "Rotativo" : "Atrasada"
             note = c.missing > 0 ? "\(tag), falta \(num(c.missing))" : "\(tag): \(num(c.rolled))"
         }
-        else if current { note = c.missing > 0 ? "Falta \(num(c.missing))" : c.uncovered > 0 ? "Próximas: falta \(num(c.uncovered))" : "Coberta" }
-        else if m > model.now { note = owe > 0 ? "Já comprometido" : "Nada ainda" }
-        else if let open = inv?.open, open > 0 { note = "Em aberto: \(num(open))" }
-        else { note = "Paga" }
+        else { note = "Falta \(num(missing))" }
         let due = dayShort(late ?? (current ? c.next.due : inv?.due ?? Engine.dueDate(c.card, m)))
-        // Fora do mês atual a água é só o que está pago ou separado para aquela fatura.
-        let covered = current ? set : c.covered(m, reserve: set)
         return .init(name: c.card.name, due: late == nil ? due : "venceu \(due)", spoken: late == nil ? "Vence \(due)" : "Venceu \(due)", late: late != nil, total: owe, note: note, level: owe > 0 ? Double(covered) / Double(owe) : 1)
     }
 
@@ -167,18 +196,25 @@ struct MonthView: View {
     }
 
     @ViewBuilder private func group(_ g: (name: String, pots: [Pot])) -> some View {
-        HStack(spacing: 10) {
-            Text(g.name).font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-            Text("Distribuído").frame(width: PlanRow.field, alignment: .trailing)
-            Text("Disponível").frame(width: PlanRow.value, alignment: .trailing)
+        let open = !closed.contains(g.name)
+        Button { withAnimation { closed.formSymmetricDifference([g.name]) } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).rotationEffect(.degrees(open ? 0 : -90))
+                Text(g.name).frame(maxWidth: .infinity, alignment: .leading)
+                Text(editing ? "Distribuído" : num(g.pots.reduce(0) { $0 + model.envelope($1.id).avail })).monospacedDigit()
+            }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft)
+            .padding(.horizontal, inner - 4).padding(.top, 8).frame(minHeight: 44).contentShape(.rect)
         }
-        .font(.caption.weight(.semibold)).foregroundStyle(Color.soft).padding(.horizontal, inner - 2).padding(.top, 16).padding(.bottom, 6)
-        Card {
-            ForEach(g.pots) { p in
-                PlanRow(pot: p, assigned: Binding { draft?.key == p.id ? draft!.value : model.envelope(p.id).assigned }
-                                          set: { draft = Draft(key: p.id, month: model.month, value: $0) },
-                        focus: $focus) { focus = nil; commit(all: true); sheet = .pot(p.id) }
-                    .contextMenu { actions(p, g) }
+        .buttonStyle(.plain).accessibilityAddTraits(.isHeader).accessibilityValue(open ? "aberto" : "recolhido")
+        if open {
+            Card {
+                ForEach(g.pots) { p in
+                    PlanRow(pot: p, editing: editing, assigned: Binding { draft?.key == p.id ? draft!.value : model.envelope(p.id).assigned }
+                                                                 set: { draft = Draft(key: p.id, month: model.month, value: $0) },
+                            focus: $focus) { finish(); sheet = .pot(p.id) }
+                        .contextMenu { actions(p, g) }
+                }
             }
         }
     }
@@ -235,12 +271,13 @@ private struct InvoiceCard: View {
     }
 }
 
-/// Uma linha por pote: nome e nota, o campo do que foi distribuído e o que está disponível. Tocar no nome abre o pote.
+/// Uma linha por pote: nome, nota e o que há nele; ao distribuir, o campo do que foi distribuído. Tocar no nome abre o pote.
 private struct PlanRow: View {
-    static let field = 92.0, value = 76.0
+    static let field = 108.0
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var size
     var pot: Pot
+    var editing: Bool
     @Binding var assigned: Int
     var focus: FocusState<String?>.Binding
     var open: () -> Void
@@ -251,25 +288,24 @@ private struct PlanRow: View {
         layout {
             Button(action: open) {
                 HStack(spacing: 10) {
-                    Jar(level: potLevel(pot, env), color: model.color(pot.id), over: env.avail < 0, symbol: model.symbol(pot.id), width: 30)
+                    Jar(level: potLevel(pot, env), color: model.color(pot.id), symbol: model.symbol(pot.id), width: 30)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(pot.name).fontWeight(.medium)
                         Text(note(env)).font(.footnote).foregroundStyle(Color.soft)
                     }
                     .lineLimit(size.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
+                    if !editing { Available(value: env.avail) }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            MoneyInput(title: "Distribuído em \(pot.name)", value: $assigned, focus: FieldFocus(state: focus, id: pot.id))
-                .multilineTextAlignment(.trailing).font(.subheadline).padding(.horizontal, 8).frame(width: Self.field, height: 44)
-                .background(Color.soft.opacity(0.12), in: .rect(cornerRadius: 10))
-                .overlay { if typing { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.brand, lineWidth: 2) } }
-                .contentShape(.rect).onTapGesture { focus.wrappedValue = pot.id }
-            Text(num(env.avail)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                .frame(width: Self.value, alignment: .trailing)
-                .foregroundStyle(env.avail < 0 ? Color.miss : env.avail > 0 ? Color.good : Color.soft)
-                .accessibilityLabel("Disponível: \(reais(env.avail))")
+            if editing {
+                MoneyInput(title: "Distribuído em \(pot.name)", value: $assigned, focus: FieldFocus(state: focus, id: pot.id))
+                    .multilineTextAlignment(.trailing).font(.subheadline).padding(.horizontal, 8).frame(width: Self.field, height: 44)
+                    .background(Color.soft.opacity(0.12), in: .rect(cornerRadius: 10))
+                    .overlay { if typing { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.brand, lineWidth: 2) } }
+                    .contentShape(.rect).onTapGesture { focus.wrappedValue = pot.id }
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
     }
@@ -295,22 +331,84 @@ extension View {
     }
 }
 
-/// Linha dos meses: o peso das faturas (ou dos gastos) de cada mês, e também a navegação.
+/// O que há num pote. No vermelho, um sinal de aviso em vez de cor.
+struct Available: View {
+    var value: Int
+    var body: some View {
+        HStack(spacing: 5) {
+            if value < 0 { Image(systemName: "exclamationmark.triangle").font(.caption2.weight(.bold)).accessibilityHidden(true) }
+            Text(num(value)).fontWeight(.semibold).monospacedDigit()
+        }
+        .lineLimit(1).fixedSize()
+        .foregroundStyle(value == 0 ? Color.soft : Color.primary)
+        .accessibilityLabel("Disponível: \(reais(value))")
+    }
+}
+
+/// O nome do mês no topo; tocar abre a grade para pular a qualquer mês.
+struct MonthButton: View {
+    @Environment(AppModel.self) private var model
+    var month: String
+    var note: String? = nil
+    var pick: (String) -> Void
+    @State private var open = false
+    @State private var year = 0
+
+    var body: some View {
+        Button { year = Int(month.prefix(4)) ?? 0; open = true } label: {
+            VStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    Text(monthName(month).capitalizedFirst + (month.hasPrefix(String(model.now.prefix(4))) ? "" : " \(month.prefix(4))")).font(.headline)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                }
+                if let note { Text(note).font(.caption2).monospacedDigit() }
+            }
+            .lineLimit(1).foregroundStyle(.white).frame(minWidth: 130, minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Mês: \(monthLong(month))")
+        .popover(isPresented: $open) { grid.presentationCompactAdaptation(.popover) }
+        .sensoryFeedback(.selection, trigger: month)
+    }
+
+    private var grid: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Button("Ano anterior", systemImage: "chevron.left") { year -= 1 }.frame(width: 44, height: 44)
+                Text(String(year)).font(.headline).monospacedDigit().frame(maxWidth: .infinity)
+                Button("Próximo ano", systemImage: "chevron.right") { year += 1 }.frame(width: 44, height: 44)
+            }
+            .labelStyle(.iconOnly)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                ForEach(1...12, id: \.self) { n in
+                    let m = "\(year)-\(n < 10 ? "0" : "")\(n)", on = m == month
+                    Button { open = false; pick(m) } label: {
+                        Text(monthAbbr(m).capitalizedFirst).fontWeight(on ? .bold : .medium)
+                            .foregroundStyle(on ? Color.onAct : Color.primary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background { if on { Capsule().fill(Color.act) } else if m == model.now { Capsule().strokeBorder(Color.brand.opacity(0.5)) } }
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(monthLong(m)).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+        .foregroundStyle(Color.primary)
+        .padding(14).frame(width: 300)
+    }
+}
+
+/// Linha dos meses de um cartão: o peso de cada fatura, e também a navegação.
 struct MonthStrip: View {
     @Environment(AppModel.self) private var model
     var selection: String
     var lists: [[Invoice]]
-    /// Sem faturas: os gastos de cada mês, para a tela de Movimentos.
-    var spent: [String: Int]? = nil
-    /// Mês mais antigo que a linha alcança, quando há histórico antes dos três de sempre.
-    var first: String? = nil
-    /// No Plano a linha é baixa, sem as barrinhas.
-    var bars = true
     var pick: (String) -> Void
 
     var body: some View {
-        let sums = spent ?? lists.joined().reduce(into: [String: Int]()) { $0[$1.inv, default: 0] += max(0, $1.total) }
-        let from = min(Dates.add(model.now, -3), selection, first ?? selection), to = max(Dates.add(model.now, 11), selection)
+        let sums = lists.joined().reduce(into: [String: Int]()) { $0[$1.inv, default: 0] += max(0, $1.total) }
+        let from = min(Dates.add(model.now, -3), selection), to = max(Dates.add(model.now, 11), selection)
         let months = (0...max(0, Dates.diff(from, to))).map { Dates.add(from, $0) }, top = max(1, months.compactMap { sums[$0] }.max() ?? 1)
         ScrollViewReader { scroll in
             ScrollView(.horizontal) {
@@ -319,18 +417,16 @@ struct MonthStrip: View {
                         let v = sums[m] ?? 0, on = m == selection
                         Button { pick(m) } label: {
                             VStack(spacing: 4) {
-                                if bars {
-                                    RoundedRectangle(cornerRadius: 5).fill(.white.opacity(on ? 1 : m < model.now ? 0.25 : 0.45))
-                                        .frame(width: 14, height: v == 0 ? 0 : max(3, 18 * Double(v) / Double(top))).frame(height: 18, alignment: .bottom)
-                                }
+                                RoundedRectangle(cornerRadius: 5).fill(.white.opacity(on ? 1 : m < model.now ? 0.25 : 0.45))
+                                    .frame(width: 14, height: v == 0 ? 0 : max(3, 18 * Double(v) / Double(top))).frame(height: 18, alignment: .bottom)
                                 Text(monthAbbr(m) + (m.hasSuffix("-01") ? " \(m.dropFirst(2).prefix(2))" : "")).font(.footnote.weight(on ? .bold : .medium)).fixedSize()
                             }
-                            .frame(minWidth: 46, minHeight: bars ? nil : 34).padding(.vertical, 5)
+                            .frame(minWidth: 46).padding(.vertical, 5)
                             .background { if on { RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.18)) } else if m == model.now { RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.4)) } }
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain).id(m)
-                        .accessibilityLabel("\(monthLong(m)), \(spent == nil ? "faturas" : "gastos") de \(reais(v))")
+                        .accessibilityLabel("\(monthLong(m)), faturas de \(reais(v))")
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }

@@ -128,6 +128,10 @@ Lidas só em resumos de busca: [Credit Card Refunds and Returns](https://support
 
 ## Início e Plano (só no iPhone)
 
-- **Falta** (no Plano): soma do que os potes pedem no mês (metas, agendados e o que está no vermelho) mais, no mês atual, o que falta separar para as faturas. Meses passados não mostram.
-- **Próximos 7 dias e faturas** (no Início): os mesmos vencimentos dos avisos, em 7 dias, e a próxima fatura de cada cartão mesmo que venha depois.
+- **Faltam** (no Plano, só ao distribuir): soma do que os potes pedem no mês (metas, agendados e o que está no vermelho) mais, no mês atual, o que falta separar para as faturas. Meses passados não mostram.
+- **Nas contas hoje** (no Início): saldo das contas, sem os cartões.
+- **Para distribuir negativo:** se algum pote tem dinheiro, o Plano oferece corrigir; se nenhum tem, são as contas que estão no vermelho e o app só explica.
+- **A seguir** (no Início): os vencimentos dos próximos 7 dias, a próxima fatura de cada cartão e o dinheiro agendado para entrar em até 31 dias.
+- **Agendados** (em Movimentos): aparecem no mês em que caem, do atual em diante.
+- **Faturas no Plano:** só quando ainda falta separar dinheiro ou há atraso.
 - **Pote fixado:** aparece no Início. Vai na cópia como `pinned`; a web não usa esse campo.

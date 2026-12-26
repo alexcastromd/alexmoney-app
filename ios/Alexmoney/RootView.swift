@@ -103,7 +103,7 @@ struct RootView: View {
         case "movimentos": model.section = .log
         case "contas": model.section = .accounts
         case "mes", "fatura": model.section = .month
-        case "analise": model.section = .home
+        case "analise": model.section = .log
         case "pote": sheet = .pot("mer")
         case "distribuir": sheet = .distribute
         case "cobrir": sheet = .cover("mer")

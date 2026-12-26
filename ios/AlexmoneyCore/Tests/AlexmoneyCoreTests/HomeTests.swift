@@ -42,3 +42,13 @@ func pinnedBackup() throws {
     #expect(back.cats["mer"]?.pinned == true)
     #expect(back == b)
 }
+
+@Test("agendados de cada mês: semanal repete no mês, uma vez só no dela")
+func scheduledByMonth() throws {
+    var b = base()
+    try b.schedule(Tx(id: "n", acc: "cc", cat: "mer", v: 900, date: "2026-03-25"), .week, id: "sem", today: today)
+    try b.schedule(Tx(id: "u", acc: "cc", cat: "mer", v: 100, date: "2026-04-02"), .once, id: "uma", today: today)
+    #expect(Engine.scheduled(b, in: "2026-03").map(\.date) == ["2026-03-25"])
+    #expect(Engine.scheduled(b, in: "2026-04").map(\.date) == ["2026-04-01", "2026-04-02", "2026-04-08", "2026-04-15", "2026-04-22", "2026-04-29"])
+    #expect(Engine.scheduled(b, in: "2026-02").isEmpty)
+}
