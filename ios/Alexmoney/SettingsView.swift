@@ -34,6 +34,7 @@ struct SettingsView: View {
     @State private var erasing = false
     @State private var recovering = false
     @State private var discarding = false
+    @AppStorage(DueNotices.key) private var due = false
 
     var body: some View {
         NavigationStack { list }
@@ -44,7 +45,7 @@ struct SettingsView: View {
 
     private var list: some View {
         List {
-            Group { look; money; if !model.isDemo { data }; if model.hasPrevious && !model.isDemo { previous }; restart }.listRowBackground(Color.card)
+            Group { look; money; if !model.isDemo { notices; automatic; data }; if model.hasPrevious && !model.isDemo { previous }; restart }.listRowBackground(Color.card)
         }
         .pageBackground()
         .navigationTitle("Configurações")
@@ -77,6 +78,32 @@ struct SettingsView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    private var notices: some View {
+        Section {
+            Toggle("Avisar vencimentos", isOn: $due)
+                .onChange(of: due) { _, on in
+                    Task {
+                        if on, await DueNotices.ask() == false {
+                            due = false
+                            model.toast = .init(text: "Libere as notificações do Alexmoney em Ajustes", failed: true)
+                        }
+                        model.rescheduleNotices()
+                    }
+                }
+        } header: { Text("Avisos") } footer: {
+            Text("Na véspera e no dia, às 9h: faturas, contas agendadas e empréstimos.")
+        }
+    }
+
+    private var automatic: some View {
+        Section {
+            Text("No app Atalhos, crie uma automação de Notificação para o app do banco, para rodar imediatamente, com a ação Lançar no Alexmoney. No texto, coloque o título e a mensagem da notificação.")
+            Text("Para o Apple Pay, use a automação da Carteira e preencha Valor, Estabelecimento e Cartão ou banco.")
+        } header: { Text("Lançar sozinho") } footer: {
+            Text("Confira os primeiros lançamentos em Movimentos. Cada banco escreve o aviso de um jeito.")
         }
     }
 

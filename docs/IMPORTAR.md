@@ -111,7 +111,8 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 }
 ```
 
-- Conta que já existe não muda. Cartão que já existe muda só fechamento e vencimento. Pote que já existe recebe grupo, palavras e meta.
+- No cartão, `minimo` (percentual do pagamento mínimo) e `juros` (rotativo ao mês, em %) são opcionais.
+- Conta que já existe não muda. Cartão que já existe muda só fechamento, vencimento, mínimo e juros. Pote que já existe recebe grupo, palavras e meta.
 - `saldo` vale no dia de `data`; lançamento de antes desse dia vem desmarcado.
 - Meta `mensal` pede o valor todo mês (com `total`, até juntar esse total); `completar` pede o que falta para o pote voltar ao valor; `data` divide o valor até o mês de `ate`.
 - `guardado`: dinheiro que já está separado, só em pote novo.

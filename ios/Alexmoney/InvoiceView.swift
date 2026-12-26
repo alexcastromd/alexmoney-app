@@ -55,7 +55,7 @@ struct InvoiceView: View {
             }
         }
         if isNext && c.rolled > 0 {
-            let est = Engine.revolvingEstimate(c.rolled)
+            let est = Engine.revolvingEstimate(c.rolled, rate: c.card.revolvingRate)
             let headline = c.revolving > 0 && c.unpaid == 0
                 ? "No rotativo: \(reais(c.revolving))" + (c.lateSince.map { ", venceu \(dayShort($0))" } ?? "")
                 : c.revolving > 0
@@ -65,7 +65,7 @@ struct InvoiceView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Label(headline, systemImage: "exclamationmark.triangle.fill")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Color.miss)
-                    Text("Estimativa de encargos em 30 dias: ~\(reais(est.total)) (juros ~15% a.m. + IOF). Na próxima fatura é preciso quitar esse saldo ou parcelar.")
+                    Text("Estimativa de encargos em 30 dias: ~\(reais(est.total)) (juros ~\(percentText(c.card.revolvingRate))% a.m. + IOF). Na próxima fatura é preciso quitar esse saldo ou parcelar.")
                         .font(.footnote).foregroundStyle(Color.soft)
                     HStack(spacing: 10) {
                         Button("Lançar juros", systemImage: "percent") { sheet = .interest(id) }

@@ -66,8 +66,13 @@ public struct Account: Equatable, Identifiable, Sendable {
     public var ord = 0.0
     public var archived = false
     public var checked: String?
-    public init(id: String = "", name: String, type: AccountType, close: Int = 1, due: Int = 1, ord: Double = 0, archived: Bool = false, checked: String? = nil) {
-        self.id = id; self.name = name; self.type = type; self.close = close; self.due = due; self.ord = ord; self.archived = archived; self.checked = checked
+    /// Do contrato do cartão: pagamento mínimo e juros do rotativo ao mês, em %. Sem valor, vale o padrão de 15%.
+    public var minPct: Double?
+    public var rate: Double?
+    public var minimumPercent: Double { minPct ?? 15 }
+    public var revolvingRate: Double { rate ?? 15 }
+    public init(id: String = "", name: String, type: AccountType, close: Int = 1, due: Int = 1, ord: Double = 0, archived: Bool = false, checked: String? = nil, minPct: Double? = nil, rate: Double? = nil) {
+        self.id = id; self.name = name; self.type = type; self.close = close; self.due = due; self.ord = ord; self.archived = archived; self.checked = checked; self.minPct = minPct; self.rate = rate
     }
     public var isCard: Bool { type == .card }
 }

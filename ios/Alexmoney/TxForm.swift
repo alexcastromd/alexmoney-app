@@ -282,12 +282,12 @@ private struct TxEditor: View {
                             paymentOption("Mínimo", value: minPay)
                         }
                         .padding(.horizontal, side)
-                        Text("Mínimo sugerido (15% + rotativo/parcelas). Se o banco mostrar outro valor, digite acima.")
+                        Text("Mínimo sugerido (\(percentText(c.card.minimumPercent))% + rotativo/parcelas). Se o banco mostrar outro valor, digite acima.")
                             .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)
                     }
                 }
                 if amount > 0 && amount < c.toPay {
-                    let rest = c.toPay - amount, est = Engine.revolvingEstimate(rest), short = amount < minPay
+                    let rest = c.toPay - amount, est = Engine.revolvingEstimate(rest, rate: c.card.revolvingRate), short = amount < minPay
                     Card {
                         VStack(alignment: .leading, spacing: 8) {
                             Label(short ? "Fica em atraso: \(reais(rest))" : "Vai para o rotativo: \(reais(rest))", systemImage: "exclamationmark.triangle.fill")
@@ -296,7 +296,7 @@ private struct TxEditor: View {
                                 Text("Abaixo do mínimo sugerido (\(reais(minPay))): pode gerar multa de 2% e atraso.")
                                     .font(.footnote.weight(.medium)).foregroundStyle(Color.miss)
                             }
-                            Text("Esse valor continua como dívida na próxima fatura. Em 30 dias, a estimativa de encargos é de \(reais(est.total)) (juros ~15% a.m. + IOF).")
+                            Text("Esse valor continua como dívida na próxima fatura. Em 30 dias, a estimativa de encargos é de \(reais(est.total)) (juros ~\(percentText(c.card.revolvingRate))% a.m. + IOF).")
                                 .font(.footnote).foregroundStyle(Color.soft)
                             Text(short ? "Lance os juros e a multa reais quando a fatura fechar." : "Pela regra do Banco Central, o saldo só fica no rotativo até a próxima fatura: lá precisa quitar ou parcelar. Lance os juros reais quando a fatura fechar.")
                                 .font(.footnote).foregroundStyle(Color.soft)

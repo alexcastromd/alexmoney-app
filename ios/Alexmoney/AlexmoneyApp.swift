@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct AlexmoneyApp: App {
-    @State private var model = AppModel()
+    @State private var model = AppModel.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -11,7 +11,13 @@ struct AlexmoneyApp: App {
                 .environment(model)
                 .environment(\.locale, Locale(identifier: "pt_BR"))
                 .tint(Color.brand)
-                .onChange(of: phase) { _, new in if new == .active { model.refreshDay() } else { model.pause() } }
+                .onChange(of: phase) { _, new in
+                    if new != .active { model.pause(); return }
+                    model.refreshDay()
+                    if model.unreadable { model.retry() }
+                    model.drainNotices()
+                }
+                .task { model.drainNotices() }
                 .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in model.refreshDay() }
         }
     }

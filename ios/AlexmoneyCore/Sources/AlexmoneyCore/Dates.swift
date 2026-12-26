@@ -58,6 +58,32 @@ public enum Dates {
 
     public static func add(days: Int, to date: String) -> String { from(number: number(date) + days) }
 
+    /// Domingo de Páscoa (calendário gregoriano).
+    private static func easter(_ y: Int) -> String {
+        let a = y % 19, b = y / 100, c = y % 100, h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30
+        let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7, m = (a + 11 * h + 22 * l) / 451, n = h + l - 7 * m + 114
+        return "\(year(y))-\(pad(n / 31))-\(pad(n % 31 + 1))"
+    }
+
+    /// Sem expediente bancário: fim de semana, feriado nacional, Carnaval, Sexta-feira Santa, Corpus Christi e 31/12.
+    /// Feriado estadual ou municipal não entra.
+    public static func isHoliday(_ date: String) -> Bool {
+        let weekday = (number(date) % 7 + 11) % 7            // 0 = domingo; 1970-01-01 foi quinta
+        if weekday == 0 || weekday == 6 { return true }
+        let md = String(date.suffix(5))
+        if ["01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "12-25", "12-31"].contains(md) { return true }
+        if md == "11-20" && yearNumber(month(date)) >= 2024 { return true }
+        let e = easter(yearNumber(month(date)))
+        return [-48, -47, -2, 60].contains { add(days: $0, to: e) == date }
+    }
+
+    /// O próprio dia, se os bancos abrem; senão, o primeiro dia útil depois.
+    public static func businessDay(_ date: String) -> String {
+        var d = date
+        while isHoliday(d) { d = add(days: 1, to: d) }
+        return d
+    }
+
     public static func isDate(_ s: String) -> Bool {
         let u = Array(s.utf8)
         guard u.count == 10, u[4] == 45, u[7] == 45, u.enumerated().allSatisfy({ $0 == 4 || $0 == 7 || (48...57).contains($1) }) else { return false }

@@ -122,7 +122,8 @@ public enum Engine {
         let m = Dates.month(date), closing = date < Dates.dayIn(m, card.close) ? m : Dates.add(m, 1)
         return card.due > card.close ? closing : Dates.add(closing, 1)
     }
-    public static func dueDate(_ card: Account, _ inv: String) -> String { Dates.dayIn(inv, card.due) }
+    /// Vencimento que vale: em sábado, domingo ou feriado, o pagamento vai para o dia útil seguinte (Lei 7.089/1983).
+    public static func dueDate(_ card: Account, _ inv: String) -> String { Dates.businessDay(Dates.dayIn(inv, card.due)) }
     public static func closeDate(_ card: Account, _ inv: String) -> String { Dates.dayIn(card.due > card.close ? inv : Dates.add(inv, -1), card.close) }
 
     /// Divide o total em n parcelas; os centavos que sobram ficam na primeira.
@@ -363,9 +364,9 @@ public enum Engine {
         }
         // Vale o último vencimento que já passou, mesmo de um mês sem compras: não pagar o mínimo dele é atraso.
         var last = Dates.month(today)
-        if dueDate(card, last) >= today { last = Dates.add(last, -1) }
+        while dueDate(card, last) >= today { last = Dates.add(last, -1) }
         let due = dueDate(card, last), paid = payments.reduce(0) { $0 + ($1.date <= due ? $1.v : 0) }
-        if paid >= minimumNeeded(all, upTo: last) {
+        if paid >= minimumNeeded(all, upTo: last, pct: card.minimumPercent) {
             for x in all.indices where all[x].late { all[x].revolving = true }
         }
         return Invoices(list: all, rolled: rolled, credit: pool)
@@ -373,14 +374,14 @@ public enum Engine {
 
     /// Quanto os pagamentos precisam somar, desde o começo, para cobrir o mínimo da fatura `inv`:
     /// tudo o que veio antes mais o mínimo dela, menos os créditos (estornos e parcelamento) já dados.
-    private static func minimumNeeded(_ list: [Invoice], upTo inv: String) -> Int {
+    private static func minimumNeeded(_ list: [Invoice], upTo inv: String, pct: Double) -> Int {
         var before = 0, credit = 0, current = Invoice(inv: inv, close: "", due: "")
         for i in list where i.inv <= inv {
             if i.total < 0 { credit -= i.total }
             if i.inv < inv { before += max(0, i.total) } else { current = i }
         }
         current.open = max(0, current.total)
-        return max(0, minimumPayment(rolled: before, next: current) - credit)
+        return max(0, minimumPayment(rolled: before, next: current, pct: pct) - credit)
     }
 
     /// Situação de um cartão hoje: próxima fatura a pagar, quanto já está separado e quanto falta.
@@ -405,11 +406,11 @@ public enum Engine {
         let debt = max(0, booked), missing = max(0, toPay - set)
         return CardStatus(card: card, list: r.list, next: next, rolled: r.rolled, toPay: toPay, set: set, missing: missing,
                           owed: owed, future: future, spare: max(0, set - debt), uncovered: max(missing, debt - set),
-                          minPayment: max(0, min(toPay, minimumNeeded(r.list, upTo: next.inv) - paidSoFar)))
+                          minPayment: max(0, min(toPay, minimumNeeded(r.list, upTo: next.inv, pct: card.minimumPercent) - paidSoFar)))
     }
 
-    /// Pagamento mínimo sugerido (Resolução BCB 96/2021): 100% do que veio em aberto de faturas anteriores,
-    /// 100% das parcelas de parcelamento de fatura e `pct`% (padrão 15%) sobre o restante da fatura atual.
+    /// Pagamento mínimo sugerido: 100% do que veio em aberto de faturas anteriores, 100% das parcelas de parcelamento de fatura
+    /// e `pct`% sobre o restante da fatura atual. O percentual é o do contrato de cada banco; 15% é só o padrão.
     public static func minimumPayment(rolled: Int, next: Invoice, pct: Double = 15) -> Int {
         let open = max(0, next.open), prev = max(0, rolled), toPay = open + prev
         guard toPay > 0 else { return 0 }

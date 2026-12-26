@@ -9,6 +9,8 @@ public struct AccountRow: Equatable, Sendable {
     public var balance = 0
     public var date: String?
     public var closed = 0, open = 0
+    public var minPct: Double?
+    public var rate: Double?
 }
 
 public struct PotRow: Equatable, Sendable {
@@ -86,6 +88,9 @@ extension Importer {
         guard let close = dayOf(o.text("fechamento")), let due = dayOf(o.text("vencimento")), close != due else { return nil }
         var r = AccountRow(name: name, type: .card, close: close, due: due)
         r.closed = max(0, o.cents("fatura fechada") ?? 0); r.open = max(0, o.cents("fatura aberta") ?? 0)
+        func percent(_ s: String?) -> Double? { s.flatMap { Double($0.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) } }
+        r.minPct = percent(o.text("minimo")).flatMap { (1...100).contains($0) ? $0 : nil }
+        r.rate = percent(o.text("juros")).flatMap { (0...30).contains($0) ? $0 : nil }
         return r
     }
 
@@ -176,12 +181,13 @@ extension Budget {
         if var a = accounts.values.first(where: { $0.type == r.type && same($0.name, r.name) }) {
             if !a.isCard { throw Invalid("Já existe; o saldo dela não muda.") }
             a.close = r.close; a.due = r.due
+            a.minPct = r.minPct ?? a.minPct; a.rate = r.rate ?? a.rate
             return saveAccount(a, today: today)
         }
         if accounts.values.contains(where: { same($0.name, r.name) }) { throw Invalid("Já existe uma conta com esse nome.") }
         let from = r.date ?? today
         if from > today { throw Invalid("O saldo tem uma data que ainda não chegou.") }
-        let a = Account(id: r.key, name: r.name, type: r.type, close: r.close, due: r.due, ord: (accountList.last?.ord ?? -1) + 1)
+        let a = Account(id: r.key, name: r.name, type: r.type, close: r.close, due: r.due, ord: (accountList.last?.ord ?? -1) + 1, minPct: r.minPct, rate: r.rate)
         accounts[a.id] = a
         if !a.isCard { put(Tx(id: a.id + "s", kind: .start, acc: a.id, v: r.balance, date: from, desc: "Saldo inicial")); return }
         let inv = Engine.invoiceOf(a, today)

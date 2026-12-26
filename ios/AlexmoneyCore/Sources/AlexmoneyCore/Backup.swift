@@ -36,17 +36,21 @@ extension Tx: Codable {
 }
 
 extension Account: Codable {
-    enum CodingKeys: String, CodingKey { case name, type, close, due, ord, archived, checked }
+    enum CodingKeys: String, CodingKey { case name, type, close, due, ord, archived, checked, minPct, rate }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(name: try c.get(.name, ""), type: try c.decode(AccountType.self, forKey: .type), close: min(31, max(1, try c.get(.close, 1))), due: min(31, max(1, try c.get(.due, 1))),
-                  ord: try c.get(.ord, 0), archived: try c.get(.archived, false), checked: try c.opt(.checked))
+                  ord: try c.get(.ord, 0), archived: try c.get(.archived, false), checked: try c.opt(.checked),
+                  minPct: try c.opt(.minPct).map { min(100, max(1, $0)) }, rate: try c.opt(.rate).map { min(30, max(0, $0)) })
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name); try c.encode(type, forKey: .type); try c.encode(ord, forKey: .ord)
         try c.encode(archived, forKey: .archived); try c.encode(checked, forKey: .checked)
-        if isCard { try c.encode(close, forKey: .close); try c.encode(due, forKey: .due) }
+        if isCard {
+            try c.encode(close, forKey: .close); try c.encode(due, forKey: .due)
+            try c.encodeIfPresent(minPct, forKey: .minPct); try c.encodeIfPresent(rate, forKey: .rate)
+        }
     }
 }
 

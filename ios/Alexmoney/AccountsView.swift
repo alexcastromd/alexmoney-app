@@ -239,6 +239,8 @@ private struct AccountFields: View {
     @State private var name: String
     @State private var close: Int?
     @State private var due: Int?
+    @State private var minPct: Double?
+    @State private var rate: Double?
     @State private var balance = 0
     @State private var from = Dates.from(.now)
     @State private var negative = false
@@ -253,6 +255,8 @@ private struct AccountFields: View {
         self.name = old?.label ?? ""
         self.close = old?.isCard == true ? old?.close : nil
         self.due = old?.isCard == true ? old?.due : nil
+        self.minPct = old?.minPct
+        self.rate = old?.rate
     }
 
     private var isCard: Bool { type == .card }
@@ -284,7 +288,7 @@ private struct AccountFields: View {
     }
 
     var body: some View {
-        FormSheet(title: old?.label ?? "Adicionar", confirm: !picked ? nil : old != nil ? "Salvar" : isCard ? "Adicionar cartão" : "Adicionar conta", dirty: name != (old?.label ?? "") || (old?.isCard == true && (close != old?.close || due != old?.due)) || balance + closed + open != 0, back: goBack, action: save) {
+        FormSheet(title: old?.label ?? "Adicionar", confirm: !picked ? nil : old != nil ? "Salvar" : isCard ? "Adicionar cartão" : "Adicionar conta", dirty: name != (old?.label ?? "") || (old?.isCard == true && (close != old?.close || due != old?.due)) || minPct != old?.minPct || rate != old?.rate || balance + closed + open != 0, back: goBack, action: save) {
             if !picked { Section { BankGrid(pick: choose).heroRow() } header: { Text("Qual banco?") } } else { fields }
         }
         .onChange(of: type) { if old == nil && !name.isEmpty && used(full) { naming = true } }
@@ -315,6 +319,12 @@ private struct AccountFields: View {
                 }
             } footer: { if old == nil && !name.isEmpty && used(full) { Hint("Você já tem \(name). Dê outro nome para esta, como \(name) PJ.", alert: true) } else if isCard && old != nil { Text("Mudar o fechamento vale da fatura aberta em diante. As que já fecharam não mudam.") } }
         }
+        if isCard {
+            Section {
+                PercentField(title: "Pagamento mínimo, em %", symbol: "percent", value: $minPct)
+                PercentField(title: "Juros do rotativo ao mês, em %", symbol: "chart.line.uptrend.xyaxis", value: $rate)
+            } header: { Text("Do seu contrato") } footer: { Text("Estão na fatura. Em branco, o app usa 15% nos dois.") }
+        }
         if old == nil {
             Section {
                 if isCard {
@@ -344,6 +354,9 @@ private struct AccountFields: View {
             guard let close, let due, (1...31).contains(close), (1...31).contains(due) else { throw Invalid("Informe os dias de fechamento e vencimento, de 1 a 31.") }
             if close == due { throw Invalid("Fechamento e vencimento não podem ser no mesmo dia.") }
             a.close = close; a.due = due
+            if let minPct, !(1...100).contains(minPct) { throw Invalid("O pagamento mínimo vai de 1 a 100%.") }
+            if let rate, !(0...30).contains(rate) { throw Invalid("Confira os juros: use a taxa ao mês.") }
+            a.minPct = minPct; a.rate = rate
         }
         if old == nil && !isCard && from > today { throw Invalid("Comece hoje ou em um dia que já passou.") }
         model.change("Conta salva") { b in

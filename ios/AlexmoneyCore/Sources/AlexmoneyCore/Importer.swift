@@ -39,6 +39,8 @@ public struct StatementRow: Equatable, Sendable {
     /// O valor é o de uma parcela, como vem na fatura; sem isso, é o total da compra.
     public var each = false
     public var inv: String?
+    /// Vencimento completo que o documento informou.
+    public var invDue: String?
     /// Compra dividida: nome do pote e valor de cada parte.
     public var split: [SplitPart]?
     public var note = ""
@@ -242,7 +244,7 @@ public enum Importer {
         let due = head.text("vencimento", "mes"), inv = due.flatMap { invoiceMonth.test($0) ? $0 : toDate($0).map(Dates.month) }
         for i in f.rows.indices {
             if f.rows[i].acc.map(plain) == f.account.map(plain) { f.rows[i].acc = nil }     // vale a conta escolhida na tela
-            if invoice != nil && f.rows[i].inv == nil { f.rows[i].inv = inv }
+            if invoice != nil && f.rows[i].inv == nil { f.rows[i].inv = inv; f.rows[i].invDue = due.flatMap(toDate) }
         }
         let own = f.account.map(plain)
         let sum = f.rows.reduce(0) { sum, r in
@@ -382,6 +384,8 @@ public enum Importer {
             let own = r.acc == nil ? b.accounts[accId] : named(r.acc ?? "")
             guard let a = own ?? b.accounts[accId] else { continue }
             // A fatura costuma repetir a data da compra em toda parcela: a parcela 3 vale dois meses depois.
+            // Vencimento que caiu no mês seguinte só por causa do fim de semana é da fatura anterior.
+            if a.isCard, let due = r.invDue, let inv = r.inv, Engine.dueDate(a, Dates.add(inv, -1)) == due { r.inv = Dates.add(inv, -1) }
             if a.isCard, r.first > 1, let inv = r.inv {
                 let late = min(r.first - 1, Dates.diff(Engine.invoiceOf(a, r.date), inv))
                 if late > 0 { r.date = Dates.dayIn(Dates.add(Dates.month(r.date), late), Dates.day(r.date)) }

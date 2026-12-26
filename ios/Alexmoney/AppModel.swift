@@ -5,6 +5,8 @@ import Observation
 /// Estado do app: o orçamento, o que é calculado a partir dele e a gravação em disco.
 @MainActor @Observable
 final class AppModel {
+    /// Um só para as telas e para os Atalhos, que rodam no mesmo app.
+    static let shared = AppModel()
     struct Toast: Equatable { var id = UUID(); var text: String; var canUndo = false; var failed = false }
     /// `add` é o botão de registrar na barra: abre a janela e nunca fica escolhido.
     enum Section: Hashable { case month, log, accounts, analysis, add }
@@ -103,6 +105,63 @@ final class AppModel {
         calc = Engine.compute(budget, until: max(month, Dates.add(now, 12)))
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
         coming = Engine.upcoming(budget, month, today: today)
+        rescheduleNotices()
+    }
+
+    /// Dados fictícios ou arquivo ilegível não mexem nos avisos já marcados.
+    func rescheduleNotices() {
+        if !isDemo && !unreadable { DueNotices.schedule(Engine.reminders(budget, today: today)) }
+    }
+
+    // ---------- atalhos ----------
+    /// O que chegou de um atalho: o texto da notificação, ou os campos da Carteira.
+    struct Notice: Codable, Equatable {
+        var text = "", value = "", place = "", from = ""
+        var date = Dates.from(.now)
+        var at = Date.now.timeIntervalSince1970
+    }
+    private static let queue = "atalhos", last = "atalho-ultimo"
+
+    /// Com o iPhone bloqueado o orçamento não abre: o aviso espera e entra quando o app for aberto.
+    func logNotice(_ n: Notice) -> String {
+        refreshDay()
+        if unreadable { load() }
+        if unreadable || isDemo || guide != nil {
+            var waiting = waitingNotices()
+            waiting.append(n)
+            UserDefaults.standard.set(try? JSONEncoder().encode(waiting), forKey: Self.queue)
+            return "Guardado. Entra quando você abrir o app."
+        }
+        if budget.isEmpty { return "Monte seu orçamento no app antes de usar o atalho." }
+        return record(n)
+    }
+
+    func drainNotices() {
+        if unreadable || isDemo || guide != nil || budget.isEmpty { return }
+        let waiting = waitingNotices()
+        UserDefaults.standard.removeObject(forKey: Self.queue)
+        for n in waiting { _ = record(n) }
+    }
+
+    private func waitingNotices() -> [Notice] {
+        UserDefaults.standard.data(forKey: Self.queue).flatMap { try? JSONDecoder().decode([Notice].self, from: $0) } ?? []
+    }
+
+    private func record(_ n: Notice) -> String {
+        let read: BankNotice?
+        if let v = Importer.money(n.value), v > 0 {
+            read = BankNotice(kind: .expense, v: v, place: n.place, card: !Importer.plain(n.from).contains("debito"))
+        } else { read = Importer.readNotice(n.text) }
+        guard let read else { return "Não reconheci uma compra nesse texto. Nada foi lançado." }
+        guard let t = Importer.entry(budget, read, text: n.text, from: n.from, today: n.date) else { return "Cadastre a conta ou o cartão no app antes." }
+        // A Carteira e o app do banco podem avisar a mesma compra, um logo depois do outro.
+        let key = "\(t.kind.rawValue) \(t.v)", seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
+        if let before = seen[key], abs(n.at - before) < 120 { return "Essa compra já foi lançada." }
+        do { try change("Lançado pelo atalho") { b in try b.validate(t, today: today); b.put(t) } }
+        catch { return (error as? Invalid)?.message ?? "Não consegui lançar." }
+        UserDefaults.standard.set(seen.filter { abs(n.at - $0.value) < 120 }.merging([key: n.at]) { $1 }, forKey: Self.last)
+        if saveError != nil { return "Lançado, mas não consegui salvar. Abra o app." }
+        return "Lançado \(reais(t.v))" + (t.desc.isEmpty ? "" : " em \(t.desc)") + ", \(accountName(t.acc))."
     }
 
     // ---------- disco ----------

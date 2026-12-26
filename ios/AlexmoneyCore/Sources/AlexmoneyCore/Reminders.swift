@@ -1,0 +1,51 @@
+// O que vence nos próximos dias: faturas, contas agendadas e parcelas de empréstimo. Só no iPhone.
+import Foundation
+
+public struct Reminder: Equatable, Identifiable, Sendable {
+    public var id: String
+    /// Dia em que dá para pagar: em fim de semana ou feriado, o dia útil seguinte.
+    public var due: String
+    public var name: String
+    public var amount: Int
+}
+
+extension Engine {
+    public static func reminders(_ b: Budget, today: String, days: Int = 60) -> [Reminder] {
+        let last = Dates.add(days: days, to: today)
+        var out: [Reminder] = []
+        for card in b.accountList where card.isCard && !card.archived {
+            let r = invoices(b, card.id, today: today)
+            var rolled = r.rolled                              // o que já venceu vai junto na próxima
+            for i in r.list where i.due >= today && i.due <= last && i.open + rolled > 0 {
+                out.append(Reminder(id: "fatura-\(card.id)-\(i.inv)", due: i.due, name: "Fatura \(card.name)", amount: i.open + rolled))
+                rolled = 0
+            }
+        }
+        // Gasto agendado que sai de uma conta. No cartão, quem avisa é a fatura.
+        var scheduled = Set<String>()
+        for r in b.recList where r.tx.kind == .expense && !b.isCard(r.tx.acc) {
+            if let c = r.tx.cat { scheduled.insert(c) }
+            var date: String? = r.next, k = 0
+            while let d = date, d <= last, k < 60 {
+                let due = Dates.businessDay(d)
+                if due >= today {
+                    let name = r.tx.desc.isEmpty ? r.tx.cat.flatMap { b.cats[$0]?.name } ?? "Conta agendada" : r.tx.desc
+                    out.append(Reminder(id: "agendado-\(r.id)-\(d)", due: due, name: name, amount: r.tx.v))
+                }
+                date = nextDate(r.freq, day: r.day, after: d); k += 1
+            }
+        }
+        for l in b.loanList where !scheduled.contains(l.cat) && loanStatus(b, l).left > 0 {
+            for n in 0...(days / 28 + 1) {
+                let m = Dates.add(Dates.month(today), n), due = Dates.businessDay(Dates.dayIn(m, max(1, l.day)))
+                let paid = b.tx.values.reduce(0) { sum, t in
+                    t.isPurchase && Dates.month(t.date) == m ? sum + t.parts.filter { $0.cat == l.cat }.reduce(0) { $0 + (t.kind == .refund ? -$1.v : $1.v) } : sum
+                }
+                if due >= today && due <= last && paid * 2 < l.parcel {
+                    out.append(Reminder(id: "emprestimo-\(l.id)-\(m)", due: due, name: l.name, amount: l.parcel))
+                }
+            }
+        }
+        return out.sorted { ($0.due, $0.id) < ($1.due, $1.id) }
+    }
+}
