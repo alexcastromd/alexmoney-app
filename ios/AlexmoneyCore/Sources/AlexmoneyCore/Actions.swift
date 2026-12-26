@@ -18,6 +18,8 @@ extension Budget {
         if t.kind != .start && t.kind != .adjust && t.date > today { throw Invalid("Esta data ainda não chegou. Agende o lançamento.") }
         if !(1...48).contains(t.n) { throw Invalid("Use de 1 a 48 parcelas.") }
         if !(1...t.n).contains(t.first) { throw Invalid("A parcela inicial precisa estar dentro do total.") }
+        if t.share != 0 && (!t.isPurchase || t.isSplit || t.n > 1) { throw Invalid("Só dá para dividir com alguém um gasto à vista e de um pote só.") }
+        if t.share < 0 || t.share > t.v && t.share != 0 { throw Invalid("A parte da outra pessoa não pode passar do valor.") }
         if t.tax < 0 || t.tax > t.v && t.kind == .income { throw Invalid("O imposto não pode passar do valor recebido.") }
     }
 
@@ -31,7 +33,7 @@ extension Budget {
         if !once && id != nil && t.date <= today { throw Invalid("A próxima vez precisa ser uma data futura.") }
         let key = id ?? Self.newId()
         var model = t
-        model.id = ""; model.date = ""; model.ref = nil; model.clr = false
+        model.id = ""; model.date = ""; model.ref = nil; model.clr = false; model.payback = nil
         if !once { model.inv = nil; model.split = nil; model.first = 1 }
         // Dia 31 aparece como 28 em fevereiro: sem trocar a data, o dia combinado continua valendo.
         let day = recs[key].flatMap { $0.next == t.date ? $0.day : nil }

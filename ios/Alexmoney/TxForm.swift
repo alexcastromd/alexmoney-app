@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Registrar e editar: valor no alto, o tipo logo abaixo e uma linha para cada escolha.
 struct TxForm: View {
-    enum Mode { case new, edit(String), recurring(String), pay(String), interest(String), transfer(String), refund(String) }
+    enum Mode { case new, edit(String), recurring(String), pay(String), interest(String), transfer(String), refund(String), receive(String) }
     @Environment(AppModel.self) private var model
     var mode: Mode
 
@@ -16,6 +16,12 @@ struct TxForm: View {
         case .pay(let card): TxEditor(initial: Tx(kind: .transfer, acc: model.cashAccounts.first?.id ?? "", to: card, v: model.card(card)?.toPay ?? 0, date: model.today, desc: "Pagamento da fatura"))
         case .transfer(let id): TxEditor(initial: Tx(kind: .transfer, acc: id, to: model.cashAccounts.first { $0.id != id }?.id, date: model.today))
         case .refund(let id): if let t = b.tx[id] { TxEditor(initial: Engine.refund(of: t, b.accounts, today: model.today)) }
+        case .receive(let id):
+            // Ao salvar, a dívida some da lista antes de a janela fechar: o formulário não pode depender dela.
+            if let t = b.tx[id] {
+                let left = Engine.receivables(b).first { $0.id == id }?.left ?? 0
+                TxEditor(initial: Tx(kind: .income, acc: model.cashAccounts.first?.id ?? "", v: left, date: model.today, desc: owedTitle(Receivable(tx: t, left: left)), payback: id))
+            }
         case .interest(let acc): TxEditor(initial: Tx(acc: acc, cat: b.cats["jur"] == nil ? nil : "jur", date: model.today, desc: b.isCard(acc) ? "Juros" : "Juros do cheque especial"))
         }
     }
@@ -90,6 +96,9 @@ private struct TxEditor: View {
     @State private var pj: Bool
     @State private var negative: Bool
     @State private var error: String?
+    /// A parte da outra pessoa acompanha a metade do valor até ser digitada.
+    @State private var sharing: Bool
+    @State private var halved: Bool
     @State private var asking = false
     // O que a pessoa escolheu no toque não é trocado pela frase.
     @State private var parsed = 0                    // último valor que veio da frase
@@ -117,6 +126,8 @@ private struct TxEditor: View {
         self.pj = initial.tax > 0
         self.negative = initial.v < 0
         self.pickedPot = initial.cat != nil
+        self.sharing = initial.share > 0
+        self.halved = initial.share == 0
     }
 
     private enum Choice: Hashable { case pot, account, from, to }
@@ -158,8 +169,14 @@ private struct TxEditor: View {
         if x.kind != .transfer { x.to = nil }
         x.taxCat = x.kind == .income && pj && x.tax > 0 ? model.budget.settings.taxCat ?? initial.taxCat : nil
         if x.taxCat == nil { x.tax = 0 }
+        if !canShare || !sharing { x.share = 0; x.who = "" } else { x.who = x.who.trimmingCharacters(in: .whitespaces) }
+        if x.kind != .income { x.payback = nil }
+        if x.payback != nil { x.tax = 0; x.taxCat = nil }
         return x
     }
+    /// Gasto ou estorno à vista e de um pote só: dá para outra pessoa devolver uma parte.
+    private var canShare: Bool { !fixed && t.isPurchase && t.split == nil && (card == nil || t.n == 1) }
+    private var owed: [Receivable] { Engine.receivables(model.budget) }
 
     // ---------- tela ----------
     var body: some View {
@@ -167,7 +184,7 @@ private struct TxEditor: View {
             ScrollView {
                 VStack(spacing: 20) {
                     hero
-                    if fixed { fixedFields } else { paymentFields; main; cardFields; splitting; extras }
+                    if fixed { fixedFields } else { paymentFields; main; sharingFields; payingBack; cardFields; splitting; extras }
                     Fields {
                         FieldRow(title: "Observação") { FieldIcon(symbol: "note.text") } content: {
                             TextField("Opcional", text: $t.note).submitLabel(.done).accessibilityLabel("Observação")
@@ -206,7 +223,7 @@ private struct TxEditor: View {
         .sensoryFeedback(.error, trigger: error) { $1 != nil }
         .onAppear { if smart { typing = true } }
         .onChange(of: result) { error = nil }
-        .onChange(of: amount) { if pj { suggestTax() } }
+        .onChange(of: amount) { if pj { suggestTax() }; if sharing && halved { t.share = amount / 2 } }
         .onChange(of: result.n) { _, n in if n > 1 { freq = once ? rec?.freq : nil } }
         .onChange(of: pj) { _, on in if on { suggestTax() } }
         .onChange(of: t.acc) { if !fixed { t.inv = nil } }
@@ -255,7 +272,7 @@ private struct TxEditor: View {
         if fixed || rec != nil { return ("", nil, false) }
         if later { return ("Fica agendado e entra em \(dayShort(t.date))", nil, false) }
         switch move {
-        case .income: return ("Entra no dinheiro livre", nil, false)
+        case .income: return (t.payback == nil ? "Entra no dinheiro livre" : "Volta para o dinheiro livre", nil, false)
         case .transfer: return ("Não muda os potes", nil, false)
         case .payment:
             guard let c = model.card(t.to ?? "") else { return ("", nil, false) }
@@ -264,8 +281,8 @@ private struct TxEditor: View {
         case .expense, .refund: break
         }
         guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", nil, false) }
-        let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.out }
-        let before = model.calc.envelope(line.month, cat).avail + old, after = before - line.out, name = model.potName(cat)
+        let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.own }
+        let before = model.calc.envelope(line.month, cat).avail + old, after = before - line.own, name = model.potName(cat)
         if after < 0 { return ("Passa \(reais(-after)) do pote \(name)", 0.05, true) }
         return ("Sobram \(reais(after)) em \(name)", waterLevel(after, of: max(before, after)), false)
     }
@@ -382,6 +399,54 @@ private struct TxEditor: View {
         }
     }
 
+    @ViewBuilder private var sharingFields: some View {
+        if canShare {
+            VStack(alignment: .leading, spacing: 8) {
+                Fields {
+                    Toggle(isOn: Binding { sharing } set: { share($0) }) {
+                        HStack(spacing: 14) { FieldIcon(symbol: "person.2").frame(width: 34); Text("Outra pessoa paga parte") }
+                    }
+                    .cardRow(minHeight: 56)
+                    if sharing {
+                        FieldRow(title: "Quem") { FieldIcon(symbol: "person") } content: {
+                            TextField("Nome", text: $t.who).submitLabel(.done).accessibilityLabel("Quem paga parte")
+                        } trailing: { EmptyView() }
+                        AmountField(title: "Parte dessa pessoa", value: Binding { t.share } set: { if $0 != t.share { halved = false; t.share = $0 } }).padding(.leading, 48).cardRow(minHeight: 56)
+                    }
+                }
+                if sharing && t.share > 0 && t.share <= amount {
+                    Text(t.kind == .refund ? "Abate \(reais(t.share)) do que essa pessoa deve." : "O pote conta \(reais(amount - t.share)). Os outros \(reais(t.share)) ficam em A receber.")
+                        .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)
+                }
+            }
+        }
+    }
+    private func share(_ on: Bool) {
+        typing = false; naming = false
+        withAnimation { sharing = on }
+        if on && t.share == 0 { t.share = amount / 2; halved = true }
+        // O nome da última vez: quem divide costuma ser sempre a mesma pessoa.
+        if on && t.who.isEmpty { t.who = model.budget.txList.last { !$0.who.isEmpty }?.who ?? "" }
+    }
+
+    /// Na renda: dizer de qual conta dividida é este dinheiro.
+    @ViewBuilder private var payingBack: some View {
+        let list = owed
+        if t.kind == .income && rec == nil && (!list.isEmpty || t.payback != nil) {
+            Fields {
+                menu("Devolução de", "person.2") {
+                    Picker("Devolução de", selection: $t.payback) {
+                        Text("Nenhuma").tag(String?.none)
+                        ForEach(list) { r in Text("\(owedTitle(r)), \(reais(r.left))").tag(String?.some(r.id)) }
+                        if let id = t.payback, !list.contains(where: { $0.id == id }) {
+                            Text(model.budget.tx[id].map { $0.desc.isEmpty ? "Conta dividida" : $0.desc } ?? "Conta apagada").tag(String?.some(id))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var fixedFields: some View {
         Fields {
             dateRow
@@ -426,8 +491,8 @@ private struct TxEditor: View {
         .cardRow(minHeight: 56)
     }
 
-    private var canSplit: Bool { t.kind == .expense && t.split == nil && once }
-    private var canTax: Bool { t.kind == .income && model.budget.settings.taxCat != nil }
+    private var canSplit: Bool { t.kind == .expense && t.split == nil && once && !sharing }
+    private var canTax: Bool { t.kind == .income && t.payback == nil && model.budget.settings.taxCat != nil }
     private var canRepeat: Bool { t.kind != .refund && t.split == nil && result.n == 1 && (isNew || rec != nil) }
 
     @ViewBuilder private var extras: some View {
@@ -645,4 +710,12 @@ private struct AccountChooser: View {
         }
         .buttonStyle(.plain).accessibilityAddTraits(a.id == selection ? .isSelected : [])
     }
+}
+
+/// "Ana, Luz": quem deve e de quê.
+func owedTitle(_ r: Receivable) -> String {
+    [r.tx.who, r.tx.desc].filter { !$0.isEmpty }.joined(separator: ", ").ifEmpty("Conta dividida")
+}
+extension String {
+    fileprivate func ifEmpty(_ other: String) -> String { isEmpty ? other : self }
 }

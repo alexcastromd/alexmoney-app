@@ -117,3 +117,11 @@ Central de ajuda do YNAB, lida em dezembro de 2026:
 O YNAB não publica a fórmula exata do valor mensal da meta com data. A divisão em partes iguais daqui segue a descrição desses campos.
 
 Lidas só em resumos de busca: [Credit Card Refunds and Returns](https://support.ynab.com/en_us/credit-card-refunds-and-returns-H1J7qDWkj) e [Handling Credit Cards](https://support.ynab.com/en_us/handling-credit-cards-overview-ry7cNub1s).
+
+## Contas divididas com outra pessoa (só no iPhone)
+
+- Um gasto à vista, de um pote só, pode ter uma parte que outra pessoa devolve (`share`, `who`). A conta ou o cartão levam o valor inteiro; o pote conta só a sua parte.
+- A outra parte sai do livre para distribuir até voltar. No cartão, ela também fica separada para a fatura.
+- A devolução é uma renda ligada ao gasto (`payback`): volta para o livre e não conta como renda nova.
+- **A receber:** o que falta de cada gasto. Sobra de uma devolução, e estornos, abatem os outros gastos da mesma pessoa.
+- Um Pix recebido no valor exato devido (ou do total da pessoa), com "Pix"/"transferência" ou o nome dela no texto, já entra marcado como devolução no extrato e nos Atalhos.

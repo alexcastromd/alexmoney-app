@@ -18,6 +18,9 @@ public struct Line: Identifiable, Sendable {
     public var k: Int
     public var n: Int
     public var part: Int
+    /// A parte desta linha que outra pessoa devolve; `own` é o que fica no pote.
+    public var theirs: Int { tx.share == 0 || tx.isSplit || n > 1 ? 0 : tx.kind == .refund ? -tx.share : tx.share }
+    public var own: Int { out - theirs }
     public var id: String { "\(tx.id)/\(part)/\(k)" }
 }
 
@@ -108,6 +111,14 @@ public struct CardStatus: Identifiable, Sendable {
     }
 }
 
+/// Um gasto em que outra pessoa ainda deve `left`.
+public struct Receivable: Equatable, Identifiable, Sendable {
+    public var tx: Tx
+    public var left: Int
+    public var id: String { tx.id }
+    public init(tx: Tx, left: Int) { self.tx = tx; self.left = left }
+}
+
 /// Um pote de onde dá para tirar dinheiro. `locked`: já tem compromisso.
 public struct Source: Equatable, Identifiable, Sendable { public var key: String; public var value: Int; public var locked: Bool; public var id: String { key } }
 
@@ -175,7 +186,43 @@ public enum Engine {
         let sizes: [Int] = t.parts.indices.map { p in lines.filter { $0.part == p }.reduce(0) { $0 + $1.out } }
         let split: [SplitPart]? = t.isSplit ? t.parts.enumerated().map { SplitPart(cat: $1.cat, v: sizes[$0]) } : nil
         return Tx(kind: .refund, acc: t.acc, cat: t.cat, v: sizes.reduce(0, +), date: today, desc: t.desc.isEmpty ? "Estorno" : "Estorno \(t.desc)", n: n,
-                  first: min(n, max(1, Dates.diff(Dates.month(t.date), Dates.month(today)) + 1)), split: split)
+                  first: min(n, max(1, Dates.diff(Dates.month(t.date), Dates.month(today)) + 1)), split: split, share: t.share, who: t.who)
+    }
+
+    // ---------- a receber ----------
+    /// Gastos em que outra pessoa ainda deve a parte dela, do mais antigo para o mais novo. A devolução quita o gasto indicado;
+    /// o que sobrar dela, e os estornos, abatem os outros da mesma pessoa.
+    public static func receivables(_ b: Budget) -> [Receivable] {
+        var open: [Receivable] = [], spare: [(who: String, v: Int)] = []
+        let txs = b.txList
+        for t in txs where t.kind == .expense && t.share > 0 && !t.isSplit && t.n == 1 { open.append(Receivable(tx: t, left: t.share)) }
+        func take(_ i: Int, _ v: inout Int) { let use = min(v, open[i].left); open[i].left -= use; v -= use }
+        for t in txs where t.kind == .income {
+            guard let id = t.payback, let i = open.firstIndex(where: { $0.id == id }) else { continue }
+            var v = t.v
+            take(i, &v)
+            if v > 0 { spare.append((open[i].tx.who, v)) }
+        }
+        for t in txs where t.kind == .refund && t.share > 0 { spare.append((t.who, t.share)) }
+        for s in spare {
+            var v = s.v
+            for i in open.indices where open[i].tx.who == s.who { take(i, &v) }
+        }
+        return open.filter { $0.left > 0 }
+    }
+
+    /// A dívida que um Pix recebido paga: o valor exato de um gasto, ou de tudo o que a pessoa deve.
+    /// Sem o nome dela no texto, só vale se o texto falar de Pix ou transferência.
+    public static func payback(_ open: [Receivable], value: Int, date: String, text: String) -> Receivable? {
+        let said = " " + Importer.plain(text) + " "
+        let moved = [" pix ", " transf", " ted "].contains { said.contains($0) }
+        let fit = open.filter { r in
+            guard r.tx.date <= date else { return false }
+            let name = Importer.plain(r.tx.who), named = !name.isEmpty && said.contains(" \(name) ")
+            let total = open.reduce(0) { $0 + ($1.tx.who == r.tx.who ? $1.left : 0) }
+            return (named || moved) && (value == r.left || value == total)
+        }
+        return fit.first { $0.left == value } ?? fit.first
     }
 
     // ---------- orçamento ----------
@@ -206,6 +253,8 @@ public enum Engine {
                 let isCard = accounts[t.acc]?.isCard ?? false
                 switch t.kind {
                 case .income:
+                    // Devolução: volta para o livre, mas não é renda nova.
+                    if t.payback != nil { income += t.v; cash += t.v; break }
                     // A fatia de imposto da PJ entra direto no pote de impostos; só o resto fica livre.
                     var tax = 0
                     if let k = t.taxCat, t.tax != 0 { tax = t.tax; cats[k, default: Envelope()].inflow += tax }
@@ -217,15 +266,18 @@ public enum Engine {
                 case .expense, .refund: break
                 }
             }
+            var funded: [String: Int] = [:]
             for l in lines[m] ?? [] {
                 var c = cats[l.cat] ?? Envelope()
                 if l.isCard {
-                    if let i = c.cardOut.firstIndex(where: { $0.acc == l.tx.acc }) { c.cardOut[i].v += l.out } else { c.cardOut.append(.init(acc: l.tx.acc, v: l.out)) }
-                } else { c.cashOut += l.out; cash -= l.out }
+                    if let i = c.cardOut.firstIndex(where: { $0.acc == l.tx.acc }) { c.cardOut[i].v += l.own } else { c.cardOut.append(.init(acc: l.tx.acc, v: l.own)) }
+                    // A parte da outra pessoa também precisa estar separada para pagar a fatura.
+                    funded[l.tx.acc, default: 0] += l.theirs
+                } else { c.cashOut += l.own; cash -= l.out }
+                income -= l.theirs                                  // sai do livre até a pessoa devolver
                 cats[l.cat] = c
             }
 
-            var funded: [String: Int] = [:]
             for (id, env) in cats where cardId(id) == nil {
                 var c = env
                 c.spent = c.cashOut + c.cardOut.reduce(0) { $0 + $1.v }
@@ -634,7 +686,7 @@ public enum Engine {
             while let d = date, Dates.month(d) <= m, i < 400 {
                 var t = r.tx
                 t.date = d
-                if d > today { for l in expand(t, b.accounts) where l.month == m && l.cat != noCategory { out.append((l.cat, l.date, l.out)) } }
+                if d > today { for l in expand(t, b.accounts) where l.month == m && l.cat != noCategory { out.append((l.cat, l.date, l.own)) } }
                 date = nextDate(r.freq, day: r.day, after: d); i += 1
             }
         }

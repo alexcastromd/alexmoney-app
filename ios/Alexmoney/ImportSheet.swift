@@ -227,7 +227,10 @@ private struct ImportLine: View {
                     if let parts = t.split { Text(parts.map { "\($0.cat.flatMap { staged.cats[$0]?.name } ?? "Sem pote") \(reais($0.v))" }.joined(separator: " + ")).font(.subheadline).foregroundStyle(.secondary) }
                     else { PotPicker(title: "Pote", selection: $row.tx.cat, budget: staged).font(.subheadline) }
                 case .transfer: Text(staged.isCard(t.to) ? "Pagamento: \(name(t.to))" : "Para \(name(t.to))").font(.subheadline).foregroundStyle(.secondary)
-                case .income: if staged.settings.taxCat != nil { Toggle("Veio da PJ", isOn: company).font(.subheadline) }
+                case .income:
+                    // Marcada como devolução de conta dividida: dá para desmarcar aqui.
+                    if t.payback != nil { Button("Não é devolução", systemImage: "person.2.slash") { row.tx.payback = nil; row.warn = nil }.font(.subheadline).buttonStyle(.borderless) }
+                    else if staged.settings.taxCat != nil { Toggle("Veio da PJ", isOn: company).font(.subheadline) }
                 case .start, .adjust: EmptyView()
                 }
             }

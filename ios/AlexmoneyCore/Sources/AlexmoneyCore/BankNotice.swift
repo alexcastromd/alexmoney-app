@@ -48,7 +48,8 @@ extension Importer {
         let ofType = open.filter { $0.type == type }
         let lastUsed = b.txList.last { t in t.kind == notice.kind && ofType.contains { $0.id == t.acc } }?.acc
         guard let a = named.first(where: { $0.type == type }) ?? named.first ?? ofType.first(where: { $0.id == lastUsed }) ?? ofType.first ?? open.first else { return nil }
+        let due = notice.kind == .income ? Engine.payback(Engine.receivables(b), value: notice.v, date: today, text: "\(from) \(text) \(notice.place)") : nil
         return Tx(kind: notice.kind, acc: a.id, cat: notice.kind == .income ? nil : guessCat(b, notice.place), v: notice.v, date: today,
-                  desc: notice.place, n: a.isCard ? notice.n : 1, note: "Lançado pelo atalho")
+                  desc: notice.place, n: a.isCard ? notice.n : 1, note: "Lançado pelo atalho", payback: due?.id)
     }
 }

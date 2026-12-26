@@ -15,13 +15,14 @@ private func check(_ ok: Bool) throws { if !ok { throw BackupError.notABackup } 
 private func amount(_ v: Int) throws -> Int { try check(abs(v) <= maxAmount); return v }
 
 extension Tx: Codable {
-    enum CodingKeys: String, CodingKey { case kind, acc, to, cat, v, date, desc, n, first, inv, ref, tax, taxCat, split, clr, note, moved }
+    enum CodingKeys: String, CodingKey { case kind, acc, to, cat, v, date, desc, n, first, inv, ref, tax, taxCat, split, clr, note, moved, share, who, payback }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(kind: try c.decode(TxKind.self, forKey: .kind), acc: try c.get(.acc, ""), to: try c.opt(.to), cat: try c.opt(.cat),
                   v: try amount(c.decode(Int.self, forKey: .v)), date: try c.get(.date, ""), desc: try c.get(.desc, ""),
                   n: min(48, max(1, try c.get(.n, 1))), first: max(1, try c.get(.first, 1)), inv: try c.opt(.inv), ref: try c.opt(.ref),
-                  tax: try amount(c.get(.tax, 0)), taxCat: try c.opt(.taxCat), split: try c.opt(.split), clr: try c.get(.clr, false), note: try c.get(.note, ""), moved: try amount(c.get(.moved, 0)))
+                  tax: try amount(c.get(.tax, 0)), taxCat: try c.opt(.taxCat), split: try c.opt(.split), clr: try c.get(.clr, false), note: try c.get(.note, ""), moved: try amount(c.get(.moved, 0)),
+                  share: try amount(c.get(.share, 0)), who: try c.get(.who, ""), payback: try c.opt(.payback))
         if let inv { try check(Dates.isMonth(inv)) }
         for p in split ?? [] { _ = try amount(p.v) }
     }
@@ -32,6 +33,8 @@ extension Tx: Codable {
         try c.encode(n, forKey: .n); try c.encode(first, forKey: .first); try c.encode(inv, forKey: .inv); try c.encode(ref, forKey: .ref)
         try c.encode(tax, forKey: .tax); try c.encode(taxCat, forKey: .taxCat); try c.encode(split, forKey: .split); try c.encode(clr, forKey: .clr); try c.encode(note, forKey: .note)
         if moved != 0 { try c.encode(moved, forKey: .moved) }
+        if share != 0 { try c.encode(share, forKey: .share); try c.encode(who, forKey: .who) }
+        if let payback { try c.encode(payback, forKey: .payback) }
     }
 }
 

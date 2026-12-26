@@ -42,11 +42,17 @@ public struct Tx: Equatable, Identifiable, Sendable {
     public var note = ""
     /// Só em "Fatura parcelada": quanto do dinheiro separado passou do cartão para o pote do parcelamento.
     public var moved = 0
+    /// Só em gasto e estorno: a parte do valor que outra pessoa devolve depois, e quem é ela. O pote conta só o resto.
+    public var share = 0
+    public var who = ""
+    /// Só em renda: o gasto que esta devolução paga. Entra no livre, mas não é renda nova.
+    public var payback: String?
 
     public init(id: String = "", kind: TxKind = .expense, acc: String = "", to: String? = nil, cat: String? = nil, v: Int = 0, date: String = "", desc: String = "",
-                n: Int = 1, first: Int = 1, inv: String? = nil, ref: String? = nil, tax: Int = 0, taxCat: String? = nil, split: [SplitPart]? = nil, clr: Bool = false, note: String = "", moved: Int = 0) {
+                n: Int = 1, first: Int = 1, inv: String? = nil, ref: String? = nil, tax: Int = 0, taxCat: String? = nil, split: [SplitPart]? = nil, clr: Bool = false, note: String = "", moved: Int = 0, share: Int = 0, who: String = "", payback: String? = nil) {
         self.id = id; self.kind = kind; self.acc = acc; self.to = to; self.cat = cat; self.v = v; self.date = date; self.desc = desc
         self.n = n; self.first = first; self.inv = inv; self.ref = ref; self.tax = tax; self.taxCat = taxCat; self.split = split; self.clr = clr; self.note = note; self.moved = moved
+        self.share = share; self.who = who; self.payback = payback
     }
 
     public var isPurchase: Bool { kind == .expense || kind == .refund }

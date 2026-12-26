@@ -73,6 +73,7 @@ struct MonthView: View {
             }
             .padding(.horizontal, side)
         }
+        receivables
         let hole = model.month >= model.now ? Engine.shortfall(model.calc, model.month) : 0
         if hole > 0 {
             Card {
@@ -170,6 +171,27 @@ struct MonthView: View {
         // Fora do mês atual a água é só o que está pago ou separado para aquela fatura.
         let covered = current ? set : c.covered(m, reserve: set)
         return .init(name: c.card.name, due: late == nil ? due : "venceu \(due)", spoken: late == nil ? "Vence \(due)" : "Venceu \(due)", late: late != nil, total: owe, note: note, level: owe > 0 ? Double(covered) / Double(owe) : 1)
+    }
+
+    // ---------- a receber ----------
+    /// O que outras pessoas ainda devem das contas que você pagou. Só no mês atual; some quando tudo volta.
+    @ViewBuilder private var receivables: some View {
+        let list = model.month == model.now ? Engine.receivables(model.budget) : []
+        if !list.isEmpty {
+            SmallTitle(title: "A receber: \(reais(list.reduce(0) { $0 + $1.left }))")
+            Card {
+                ForEach(list) { r in
+                    HStack(spacing: 8) {
+                        Button { sheet = .tx(r.id) } label: {
+                            Row(title: owedTitle(r), detail: "Pago \(dayShort(r.tx.date))", value: num(r.left)) { Seal(symbol: "person.2.fill", color: .potMint) }
+                        }
+                        .buttonStyle(.plain)
+                        Button("Recebi") { sheet = .receive(r.id) }.buttonStyle(.bordered).accessibilityLabel("Recebi de \(owedTitle(r))")
+                    }
+                    .cardRow()
+                }
+            }
+        }
     }
 
     // ---------- potes ----------

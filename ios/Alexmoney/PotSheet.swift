@@ -107,7 +107,7 @@ private struct PotEditor: View {
                 Section("Gastos do mês") {
                     ForEach(lines) { l in
                         Button { nested = .tx(l.tx.id) } label: {
-                            TxRow(tx: l.tx, line: l, detail: "\(dayShort(l.date)), \(model.accountName(l.tx.acc))" + (l.n > 1 ? ", parcela \(l.k) de \(l.n)" : ""), value: -l.out)
+                            TxRow(tx: l.tx, line: l, detail: "\(dayShort(l.date)), \(model.accountName(l.tx.acc))" + (l.n > 1 ? ", parcela \(l.k) de \(l.n)" : ""), value: -l.own)
                         }
                         .buttonStyle(.plain)
                     }

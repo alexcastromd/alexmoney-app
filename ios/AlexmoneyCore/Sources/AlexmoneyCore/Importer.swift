@@ -378,7 +378,7 @@ public enum Importer {
             return s
         }
         func named(_ name: String) -> Account? { open.first { $0.id == name || plain($0.name) == plain(name) } }
-        var out: [ImportRow] = [], used = Set<String>()
+        var out: [ImportRow] = [], used = Set<String>(), owed = Engine.receivables(b)
         for (i, line) in rows.enumerated() {
             var r = line
             let own = r.acc == nil ? b.accounts[accId] : named(r.acc ?? "")
@@ -451,6 +451,13 @@ public enum Importer {
             if (tx.kind == .income || tx.kind == .transfer) && r.date > today { blocked = true; skip = "data futura" }
             if own == nil { skip = "não achei a conta \"\(r.acc ?? "")\"" }
             tx.note = r.note
+            if tx.kind == .income && !r.pj && skip == nil, let due = Engine.payback(owed, value: tx.v, date: tx.date, text: r.desc) {
+                tx.payback = due.id
+                warn = "devolução de \(due.tx.who.isEmpty ? "quem dividiu com você" : due.tx.who)"
+                var left = tx.v                                     // uma dívida não é paga duas vezes pelo mesmo arquivo
+                for i in owed.indices where owed[i].id == due.id || owed[i].tx.who == due.tx.who { let use = min(left, owed[i].left); owed[i].left -= use; left -= use }
+                owed.removeAll { $0.left == 0 }
+            }
             if tx.kind == .income && r.pj {
                 tx.tax = b.settings.taxCat == nil ? 0 : min(tx.v, r.tax ?? b.companyTax(tx.v))
                 tx.taxCat = tx.tax > 0 ? b.settings.taxCat : nil
