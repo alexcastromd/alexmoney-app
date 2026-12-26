@@ -15,19 +15,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Compilar
+        # Ajustes só para gerar mais rápido: sem índice do editor, sem símbolos de depuração e compilando os arquivos em paralelo.
         run: |
           xcodebuild -version
           xcodebuild build -project ios/Alexmoney.xcodeproj -scheme Alexmoney -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep -E 'error:' build.log | sort -u; tail -20 build.log; exit 1; }
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            SWIFT_COMPILATION_MODE=incremental COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf GCC_GENERATE_DEBUGGING_SYMBOLS=NO > build.log 2>&1 || { grep -E 'error:' build.log | sort -u; tail -20 build.log; exit 1; }
           echo "Compilou sem erros."
       - name: Montar o IPA
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Alexmoney.app Payload/
-          zip -qry Alexmoney-sem-assinatura.ipa Payload
+          zip -1 -qry Alexmoney-sem-assinatura.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
           name: Alexmoney-ipa
           path: Alexmoney-sem-assinatura.ipa
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
