@@ -244,6 +244,9 @@ private struct PotFormFields: View {
                 }
             } footer: { if let kind { Text(help(kind)) } }
             Section {
+                Toggle("Essencial", isOn: $p.essential)
+            } footer: { Text("Com pouco dinheiro, a divisão põe este pote antes das dívidas, como mercado, moradia e saúde.") }
+            Section {
                 TextRow(title: "Palavras", symbol: "text.magnifyingglass", text: $p.words, prompt: "padaria, feira")
                 TextRow(title: "Anotação", symbol: "note.text", text: $p.note)
             } footer: { Text("Lançamentos com estas palavras caem neste pote. Separe por vírgula.") }
@@ -347,7 +350,7 @@ struct DistributeSheet: View {
 
     private let names: [AssignMode: String] = [.need: "O que falta", .last: "Como no mês passado", .spent: "Gasto do mês passado", .avg: "Média de gasto", .zero: "Zerar"]
     private let help: [AssignMode: String] = [
-        .need: "Primeiro os potes no vermelho, depois o que vence antes: agendados, empréstimos, faturas e metas com data. As outras metas vêm no fim. Nunca passa do dinheiro livre.", .last: "Repete o que você distribuiu no mês passado.",
+        .need: "Primeiro o que já saiu da conta a mais, depois os essenciais, o mínimo de cada dívida e as outras contas por vencimento. O resto das faturas e as outras metas vêm no fim. Nunca passa do dinheiro livre.", .last: "Repete o que você distribuiu no mês passado.",
         .spent: "Distribui o que cada pote gastou no mês passado.", .avg: "Usa a média de gasto dos últimos 3 meses.", .zero: "Tira tudo o que foi distribuído neste mês.",
     ]
 
@@ -375,12 +378,50 @@ struct DistributeSheet: View {
                     }
                 }
             }
-            if plan.isEmpty { Section { Text(fixing ? "Nenhum pote tem dinheiro para devolver. Quando entrar renda, ela cobre a diferença." : "Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.").foregroundStyle(Color.soft) } }
+            let missed = !fixing && mode == .need ? leftOut(changes) : []
+            if !fixing && mode == .need { essentials }
+            if plan.isEmpty { Section { Text(fixing ? "Nenhum pote tem dinheiro para devolver. Quando entrar renda, ela cobre a diferença." : missed.isEmpty ? "Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa." : "Não há dinheiro livre para distribuir.").foregroundStyle(Color.soft) } }
             steps(out: false, "Entra nos potes")
             steps(out: true, "Sai dos potes")
+            if !missed.isEmpty {
+                Section {
+                    ForEach(missed) { l in
+                        HStack(spacing: 12) {
+                            Seal(symbol: model.symbol(l.key), color: model.color(l.key))
+                            VStack(alignment: .leading) {
+                                Text(model.potName(l.key))
+                                if l.minimum > 0 { Text("\(reais(l.minimum)) abaixo do mínimo").font(.footnote).foregroundStyle(Color.miss) }
+                            }
+                            Spacer()
+                            Text(reais(l.value)).monospacedDigit().foregroundStyle(Color.soft)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                } header: { Text("Fica de fora") } footer: { Text("O que faltar de uma fatura no vencimento paga juros.") }
+            }
         }
         .onAppear(perform: rebuild)
         .onChange(of: mode) { withAnimation { rebuild() } }
+    }
+
+    private var essentials: some View {
+        let marked = model.pots.filter(\.essential)
+        return Section {
+            DisclosureGroup(marked.isEmpty ? "Marcar potes essenciais" : "Essenciais: \(marked.map(\.name).formatted(.list(type: .and).locale(br)))") {
+                ForEach(model.pots) { p in
+                    Toggle(p.name, isOn: Binding { p.essential } set: { on in
+                        model.essential(p.id, on)
+                        withAnimation { rebuild() }
+                    })
+                }
+            }
+        } footer: { Text("Essencial recebe a meta dele antes das dívidas. Sem meta, só o que está agendado ou no vermelho.") }
+    }
+
+    private func leftOut(_ changes: [Allocation]) -> [LeftOut] {
+        var b = model.budget
+        b.add(changes, in: model.month)
+        return Engine.leftOut(b, Engine.compute(b, until: Dates.add(model.month, 12)), model.month, today: model.today)
     }
 
     @ViewBuilder private func steps(out: Bool, _ title: String) -> some View {

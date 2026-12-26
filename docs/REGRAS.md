@@ -65,11 +65,18 @@ Cada cartão tem um pote de pagamento.
 - **Juntar X até uma data:** (X − já juntado no período) ÷ meses que restam, incluindo este. Conta o que foi distribuído, não o saldo, para que pagar uma parte antes não reabra a meta. O pote mostra quanto já saiu; com "Repor o que sair antes da data", a meta passa a olhar o saldo. Se repete todo ano, o período novo começa no mês seguinte ao vencimento e aproveita o saldo que sobrou. Trocar uma data que já passou recomeça a contagem.
 - Se o pote estourou, falta pelo menos o valor do estouro.
 
-**Distribuir** segue esta ordem, sem passar do dinheiro livre:
+**Distribuir** segue esta ordem, sem passar do dinheiro livre. No iPhone:
 
-1. Potes no vermelho.
-2. O que tem data, na ordem em que vence: agendados do mês, empréstimos pelo dia, faturas pelo vencimento e metas com data no fim do mês delas. Fatura vencida em aberto vem antes de todas.
-3. As outras metas.
+1. O que já saiu da conta além do que o pote tinha.
+2. Potes essenciais, marcados pela pessoa: a meta, os agendados do mês e o que estiver no vermelho.
+3. O mínimo de cada dívida: a parcela do empréstimo e o pagamento mínimo da fatura (que inclui o saldo vencido inteiro), por data.
+4. As outras contas, por vencimento: agendados e metas com data neste mês.
+5. O que estourou no cartão e o resto das faturas, pelo vencimento.
+6. As outras metas: primeiro as com data mais à frente.
+
+O que não couber aparece em "Fica de fora", com quanto falta para o mínimo da fatura. Nenhum pote começa marcado como essencial.
+
+A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, empréstimos, faturas inteiras e metas com data), com fatura vencida na frente; e as outras metas.
 
 **Cobrir** e **Corrigir** tiram dinheiro nesta ordem, sempre do maior saldo para o menor: potes sem meta, potes com meta e, por último, os que já têm compromisso (imposto, empréstimo, meta com data, reserva com total). Corrigir aparece quando o livre fica negativo e preserva os agendados do mês.
 

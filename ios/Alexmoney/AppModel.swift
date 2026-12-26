@@ -79,6 +79,7 @@ final class AppModel {
 
     // ---------- mudanças ----------
     /// Põe ou tira um pote do Início.
+    func essential(_ id: String, _ on: Bool) { change(on ? "Marcado como essencial" : "Deixou de ser essencial") { $0.cats[id]?.essential = on } }
     func pin(_ id: String, _ on: Bool) { change(on ? "Fixado no Início" : "Tirado do Início") { $0.cats[id]?.pinned = on } }
 
     /// Aplica uma mudança, grava e guarda o estado anterior para "Desfazer".

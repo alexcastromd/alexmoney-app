@@ -379,6 +379,46 @@ func pinned() {
     #expect(b.txList.map(\.inv) == ["2026-01", nil, nil] && b.accounts["nu"]?.close == 1)
 }
 
+@Test("dinheiro curto: essencial, depois o mínimo, depois o resto da fatura")
+func essentialFirst() {
+    var mer = Pot(id: "mer", name: "Mercado", target: Goal(t: .month, v: 60_000, since: "2026-01"), essential: true)
+    var b = mk([start(200_000), start(180_000, "nu", "2026-01-02")], [:], [mer])
+    func plan() -> [Allocation] { Engine.autoAssign(b, "2026-01", today: "2026-01-06") }
+    func left() -> [LeftOut] {
+        var s = b
+        s.add(plan(), in: "2026-01")
+        return Engine.leftOut(s, Engine.compute(s, until: "2027-01"), "2026-01", today: "2026-01-06")
+    }
+    #expect(plan() == [Allocation("mer", 60_000), Allocation("card:nu", 140_000)])
+    #expect(left() == [LeftOut(key: "card:nu", value: 40_000)])
+    b.tx["t1000"]?.v = 80_000                                  // nem o mínimo (27.000) cabe inteiro
+    #expect(plan() == [Allocation("mer", 60_000), Allocation("card:nu", 20_000)])
+    #expect(left() == [LeftOut(key: "card:nu", value: 160_000, minimum: 7_000)])
+    // Sem marcar como essencial, o mercado espera a fatura.
+    mer.essential = false; b.cats["mer"] = mer
+    #expect(plan() == [Allocation("card:nu", 80_000)])
+}
+
+@Test("conta com data vem depois do mínimo e antes do resto da fatura; meta para mais tarde, depois")
+func billsBeforeRestOfInvoice() {
+    var b = mk([start(100_000), start(100_000, "nu", "2026-01-02")], [:], [
+        Pot(id: "alu", name: "Aluguel", ord: 2), Pot(id: "via", name: "Viagem", ord: 3, target: Goal(t: .by, v: 120_000, by: "2026-12", since: "2026-01")),
+    ])
+    b.recs["r"] = Recurring(id: "r", tx: Tx(acc: "cc", cat: "alu", v: 50_000), freq: .month, next: "2026-01-20")
+    #expect(Engine.autoAssign(b, "2026-01", today: "2026-01-06") == [Allocation("card:nu", 50_000), Allocation("alu", 50_000)])
+    b.tx["t1000"]?.v = 160_000
+    #expect(map(Engine.autoAssign(b, "2026-01", today: "2026-01-06")) == ["card:nu": 100_000, "alu": 50_000, "via": 10_000])
+}
+
+@Test("essencial vai e volta na cópia")
+func essentialInBackup() throws {
+    var b = mk([])
+    b.cats["mer"]?.essential = true
+    let data = try JSONEncoder().encode(b.cats["mer"]!)
+    #expect(try JSONDecoder().decode(Pot.self, from: data).essential)
+    #expect(try !JSONDecoder().decode(Pot.self, from: Data(#"{"name":"x"}"#.utf8)).essential)
+}
+
 @Test("distribuir na ordem de vencimento")
 func byDueDate() {
     var b = mk([start(0), start(40_000, "nu", "2026-01-04")], [:], [
@@ -389,7 +429,7 @@ func byDueDate() {
     b.loans["l"] = Loan(id: "l", name: "FIES", cat: "fin", parcel: 20_000, left: 10, day: 15, since: "2026-01-01")
     func plan(_ v: Int) -> [String: Int] { b.tx["t1000"]?.v = v; return map(Engine.autoAssign(b, "2026-01", today: "2026-01-05")) }
     #expect(plan(20_000) == ["fin": 20_000])
-    #expect(plan(130_000) == ["fin": 20_000, "alu": 100_000, "ipva": 10_000])
+    #expect(plan(130_000) == ["fin": 20_000, "card:nu": 6_000, "alu": 100_000, "ipva": 4_000])    // o mínimo da fatura vem antes das contas
     #expect(plan(200_000) == ["fin": 20_000, "alu": 100_000, "ipva": 30_000, "card:nu": 40_000, "mer": 10_000])
     b.tx["t1001"]?.date = "2025-12-04"; b.tx["t1001"]?.inv = "2025-12"
     #expect(plan(40_000) == ["card:nu": 40_000])

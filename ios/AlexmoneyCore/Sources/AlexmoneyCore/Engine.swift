@@ -122,6 +122,15 @@ public struct Receivable: Equatable, Identifiable, Sendable {
 /// Um pote de onde dá para tirar dinheiro. `locked`: já tem compromisso.
 public struct Source: Equatable, Identifiable, Sendable { public var key: String; public var value: Int; public var locked: Bool; public var id: String { key } }
 
+/// Quanto ficou sem dinheiro em um pote ou fatura. `minimum`: só em fatura, quanto falta para o pagamento mínimo.
+public struct LeftOut: Equatable, Identifiable, Sendable {
+    public var key: String
+    public var value: Int
+    public var minimum = 0
+    public var id: String { key }
+    public init(key: String, value: Int, minimum: Int = 0) { self.key = key; self.value = value; self.minimum = minimum }
+}
+
 /// Fim do mês anterior: sobra que passou nos potes, estouro que saiu do livre e estouro que ficou no cartão.
 public struct Turnover: Equatable, Sendable { public var kept: Int, cash: Int, card: Int }
 
@@ -605,6 +614,7 @@ public enum Engine {
     }
 
     /// Distribui o dinheiro livre por prioridade. Devolve o que somar em cada pote, sem mudar o orçamento.
+    /// Com dinheiro curto, o que está no fim da fila fica sem: veja `leftOut`.
     public static func autoAssign(_ b: Budget, _ m: String, today: String, until: String? = nil) -> [Allocation] {
         let until = until ?? Dates.add(m, 12), now = Dates.month(today), soon = upcoming(b, m, today: today)
         var s = b, plan: [Allocation] = [], calc = compute(s, until: until)
@@ -616,27 +626,60 @@ public enum Engine {
             calc = compute(s, until: until)
         }
         let cats = b.catList.filter { !$0.hidden }, ids = Set(cats.map(\.id))
+        let cards = m == now ? b.accountList.filter { $0.isCard && !$0.archived } : []
         func need(_ c: Pot, _ coming: Int = 0) -> Need { targetNeed(c, calc, m, current: now, coming: coming) }
-        for c in cats { give(c.id, -calc.envelope(m, c.id).avail) }                             // 1. estouros
-        var queue: [(date: String, key: String, want: () -> Int)] = [], sum: [String: Int] = [:]   // 2. o que tem data, na ordem em que vence
+        func card(_ id: String) -> CardStatus? { cardStatus(s, calc, id, today: today) }
+        typealias Due = (date: String, key: String, want: () -> Int)
+        func pay(_ queue: [Due]) {
+            for q in queue.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) { give(q.element.key, q.element.want()) }
+        }
+        func cardDate(_ id: String) -> String { card(id).map { $0.rolled > 0 ? "" : $0.next.due } ?? "" }   // fatura vencida vem antes
+
+        for c in cats { give(c.id, calc.envelope(m, c.id).overCash) }                           // 1. o que já saiu da conta a mais
+        for c in cats where c.essential { give(c.id, need(c, soon[c.id] ?? 0).need) }           // 2. essenciais
+
+        var debts: [Due] = []                                                                   // 3. o mínimo de cada dívida
+        for l in b.loans.values.sorted(by: { $0.id < $1.id }) {
+            if let c = cats.first(where: { $0.id == l.cat }) { debts.append((Dates.dayIn(m, max(1, l.day)), c.id, { need(c).need })) }
+        }
+        for a in cards {
+            debts.append((cardDate(a.id), cardKey(a.id), { card(a.id).map { $0.minPayment - $0.set } ?? 0 }))
+        }
+        pay(debts)
+
+        var bills: [Due] = [], sum: [String: Int] = [:]                                         // 4. as outras contas, por vencimento
         for u in comingList(b, m, today: today) where ids.contains(u.cat) {
             let total = sum[u.cat, default: 0] + u.v
             sum[u.cat] = total
-            queue.append((u.date, u.cat, { total - calc.envelope(m, u.cat).avail }))
+            bills.append((u.date, u.cat, { total - calc.envelope(m, u.cat).avail }))
         }
-        for l in b.loans.values.sorted(by: { $0.id < $1.id }) {
-            if let c = cats.first(where: { $0.id == l.cat }) { queue.append((Dates.dayIn(m, max(1, l.day)), c.id, { need(c).need })) }
-        }
+        for c in cats where need(c).due == m { bills.append((m + "-31", c.id, { need(c).need })) }
+        pay(bills)
+
+        for c in cats { give(c.id, -calc.envelope(m, c.id).avail) }                             // 5. o resto das faturas (e o que estourou no cartão)
+        pay(cards.map { a in (cardDate(a.id), cardKey(a.id), { card(a.id)?.missing ?? 0 }) })
+        var later: [Due] = []                                                                   // 6. as outras metas: primeiro as com data
+        for c in cats { if let due = need(c).due, due > m { later.append((due, c.id, { need(c).need })) } }
+        pay(later)
+        for c in cats { give(c.id, need(c, soon[c.id] ?? 0).need) }
+        return plan
+    }
+
+    /// O que continua faltando depois de distribuir: potes e, no mês atual, faturas. Só no iPhone.
+    public static func leftOut(_ b: Budget, _ calc: Calc, _ m: String, today: String) -> [LeftOut] {
+        let now = Dates.month(today), soon = upcoming(b, m, today: today)
+        var out: [LeftOut] = []
         if m == now {
             for a in b.accountList where a.isCard && !a.archived {
-                guard let st = cardStatus(s, calc, a.id, today: today) else { continue }
-                queue.append((st.rolled > 0 ? "" : st.next.due, cardKey(a.id), { cardStatus(s, calc, a.id, today: today)?.missing ?? 0 }))
+                guard let st = cardStatus(b, calc, a.id, today: today), st.missing > 0 else { continue }
+                out.append(LeftOut(key: cardKey(a.id), value: st.missing, minimum: max(0, st.minPayment - st.set)))
             }
         }
-        for c in cats { if let due = need(c).due, due >= m { queue.append((due + "-31", c.id, { need(c).need })) } }
-        for q in queue.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) { give(q.element.key, q.element.want()) }
-        for c in cats { give(c.id, need(c, soon[c.id] ?? 0).need) }                             // 3. as metas sem data
-        return plan
+        for c in b.catList where !c.hidden {
+            let v = targetNeed(c, calc, m, current: now, coming: soon[c.id] ?? 0).need
+            if v > 0 { out.append(LeftOut(key: c.id, value: v)) }
+        }
+        return out
     }
 
     /// Outras formas de distribuir. Devolve diferenças a aplicar; pode passar do livre, a tela avisa.
