@@ -63,8 +63,8 @@ public struct Invoice: Identifiable, Sendable {
     public var status: InvoiceStatus = .future
     public var items: [Line] = []
     public var id: String { inv }
-    /// Venceu com pagamento parcial: saldo em aberto foi para o rotativo.
-    public var revolving: Bool { late && paid > 0 }
+    /// Venceu, mas o mínimo foi pago até o vencimento: o que sobrou está no rotativo. Abaixo do mínimo, é atraso.
+    public var revolving = false
     public init(inv: String, close: String, due: String) { self.inv = inv; self.close = close; self.due = due }
 }
 
@@ -96,8 +96,8 @@ public struct CardStatus: Identifiable, Sendable {
     /// Quanto do saldo vencido veio de pagamento parcial (rotativo) e quanto veio sem nenhum pagamento (atraso).
     public var revolving: Int { list.filter(\.revolving).reduce(0) { $0 + $1.open } }
     public var unpaid: Int { rolled - revolving }
-    /// Pagamento mínimo sugerido (100% do anterior em aberto + 100% de parcelamentos + 15% das compras novas).
-    public var minPayment: Int { Engine.minimumPayment(rolled: rolled, next: next) }
+    /// Quanto ainda falta pagar para chegar ao mínimo sugerido da próxima fatura; zero se já chegou.
+    public var minPayment: Int
 }
 
 /// Um pote de onde dá para tirar dinheiro. `locked`: já tem compromisso.
@@ -329,7 +329,7 @@ public enum Engine {
 
     public static func invoices(_ b: Budget, _ cardId: String, today: String) -> Invoices {
         guard let card = b.accounts[cardId] else { return Invoices(list: [], rolled: 0, credit: 0) }
-        var map: [String: Invoice] = [:], pool = 0
+        var map: [String: Invoice] = [:], pool = 0, payments: [(date: String, v: Int)] = []
         func add(_ inv: String, _ l: Line?) {
             var i = map[inv] ?? Invoice(inv: inv, close: closeDate(card, inv), due: dueDate(card, inv))
             if let l { i.total += l.out; i.items.append(l) }
@@ -346,7 +346,7 @@ public enum Engine {
             } else if t.acc == cardId && (t.kind == .start || t.kind == .adjust) {
                 let inv = t.inv ?? invoiceOf(card, t.date)
                 add(inv, Line(tx: t, cat: noCategory, isCard: true, out: t.v, month: Dates.month(t.date), date: t.date, inv: inv, k: 1, n: 1, part: 0))
-            } else if t.kind == .transfer && t.to == cardId { pool += t.v }
+            } else if t.kind == .transfer && t.to == cardId { pool += t.v; payments.append((t.date, t.v)) }
         }
         let open = invoiceOf(card, today)
         add(open, nil)                                       // a fatura aberta sempre aparece
@@ -361,7 +361,26 @@ public enum Engine {
             i.status = i.due < today ? (i.open > 0 ? .late : .past) : today < i.close ? (i.inv == open ? .open : .future) : .closed
             all[x] = i
         }
+        // Vale o último vencimento que já passou, mesmo de um mês sem compras: não pagar o mínimo dele é atraso.
+        var last = Dates.month(today)
+        if dueDate(card, last) >= today { last = Dates.add(last, -1) }
+        let due = dueDate(card, last), paid = payments.reduce(0) { $0 + ($1.date <= due ? $1.v : 0) }
+        if paid >= minimumNeeded(all, upTo: last) {
+            for x in all.indices where all[x].late { all[x].revolving = true }
+        }
         return Invoices(list: all, rolled: rolled, credit: pool)
+    }
+
+    /// Quanto os pagamentos precisam somar, desde o começo, para cobrir o mínimo da fatura `inv`:
+    /// tudo o que veio antes mais o mínimo dela, menos os créditos (estornos e parcelamento) já dados.
+    private static func minimumNeeded(_ list: [Invoice], upTo inv: String) -> Int {
+        var before = 0, credit = 0, current = Invoice(inv: inv, close: "", due: "")
+        for i in list where i.inv <= inv {
+            if i.total < 0 { credit -= i.total }
+            if i.inv < inv { before += max(0, i.total) } else { current = i }
+        }
+        current.open = max(0, current.total)
+        return max(0, minimumPayment(rolled: before, next: current) - credit)
     }
 
     /// Situação de um cartão hoje: próxima fatura a pagar, quanto já está separado e quanto falta.
@@ -371,6 +390,7 @@ public enum Engine {
         let coming = r.list.filter { $0.due >= today }
         guard let next = coming.first(where: { $0.open > 0 }) ?? coming.first(where: { $0.status == .open }) ?? coming.first ?? r.list.last else { return nil }
         let toPay = next.open + r.rolled, limit = invoiceOf(card, today)
+        let paidSoFar = b.tx.values.reduce(0) { $0 + ($1.kind == .transfer && $1.to == id ? $1.v : 0) }
         // Dívida lançada: tudo até a fatura aberta. Parcelas de faturas futuras ficam em `future`.
         let owed = r.list.filter { $0.inv <= limit }.reduce(0) { $0 + $1.open } - r.credit
         let future = r.list.filter { $0.inv > limit }.reduce(0) { $0 + $1.open }
@@ -384,7 +404,8 @@ public enum Engine {
         }
         let debt = max(0, booked), missing = max(0, toPay - set)
         return CardStatus(card: card, list: r.list, next: next, rolled: r.rolled, toPay: toPay, set: set, missing: missing,
-                          owed: owed, future: future, spare: max(0, set - debt), uncovered: max(missing, debt - set))
+                          owed: owed, future: future, spare: max(0, set - debt), uncovered: max(missing, debt - set),
+                          minPayment: max(0, min(toPay, minimumNeeded(r.list, upTo: next.inv) - paidSoFar)))
     }
 
     /// Pagamento mínimo sugerido (Resolução BCB 96/2021): 100% do que veio em aberto de faturas anteriores,

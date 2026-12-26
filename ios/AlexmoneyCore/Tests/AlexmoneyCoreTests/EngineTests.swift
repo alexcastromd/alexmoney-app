@@ -627,3 +627,25 @@ func revolvingVsUnpaid() {
 }
 
 private func at1(_ b: Budget) -> Calc { Engine.compute(b, until: "2026-07") }
+
+@Test("abaixo do mínimo é atraso; no mínimo, até o vencimento, é rotativo")
+func belowMinimumIsLate() {
+    func status(_ pays: [Tx], _ today: String = "2026-01-20") -> CardStatus {
+        let b = mk([start(500_000), buy("nu", "mer", 100_000, "2026-01-02")] + pays)
+        return Engine.cardStatus(b, at1(b), "nu", today: today)!
+    }
+    let due = status([], "2026-01-08").next.due
+    #expect(status([pay("nu", 14_999, "2026-01-08")]).revolving == 0)
+    #expect(status([pay("nu", 14_999, "2026-01-08")]).unpaid == 85_001)
+    #expect(status([pay("nu", 15_000, due)]).revolving == 85_000)               // no dia do vencimento vale
+    #expect(status([pay("nu", 10_000, "2026-01-05"), pay("nu", 5_000, "2026-01-08")]).revolving == 85_000)
+    #expect(status([pay("nu", 15_000, "2026-01-15")]).revolving == 0)           // depois do vencimento é atraso
+    // No mês seguinte, sem pagar de novo, o rotativo vira atraso, mesmo sem compras novas.
+    let later = status([pay("nu", 15_000, "2026-01-08")], "2026-02-20")
+    #expect(later.revolving == 0)
+    #expect(later.unpaid == 85_000)
+    // O mínimo pedido é o que ainda falta para chegar nele.
+    #expect(status([], "2026-01-08").minPayment == 15_000)
+    #expect(status([pay("nu", 10_000, "2026-01-05")], "2026-01-08").minPayment == 5_000)
+    #expect(status([pay("nu", 15_000, "2026-01-05")], "2026-01-08").minPayment == 0)
+}

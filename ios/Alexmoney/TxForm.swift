@@ -259,7 +259,7 @@ private struct TxEditor: View {
         case .transfer: return ("Não muda os potes", nil, false)
         case .payment:
             guard let c = model.card(t.to ?? "") else { return ("", nil, false) }
-            if isNew && amount > 0 && amount < c.toPay { return ("Fica \(reais(c.toPay - amount)) no rotativo", nil, true) }
+            if isNew && amount > 0 && amount < c.toPay { return ("Fica \(reais(c.toPay - amount)) \(amount < c.minPayment ? "em atraso" : "no rotativo")", nil, true) }
             return ("Fatura de \(reais(c.toPay)), vence \(dayShort(c.next.due))", nil, false)
         case .expense, .refund: break
         }
@@ -287,18 +287,18 @@ private struct TxEditor: View {
                     }
                 }
                 if amount > 0 && amount < c.toPay {
-                    let rest = c.toPay - amount, est = Engine.revolvingEstimate(rest)
+                    let rest = c.toPay - amount, est = Engine.revolvingEstimate(rest), short = amount < minPay
                     Card {
                         VStack(alignment: .leading, spacing: 8) {
-                            Label("Vai para o rotativo: \(reais(rest))", systemImage: "exclamationmark.triangle.fill")
+                            Label(short ? "Fica em atraso: \(reais(rest))" : "Vai para o rotativo: \(reais(rest))", systemImage: "exclamationmark.triangle.fill")
                                 .font(.subheadline.weight(.semibold)).foregroundStyle(Color.miss)
-                            if minPay > 0 && amount < minPay {
+                            if short {
                                 Text("Abaixo do mínimo sugerido (\(reais(minPay))): pode gerar multa de 2% e atraso.")
                                     .font(.footnote.weight(.medium)).foregroundStyle(Color.miss)
                             }
                             Text("Esse valor continua como dívida na próxima fatura. Em 30 dias, a estimativa de encargos é de \(reais(est.total)) (juros ~15% a.m. + IOF).")
                                 .font(.footnote).foregroundStyle(Color.soft)
-                            Text("Pela regra do Banco Central, o saldo só fica no rotativo até a próxima fatura: lá precisa quitar ou parcelar. Lance os juros reais quando a fatura fechar.")
+                            Text(short ? "Lance os juros e a multa reais quando a fatura fechar." : "Pela regra do Banco Central, o saldo só fica no rotativo até a próxima fatura: lá precisa quitar ou parcelar. Lance os juros reais quando a fatura fechar.")
                                 .font(.footnote).foregroundStyle(Color.soft)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
