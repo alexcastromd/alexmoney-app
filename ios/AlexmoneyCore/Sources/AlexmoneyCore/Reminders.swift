@@ -7,6 +7,10 @@ public struct Reminder: Equatable, Identifiable, Sendable {
     public var due: String
     public var name: String
     public var amount: Int
+    /// De onde veio, para a tela abrir o lugar certo.
+    public var source: Source
+
+    public enum Source: Equatable, Sendable { case invoice(card: String), scheduled(String), loan(String) }
 }
 
 extension Engine {
@@ -17,7 +21,7 @@ extension Engine {
             let r = invoices(b, card.id, today: today)
             var rolled = r.rolled                              // o que já venceu vai junto na próxima
             for i in r.list where i.due >= today && i.due <= last && i.open + rolled > 0 {
-                out.append(Reminder(id: "fatura-\(card.id)-\(i.inv)", due: i.due, name: "Fatura \(card.name)", amount: i.open + rolled))
+                out.append(Reminder(id: "fatura-\(card.id)-\(i.inv)", due: i.due, name: "Fatura \(card.name)", amount: i.open + rolled, source: .invoice(card: card.id)))
                 rolled = 0
             }
         }
@@ -30,7 +34,7 @@ extension Engine {
                 let due = Dates.businessDay(d)
                 if due >= today {
                     let name = r.tx.desc.isEmpty ? r.tx.cat.flatMap { b.cats[$0]?.name } ?? "Conta agendada" : r.tx.desc
-                    out.append(Reminder(id: "agendado-\(r.id)-\(d)", due: due, name: name, amount: r.tx.v))
+                    out.append(Reminder(id: "agendado-\(r.id)-\(d)", due: due, name: name, amount: r.tx.v, source: .scheduled(r.id)))
                 }
                 date = nextDate(r.freq, day: r.day, after: d); k += 1
             }
@@ -42,7 +46,7 @@ extension Engine {
                     t.isPurchase && Dates.month(t.date) == m ? sum + t.parts.filter { $0.cat == l.cat }.reduce(0) { $0 + (t.kind == .refund ? -$1.v : $1.v) } : sum
                 }
                 if due >= today && due <= last && paid * 2 < l.parcel {
-                    out.append(Reminder(id: "emprestimo-\(l.id)-\(m)", due: due, name: l.name, amount: l.parcel))
+                    out.append(Reminder(id: "emprestimo-\(l.id)-\(m)", due: due, name: l.name, amount: l.parcel, source: .loan(l.id)))
                 }
             }
         }

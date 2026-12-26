@@ -123,6 +123,8 @@ private struct PotEditor: View {
                         }
                         .disabled(pending)
                     }
+                    Button(pot.pinned ? "Tirar do Início" : "Fixar no Início", systemImage: pot.pinned ? "pin.slash" : "pin") { model.pin(key, !pot.pinned) }
+                        .disabled(pending)
                     Button("Editar pote", systemImage: "pencil") { nested = .editPot(key) }
                 }
             }

@@ -9,7 +9,7 @@ final class AppModel {
     static let shared = AppModel()
     struct Toast: Equatable { var id = UUID(); var text: String; var canUndo = false; var failed = false }
     /// `add` é o botão de registrar na barra: abre a janela e nunca fica escolhido.
-    enum Section: Hashable { case month, log, accounts, analysis, add }
+    enum Section: Hashable { case home, month, log, accounts, add }
 
     private(set) var budget = Budget()
     private(set) var calc = Calc()
@@ -26,7 +26,8 @@ final class AppModel {
     /// Arquivo que chegou de fora e espera a vez de abrir.
     struct Arrival: Identifiable { let id = UUID(); var text: String; var copy: Backup? }
     var arrival: Arrival?
-    var section = Section.month
+    var section = Section.home
+    var planFilter = MonthView.Filter.all
     var showingSettings = false
     var logFilter = LogFilter.all
     /// Conta ou cartão aberto em Contas: um gasto novo já começa nele.
@@ -71,6 +72,9 @@ final class AppModel {
     }
 
     // ---------- mudanças ----------
+    /// Põe ou tira um pote do Início.
+    func pin(_ id: String, _ on: Bool) { change(on ? "Fixado no Início" : "Tirado do Início") { $0.cats[id]?.pinned = on } }
+
     /// Aplica uma mudança, grava e guarda o estado anterior para "Desfazer".
     func change(_ message: String? = nil, _ edit: (inout Budget) throws -> Void) rethrows {
         var b = budget
@@ -242,7 +246,7 @@ final class AppModel {
             for f in [Self.file, Self.draft] where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
         } catch { toast = Toast(text: "Não consegui apagar. Tente de novo.", failed: true); return }
         previous = budget; finished = nil; budget = Budget(); saveError = nil
-        logFilter = .all; showingSettings = false; section = .month; month = now
+        logFilter = .all; showingSettings = false; section = .home; month = now
         recalc()
         openGuide()
         toast = Toast(text: "Tudo apagado", canUndo: true)
@@ -253,7 +257,7 @@ final class AppModel {
         do {
             let b = try Backup.load(Data(contentsOf: Self.old))
             let current: Data? = try budget.isEmpty ? nil : backup()
-            guide = nil; guidePlan = nil; showingSettings = false; section = .month; month = now; logFilter = .all
+            guide = nil; guidePlan = nil; showingSettings = false; section = .home; month = now; logFilter = .all
             change { $0 = b }
             previous = nil; toast = Toast(text: "Orçamento recuperado")      // a volta é por Configurações
             if saveError != nil { return }
@@ -299,7 +303,7 @@ final class AppModel {
         guard let g = guide, !isDemo else { return }
         let base = guideBase
         change("Orçamento montado") { $0 = g.finish(on: base, today: today) }
-        finished = g; guide = nil; guidePlan = nil; month = now; section = .month
+        finished = g; guide = nil; guidePlan = nil; month = now; section = .home
         if saveError != nil { saveDraft(g); return }          // sem gravar o orçamento, as respostas continuam guardadas
         hasDraft = false
         try? FileManager.default.removeItem(at: Self.draft)
@@ -320,6 +324,6 @@ final class AppModel {
     #endif
 
     func begin() { change { $0 = Seed.starter() } }
-    func startDemo() { guide = nil; showingSettings = false; isDemo = true; previous = nil; budget = Seed.demo(today: today); month = now; section = .month; change { _ in } }
-    func leaveDemo() { guide = nil; showingSettings = false; toast = nil; month = now; section = .month; load() }
+    func startDemo() { guide = nil; showingSettings = false; isDemo = true; previous = nil; budget = Seed.demo(today: today); for id in ["mer", "res", "via"] { budget.cats[id]?.pinned = true }; month = now; section = .home; change { _ in } }
+    func leaveDemo() { guide = nil; showingSettings = false; toast = nil; month = now; section = .home; load() }
 }

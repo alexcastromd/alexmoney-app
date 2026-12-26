@@ -125,3 +125,9 @@ Lidas só em resumos de busca: [Credit Card Refunds and Returns](https://support
 - A devolução é uma renda ligada ao gasto (`payback`): volta para o livre e não conta como renda nova.
 - **A receber:** o que falta de cada gasto. Sobra de uma devolução, e estornos, abatem os outros gastos da mesma pessoa.
 - Um Pix recebido no valor exato devido (ou do total da pessoa), com "Pix"/"transferência" ou o nome dela no texto, já entra marcado como devolução no extrato e nos Atalhos.
+
+## Início e Plano (só no iPhone)
+
+- **Falta** (no Plano): soma do que os potes pedem no mês (metas, agendados e o que está no vermelho) mais, no mês atual, o que falta separar para as faturas. Meses passados não mostram.
+- **Próximos 7 dias e faturas** (no Início): os mesmos vencimentos dos avisos, em 7 dias, e a próxima fatura de cada cartão mesmo que venha depois.
+- **Pote fixado:** aparece no Início. Vai na cópia como `pinned`; a web não usa esse campo.

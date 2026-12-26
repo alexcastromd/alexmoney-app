@@ -376,6 +376,16 @@ public enum Engine {
         return Need(need: max(0, need, over), due: due, ask: ask, used: t.bal ? 0 : max(0, used))
     }
 
+    /// Quanto falta distribuir no mês: potes no vermelho, agendados, metas e, no mês atual, as faturas. Só no iPhone.
+    public static func lacking(_ b: Budget, _ calc: Calc, _ m: String, today: String) -> Int {
+        let now = Dates.month(today), soon = upcoming(b, m, today: today)
+        var sum = b.catList.filter { !$0.hidden }.reduce(0) { $0 + targetNeed($1, calc, m, current: now, coming: soon[$1.id] ?? 0).need }
+        if m == now {
+            for a in b.accountList where a.isCard && !a.archived { sum += cardStatus(b, calc, a.id, today: today)?.missing ?? 0 }
+        }
+        return sum
+    }
+
     // ---------- faturas ----------
     /// Fechamento ou vencimento mudou: as compras de faturas já fechadas ficam onde estavam. Devolve lançamento → fatura.
     public static func pinInvoices(_ b: Budget, _ card: Account, today: String) -> [String: String] {

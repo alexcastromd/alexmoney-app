@@ -108,8 +108,10 @@ public struct Pot: Equatable, Identifiable, Sendable {
     public var note = ""
     /// Mês em que a meta foi adiada.
     public var snooze: String?
-    public init(id: String = "", name: String, group: String = "", words: String = "", ord: Double = 0, hidden: Bool = false, target: Goal? = nil, icon: String? = nil, note: String = "", snooze: String? = nil) {
-        self.id = id; self.name = name; self.group = group; self.words = words; self.ord = ord; self.hidden = hidden; self.target = target; self.icon = icon; self.note = note; self.snooze = snooze
+    /// Aparece no Início. Só no iPhone.
+    public var pinned = false
+    public init(id: String = "", name: String, group: String = "", words: String = "", ord: Double = 0, hidden: Bool = false, target: Goal? = nil, icon: String? = nil, note: String = "", snooze: String? = nil, pinned: Bool = false) {
+        self.id = id; self.name = name; self.group = group; self.words = words; self.ord = ord; self.hidden = hidden; self.target = target; self.icon = icon; self.note = note; self.snooze = snooze; self.pinned = pinned
     }
 }
 
