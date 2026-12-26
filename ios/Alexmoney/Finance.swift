@@ -15,6 +15,7 @@ struct CentsField: View {
     var title: String
     @Binding var value: Int
     var focus: FocusState<Bool>.Binding
+    var size = 54.0
     @State private var digits = ""
 
     var body: some View {
@@ -24,12 +25,12 @@ struct CentsField: View {
                 .foregroundStyle(.clear).tint(.clear).opacity(0.02).allowsHitTesting(false)
             HStack(alignment: .center, spacing: 6) {
                 Text("R$").font(.title2.weight(.semibold)).opacity(0.8)
-                Text(num(value)).font(.system(size: 54, weight: .bold)).monospacedDigit().contentTransition(.numericText(value: Double(value)))
-                if focus.wrappedValue { Capsule().frame(width: 3, height: 44).phaseAnimator([1.0, 0.1]) { $0.opacity($1) } animation: { _ in .easeInOut(duration: 0.5) } }
+                Text(num(value)).font(.system(size: size, weight: .bold)).monospacedDigit().contentTransition(.numericText(value: Double(value)))
+                if focus.wrappedValue { Capsule().frame(width: 3, height: size * 0.82).phaseAnimator([1.0, 0.1]) { $0.opacity($1) } animation: { _ in .easeInOut(duration: 0.5) } }
             }
             .lineLimit(1).minimumScaleFactor(0.4)
         }
-        .frame(maxWidth: .infinity, minHeight: 68)
+        .frame(maxWidth: .infinity, minHeight: size + 14)
         .contentShape(.rect)
         .onTapGesture { focus.wrappedValue = true }
         .accessibilityElement(children: .ignore)
@@ -412,37 +413,6 @@ struct Flow: Layout {
             used = max(used, x + w); x += w + spacing; line = max(line, s.height)
         }
         return (points, CGSize(width: used, height: y + line))      // a largura usada: a oferecida pode ser infinita
-    }
-}
-
-/// Opções em uma linha que rola; a escolhida fica à vista.
-struct Chips: View {
-    struct Item: Identifiable { var id: String; var name: String; var color: Color? }
-    var items: [Item]
-    var selection: String?
-    var pick: (String) -> Void
-    var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) { ForEach(items) { chip($0) } }
-            }
-            .scrollIndicators(.hidden).contentMargins(.horizontal, 4, for: .scrollContent)
-            .onChange(of: selection) { _, id in if let id { withAnimation { scroll.scrollTo(id, anchor: .center) } } }
-        }
-        .heroRow()
-        .sensoryFeedback(.selection, trigger: selection)
-    }
-    private func chip(_ item: Item) -> some View {
-        let on = item.id == selection
-        return Button { pick(item.id) } label: {
-            HStack(spacing: 8) {
-                if let c = item.color { Circle().fill(c).stroke(.white.opacity(0.7), lineWidth: 1).frame(width: 12, height: 12) }
-                Text(item.name).font(.subheadline.weight(.semibold))
-            }
-            .padding(.horizontal, 16).frame(minHeight: 44)
-            .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
-        }
-        .buttonStyle(.plain).id(item.id).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
