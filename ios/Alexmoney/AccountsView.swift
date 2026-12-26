@@ -64,7 +64,7 @@ struct AccountsView: View {
             }
             Button { sheet = .newAccount(.cash) } label: {
                 VStack(spacing: 6) { Image(systemName: "plus").font(.title3.weight(.semibold)).accessibilityHidden(true); Text("Conta ou cartão").font(.subheadline.weight(.semibold)).multilineTextAlignment(.center) }
-                    .foregroundStyle(Color.brand).padding(12).frame(maxWidth: .infinity, minHeight: 100)
+                    .foregroundStyle(Color.brand).padding(12).frame(maxWidth: .infinity, minHeight: 116)
                     .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Color.soft.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
                     .contentShape(.rect(cornerRadius: 20))
             }
@@ -142,25 +142,19 @@ struct AccountView: View {
             .padding(.bottom, 24)
         }
         .background(Color.page)
-        .navigationTitle(model.accountName(id))
+        .navigationTitle("Conta")
         .navigationBarTitleDisplayMode(.inline)
-        .bandBar(CardColor.of(model.accountName(id)).1)
+        .bandBar()
         .toolbar { ToolbarItem(placement: .pinned) { Button("Editar conta", systemImage: "pencil") { sheet = .account(id) } } }
         .sheets($sheet)
         .opened(id)
     }
 
     @ViewBuilder private func content(_ a: Account) -> some View {
-        let v = Engine.accountBalance(model.budget, id), wait = v - Engine.clearedBalance(model.budget, id), colors = CardColor.of(a.name)
+        let v = Engine.accountBalance(model.budget, id), wait = v - Engine.clearedBalance(model.budget, id)
         let list = model.budget.txList.filter { $0.acc == id || $0.to == id }
-        Band(level: nil, color: colors.1, water: colors.0) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Saldo").font(.subheadline)
-                Money(value: v)
-                Text(wait != 0 ? "\(num(wait)) ainda não conferidos" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "Ainda não conferida com o banco").font(.subheadline).monospacedDigit()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
-        }
+        AccountPanel(name: a.label, note: wait != 0 ? "\(num(wait)) ainda não conferidos" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "Ainda não conferida com o banco") { Money(value: v) }
+            .accessibilityElement(children: .combine).padding(.horizontal, side).padding(.top, 16)
         HStack(spacing: 12) {
             quick("Conferir", "checkmark.circle") { sheet = .reconcile(id) }
             if a.name != BankPicker.wallet { quick("Importar", "square.and.arrow.down") { sheet = .importInto(id) } }
@@ -242,7 +236,6 @@ private struct AccountFields: View {
     }
 
     private var isCard: Bool { type == .card }
-    private var colors: (Color, Color) { CardColor.of(name) }
     /// O nome gravado diz quando é conta, para a importação não confundir com o cartão.
     private var full: String {
         let n = name.trimmingCharacters(in: .whitespaces)
@@ -288,9 +281,9 @@ private struct AccountFields: View {
                 let owed = old.flatMap { model.card($0.id) }.map { $0.owed + $0.future }
                 PlasticCard(name: name, close: close, due: due, caption: old == nil ? "Fatura aberta" : "Dívida total", value: owed ?? (open > 0 ? open : nil)).heroRow()
             } else if let old {
-                TotalPanel(title: name.isEmpty ? "Sua conta" : name, value: Engine.accountBalance(model.budget, old.id), note: "Saldo atual", color: colors.1, water: colors.0)
+                AccountPanel(name: name, caption: "Saldo atual") { Money(value: Engine.accountBalance(model.budget, old.id)) }
             } else {
-                AmountPanel(title: name.isEmpty ? "Saldo da conta" : "Saldo em \(BankPicker.short(name))", value: $balance, note: from == model.today ? (name == BankPicker.wallet ? "Quanto você tem em dinheiro agora" : "O que aparece no banco agora") : "No começo de \(dayShort(from))", color: colors.1, water: colors.0)
+                AccountAmount(name: name, caption: from == model.today ? "Quanto tem agora" : "Quanto tinha no começo de \(dayShort(from))", value: $balance)
             }
         }
         if old != nil || isCard || naming {

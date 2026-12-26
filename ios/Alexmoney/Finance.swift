@@ -185,25 +185,92 @@ extension Account {
     var label: String { isCard ? name : BankPicker.short(name) }
 }
 
-/// Uma conta em um cartãozinho na cor do banco.
+/// As iniciais do banco na cor dele. A carteira tem o próprio desenho.
+struct BankMark: View {
+    var name: String
+    var side = 46.0
+    var body: some View {
+        Group {
+            if name == BankPicker.wallet { Image(systemName: "wallet.bifold.fill") } else if name.isEmpty { Image(systemName: "building.columns.fill") } else { Text(initials) }
+        }
+        .font(.system(size: side * 0.4, weight: .bold)).foregroundStyle(.white)
+        .frame(width: side, height: side).background(CardColor.of(name).0, in: .rect(cornerRadius: side * 0.3)).accessibilityHidden(true)
+    }
+    /// "Banco do Brasil" é BB, "Nubank" é Nu.
+    private var initials: String {
+        let words = name.split(separator: " ").filter { $0.count > 2 }
+        return words.count > 1 ? words.prefix(2).map { String($0.prefix(1)) }.joined() : String(name.prefix(2))
+    }
+}
+
+/// Fundo de uma conta: claro, com água na cor do banco. O cartão de crédito é escuro e tem chip.
+struct AccountBackground: View {
+    var name: String
+    var wave = 22.0
+    var body: some View {
+        let color = CardColor.of(name).0
+        ZStack(alignment: .bottom) {
+            Color.card
+            color.opacity(0.1)
+            Wave(phase: 0, height: wave / 5, length: wave * 1.6).fill(color.opacity(0.35)).frame(height: wave)
+            Wave(phase: 2.4, height: wave / 5, length: wave * 2).fill(color).frame(height: wave * 0.6)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Uma conta em um quadradinho da tela Contas.
 struct AccountTile: View {
     var name: String
     var value: Int
     var note = ""
     var body: some View {
-        let colors = CardColor.of(name)
-        VStack(alignment: .leading, spacing: 2) {
-            Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-            if !note.isEmpty { Text(note).font(.caption).lineLimit(1).minimumScaleFactor(0.8) }
-            Spacer(minLength: 10)
-            Text(num(value)).font(.title3.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 9) { BankMark(name: name, side: 30); Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75) }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(num(value)).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(value < 0 ? Color.miss : Color.primary)
+                if !note.isEmpty { Text(note).font(.caption).foregroundStyle(Color.soft) }
+            }
+            .lineLimit(1).minimumScaleFactor(0.6)
+            Spacer(minLength: 0)
         }
-        .foregroundStyle(.white).padding(16)
-        .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
-        .background(LinearGradient(colors: [colors.0, colors.1], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 20))
-        .contentShape(.rect(cornerRadius: 20))
+        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 26)
+        .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
+        .background { AccountBackground(name: name) }
+        .clipShape(.rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))
         .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue([reais(value), note].filter { !$0.isEmpty }.joined(separator: ", "))
     }
+}
+
+/// A conta em destaque, no alto da tela dela e dos formulários. Dentro, o valor para ler ou para digitar.
+struct AccountPanel<Value: View>: View {
+    var name: String
+    var caption = ""
+    var note = ""
+    @ViewBuilder var value: Value
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 10) { BankMark(name: name, side: 38); Text(name.isEmpty ? "Sua conta" : name).font(.title3.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7) }.padding(.bottom, 8)
+            if !caption.isEmpty { Text(caption).font(.subheadline).foregroundStyle(Color.soft) }
+            value
+            if !note.isEmpty { Text(note).font(.subheadline).monospacedDigit().foregroundStyle(Color.soft).multilineTextAlignment(.center) }
+        }
+        .frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 46)
+        .background { AccountBackground(name: name, wave: 34) }
+        .clipShape(.rect(cornerRadius: 26))
+        .animation(.smooth, value: name)
+        .heroRow()
+    }
+}
+
+/// O mesmo destaque, com o valor para digitar.
+struct AccountAmount: View {
+    var name: String
+    var caption: String
+    @Binding var value: Int
+    var note = ""
+    @FocusState private var focused: Bool
+    var body: some View { AccountPanel(name: name, caption: caption, note: note) { CentsField(title: "\(caption), \(name)", value: $value, focus: $focused) } }
 }
 
 /// Os bancos em quadrados, com as iniciais na cor de cada um.
@@ -214,10 +281,7 @@ struct BankGrid: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: size.isAccessibilitySize ? 2 : 3), spacing: 12) {
             ForEach(BankPicker.shared + ["PagBank", "XP", BankPicker.wallet], id: \.self) { bank in
                 tile(bank) {
-                    Group {
-                        if bank == BankPicker.wallet { Image(systemName: "wallet.bifold.fill") } else { Text(Self.initials(bank)) }
-                    }
-                    .font(.headline.weight(.bold)).foregroundStyle(.white).frame(width: 46, height: 46).background(CardColor.of(bank).0, in: .rect(cornerRadius: 14))
+                    BankMark(name: bank)
                 } action: { pick(bank) }
             }
             tile("Outro") {
@@ -235,11 +299,6 @@ struct BankGrid: View {
             .padding(8).frame(maxWidth: .infinity, minHeight: 108).background(Color.card, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))
         }
         .buttonStyle(.plain)
-    }
-    /// "Banco do Brasil" é BB, "Nubank" é Nu.
-    static func initials(_ bank: String) -> String {
-        let words = bank.split(separator: " ").filter { $0.count > 2 }
-        return words.count > 1 ? words.prefix(2).map { String($0.prefix(1)) }.joined() : String(bank.prefix(2))
     }
 }
 

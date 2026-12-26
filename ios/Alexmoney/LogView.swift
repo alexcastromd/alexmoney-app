@@ -167,7 +167,7 @@ struct ReconcileSheet: View {
         let wait = model.budget.txList.filter { !$0.clr && $0.kind != .start && $0.kind != .adjust && ($0.acc == id || $0.to == id) && $0.date <= model.today }
         let cleared = Engine.clearedBalance(model.budget, id), seen = wait.filter { !off.contains($0.id) }
         let diff = (negative ? -bank : bank) - cleared - seen.reduce(0) { $0 + Engine.effect($1, on: id) }
-        FormSheet(title: "Conferir \(model.accountName(id))", confirm: "Concluir", dirty: typed) {
+        FormSheet(title: "Conferir com o banco", confirm: "Concluir", dirty: typed) {
             if !typed { throw Invalid("Informe o saldo que aparece no banco.") }
             model.change(diff == 0 ? "Conta conferida" : "Conta conferida, com ajuste") { b in
                 b.accounts[id]?.checked = model.today
@@ -175,8 +175,7 @@ struct ReconcileSheet: View {
                 if diff != 0 { b.put(Tx(kind: .adjust, acc: id, v: diff, date: model.today, desc: "Ajuste de conferência", clr: true)) }
             }
         } content: {
-            let colors = CardColor.of(model.accountName(id))
-            Section { AmountPanel(title: "Saldo no banco agora", value: $bank, note: "No app: \(reais(cleared)) conferidos", color: colors.1, water: colors.0) }
+            Section { AccountAmount(name: model.accountName(id), caption: "Saldo no banco agora", value: $bank, note: "No app: \(reais(cleared)) conferidos") }
             Section {
                 Toggle("Saldo negativo", isOn: $negative)
                 if !typed { Button("O saldo é zero") { typed = true } }
