@@ -44,7 +44,7 @@ struct MonthView: View {
 
     @ViewBuilder private var more: some View {
         Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
-        Button("Importar extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }
+        Button("Importar fatura ou extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }
         Button("Configurações", systemImage: "gearshape") { model.showingSettings = true }
     }
 

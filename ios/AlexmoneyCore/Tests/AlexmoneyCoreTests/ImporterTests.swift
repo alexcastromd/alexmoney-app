@@ -188,3 +188,64 @@ func usualAccount() {
     #expect(acc("tênis 600 em 6x", "a") == "c" && acc("picolé 5 no débito", "c") == "a")
     #expect(acc("picolé 5 no nubank", "a") == "c")
 }
+
+@Test("JSON de fatura: mês, total e parcela com a data da compra original")
+func jsonInvoice() {
+    // Fatura que vence em abril; o tênis foi comprado em janeiro e está na parcela 3.
+    let text = #"""
+    {"fatura":{"cartao":"nubank","vencimento":"2026-04-10","total":"R$ 178,50"},
+     "lancamentos":[{"data":"2026-01-10","valor":100,"descricao":"Tenis","parcela":"3/6"},{"data":"2026-03-05","valor":85.9,"descricao":"Padaria","cartao":"Nubank"},
+      {"data":"2026-03-06","valor":-10,"descricao":"Estorno loja"},{"data":"2026-03-12","valor":2.6,"descricao":"IOF"},{"data":"2026-03-10","valor":-900,"descricao":"Pagamento recebido"}]}
+    """#
+    let f = Importer.read(text), b = bank()
+    #expect(f.source == .invoice && f.gap == 0 && f.bad == 0 && Importer.account(b, for: f) == "nu")
+    let p = Importer.propose(b, "nu", f.rows, flip: true, today: "2026-04-01")
+    #expect(p.map(\.on) == [true, true, true, true, false] && p[2].tx.kind == .refund && p[4].blocked)
+    #expect(p[0].tx == Tx(acc: "nu", cat: "rou", v: 60_000, date: "2026-03-10", desc: "Tenis", n: 6, first: 3, inv: "2026-04"))
+    // A soma do que entra na fatura de abril é o total do papel.
+    var c = b
+    for r in p where r.on { c.put(r.tx) }
+    #expect(Engine.invoices(c, "nu", today: "2026-04-01").list.first { $0.inv == "2026-04" }?.total == 17_850)
+    // A mesma fatura de novo, a seguinte, e a compra digitada inteira no dia: nada em dobro.
+    #expect(Importer.propose(c, "nu", f.rows, flip: true).allSatisfy { !$0.on })
+    let next = Importer.read(#"{"fatura":{"cartao":"Nubank","vencimento":"10/05/2026","total":200},"lancamentos":[{"data":"10/01/2026","valor":100,"descricao":"Tenis","parcela":"4/6"}]}"#)
+    #expect(next.gap == 10_000 && !Importer.propose(c, "nu", next.rows, flip: true)[0].on)
+    var d = b
+    d.put(Tx(id: "t", acc: "nu", cat: "rou", v: 60_000, date: "2026-01-10", desc: "Tênis novo", n: 6))
+    #expect(!Importer.propose(d, "nu", f.rows, flip: true)[0].on)
+}
+
+@Test("fatura: parcela 5/12 em dezembro não vira data, e parcelamento da fatura não conta em dobro")
+func jsonInvoiceDetails() {
+    let rows = Importer.read(#"{"fatura":{"vencimento":"2026-12"},"lancamentos":[{"data":"2026-12-01","valor":50,"descricao":"Curso","parcela":"5/12"},{"data":"2026-12-01","valor":90,"descricao":"Parcelamento de fatura","parcela":"1/6"}]}"#).rows
+    let fresh = Importer.propose(bank(), "nu", rows, flip: true)
+    #expect(fresh[0].tx.n == 12 && fresh[0].tx.first == 5 && fresh[0].tx.v == 60_000 && fresh[1].on)
+    var b = bank()
+    b.put(Tx(id: "a", acc: "nu", v: 50_000, date: "2026-11-10", desc: "Mercado"))
+    let p = Importer.propose(b, "nu", rows, flip: true)
+    #expect(p.map(\.on) == [true, false] && !p[1].blocked)
+}
+
+@Test("JSON de extrato: saldos conferem e a conta é achada pelo nome do banco")
+func jsonStatement() {
+    let f = Importer.read(#"{"extrato":{"conta":"Nubank","saldo_inicial":100,"saldo_final":-20},"lancamentos":[{"data":"2026-01-10","valor":500,"descricao":"Pix recebido"},{"data":"2026-01-11","valor":-620,"descricao":"Pagamento de fatura Nubank"}]}"#)
+    #expect(f.gap == 0 && f.source == .statement && Importer.account(bank(), for: f) == "nuc")
+    let p = Importer.propose(bank(), "nuc", f.rows, flip: false)
+    #expect(p[0].tx.kind == .income && p[1].tx.kind == .transfer && p[1].tx.to == "nu")
+    #expect(Importer.account(bank(), for: Importer.read(#"{"extrato":{"conta":"Inter"},"lancamentos":[]}"#)) == nil)
+}
+
+@Test("JSON de empréstimos: cria, atualiza pelo nome e recusa o que não dá para ler")
+func jsonLoans() throws {
+    let f = Importer.read(#"{"emprestimos":[{"nome":"FIES","parcela":"350,00","faltam":48,"juros":"0,5%","dia":15},{"nome":"Carro","parcela":900},{"nome":"Casa","parcela":900,"faltam":10,"juros":40}]}"#)
+    #expect(f.rows.isEmpty && f.bad == 2 && f.loans == [LoanRow(name: "FIES", parcel: 35_000, left: 48, rate: 0.5, day: 15)])
+    var b = bank()
+    try b.importLoan(f.loans[0], today: "2026-01-15")
+    let made = b.loanList[0]
+    #expect(made.rate == 0.5 && made.day == 15 && b.cats[made.cat]?.target?.v == 35_000)
+    try b.importLoan(LoanRow(name: "fies", parcel: 36_000, left: 40), today: "2026-02-15")
+    #expect(b.loans.count == 1 && b.loanList[0].parcel == 36_000 && b.loanList[0].rate == 0.5 && Engine.loanStatus(b, b.loanList[0]).left == 40)
+    #expect(try Backup.load(Backup.encode(b, today: "2026-02-15")) == b)
+    let both = Importer.read(#"{"emprestimos":[{"nome":"FIES","parcela":1,"faltam":2}],"lancamentos":[{"data":"2026-01-10","valor":5}]}"#)
+    #expect(both.rows.count == 1 && both.loans.count == 1 && both.bad == 0)
+}
