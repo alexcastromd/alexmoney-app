@@ -86,6 +86,7 @@ func monthShort(_ m: String) -> String { "\(monthAbbr(m))/\(m.dropFirst(2).prefi
 func monthLong(_ m: String) -> String { Dates.date(m + "-01").formatted(.dateTime.month(.wide).year().locale(br)) }
 func dayShort(_ d: String) -> String { "\(Dates.day(d)) \(monthAbbr(d))" }
 func dayLong(_ d: String) -> String { Dates.date(d).formatted(.dateTime.weekday(.wide).day().month(.wide).locale(br)) }
+func dayNumeric(_ d: String) -> String { Dates.date(d).formatted(.dateTime.day(.twoDigits).month(.twoDigits).year().locale(br)) }
 func monthName(_ m: String) -> String { Dates.date(m + "-01").formatted(.dateTime.month(.wide).locale(br)) }
 
 extension String { var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }

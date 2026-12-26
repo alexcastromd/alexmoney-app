@@ -85,7 +85,7 @@ struct SettingsView: View {
             Button("Salvar cópia", systemImage: "square.and.arrow.up", action: save)
             Button("Restaurar cópia", systemImage: "arrow.counterclockwise") { restoring = true }
         } header: { Text("Seus dados") } footer: {
-            Text("A cópia serve também na versão web. Ao restaurar, os itens dela substituem os atuais; o que você criou depois continua.")
+            Text("A cópia serve também na versão web. Ao restaurar, o app fica igual à cópia, e o orçamento de agora fica guardado para recuperar.")
         }
     }
 
@@ -100,7 +100,7 @@ struct SettingsView: View {
                 .confirmationDialog("Apagar de vez o orçamento anterior?", isPresented: $discarding, titleVisibility: .visible) {
                     Button("Apagar de vez", role: .destructive) { model.discardPrevious() }
                 }
-        } header: { Text("Antes de recomeçar") } footer: { Text("É o orçamento que você tinha quando usou Apagar tudo.") }
+        } header: { Text("Orçamento guardado") } footer: { Text("É o orçamento que você tinha antes de usar Apagar tudo ou de restaurar uma cópia.") }
     }
 
     private var restart: some View {

@@ -130,16 +130,20 @@ final class AppModel {
     func backup() throws -> Data { try Backup.encode(budget, today: today) }
     func unreadableFile() -> Data? { try? Data(contentsOf: Self.file) }
 
-    /// Restaurar uma cópia também é a saída quando o arquivo está ilegível.
-    func restore(_ data: Data) throws {
-        let copy = try Backup(data)
+    /// Restaurar troca o orçamento inteiro pela cópia. O de agora fica guardado em outro arquivo, como em "Apagar tudo".
+    /// Também é a saída quando o arquivo está ilegível.
+    func restore(_ copy: Backup) throws {
         let broken = unreadable
         if broken {                                   // o arquivo que não abriu fica guardado, com outro nome
             let stamp = Int(Date.now.timeIntervalSince1970)
             try FileManager.default.moveItem(at: Self.file, to: .applicationSupportDirectory.appending(path: "alexmoney-ilegivel-\(stamp).json"))
+        } else if !budget.isEmpty {                   // sem conseguir guardar o atual, nada é trocado
+            try backup().write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])
+            hasPrevious = true
         }
         unreadable = false
-        change("Cópia restaurada") { copy.apply(to: &$0) }
+        guide = nil; guidePlan = nil; logFilter = .all; openAccount = nil
+        change("Cópia restaurada") { $0 = copy.budget() }
         if broken { previous = nil; toast = Toast(text: "Cópia restaurada") }   // não há orçamento anterior para voltar
     }
 

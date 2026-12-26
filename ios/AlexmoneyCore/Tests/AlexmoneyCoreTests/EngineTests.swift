@@ -649,3 +649,11 @@ func belowMinimumIsLate() {
     #expect(status([pay("nu", 10_000, "2026-01-05")], "2026-01-08").minPayment == 5_000)
     #expect(status([pay("nu", 15_000, "2026-01-05")], "2026-01-08").minPayment == 0)
 }
+
+@Test("restaurar monta o orçamento só com o que está na cópia")
+func backupReplaces() throws {
+    let demo = Seed.demo(today: "2026-01-20")
+    let copy = try Backup(Backup.encode(demo, today: "2026-01-20"))
+    #expect(copy.date == "2026-01-20")
+    #expect(copy.budget() == demo)
+}

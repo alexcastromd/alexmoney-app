@@ -224,17 +224,38 @@ private struct Restoring: ViewModifier {
     @Binding var isPresented: Bool
     @Binding var failed: Bool
     @State private var reason = ""
+    @State private var copy: Backup?                  // lida, esperando a confirmação
+    @State private var confirming = false
     func body(content: Content) -> some View {
         content
             .fileImporter(isPresented: $isPresented, allowedContentTypes: [.json]) { result in
                 guard case .success(let url) = result else { return }
-                do { try model.restore(readFile(url)) } catch BackupError.newer {
+                do { copy = try Backup(readFile(url)); confirming = true } catch BackupError.newer {
                     reason = "Esta cópia é de uma versão mais nova do app. Atualize antes de restaurar."; failed = true
                 } catch is BackupError {
                     reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true
                 } catch { reason = "Não consegui restaurar. Tente de novo."; failed = true }
             }
+            .alert("Substituir tudo pela cópia?", isPresented: $confirming, presenting: copy) { copy in
+                Button("Substituir tudo", role: .destructive) {
+                    do { try model.restore(copy) } catch { reason = "Não consegui restaurar. Tente de novo."; failed = true }
+                }
+                Button("Cancelar", role: .cancel) {}
+            } message: { copy in Text(summary(copy)) }
             .alert(reason, isPresented: $failed) { Button("OK") {} }
+    }
+
+    /// O que há na cópia e o que acontece com o orçamento de agora.
+    private func summary(_ copy: Backup) -> String {
+        let b = copy.budget()
+        func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+        let day = Dates.isDate(copy.date) ? " de " + dayNumeric(copy.date) : ""
+        var text = "Cópia\(day): \(count(b.accounts.count, "conta ou cartão", "contas e cartões")), \(count(b.catList.filter { !$0.hidden }.count, "pote", "potes")) e \(count(b.tx.count, "lançamento", "lançamentos"))."
+        if !model.budget.isEmpty {
+            text += "\n\nO app fica igual à cópia. O orçamento de agora fica guardado em Configurações, para recuperar se precisar."
+            if model.hasPrevious { text += " Ele toma o lugar do que já estava guardado." }
+        }
+        return text
     }
 }
 extension View {

@@ -146,6 +146,8 @@ private struct AnyKey: CodingKey {
 
 /// Uma cópia lida, ainda não aplicada.
 public struct Backup {
+    /// Dia em que a cópia foi feita; vazio se o arquivo não diz.
+    public private(set) var date = ""
     private var base = BaseDoc()
     private var months: [String: MonthDoc] = [:]
 
@@ -182,7 +184,7 @@ public struct Backup {
             for case let t? in (d.tx ?? [:]).values { try check(Dates.isDate(t.date)) }
             for case let v? in (d.assigned ?? [:]).values { _ = try amount(v) }
         }
-        base = f.docs.base; months = f.docs.months
+        date = f.date ?? ""; base = f.docs.base; months = f.docs.months
     }
 
     /// Os itens da cópia substituem os atuais; o que não está nela continua.
@@ -211,9 +213,12 @@ public struct Backup {
         return try e.encode(File(app: "alexmoney", date: today, docs: Docs(base: base, months: months)))
     }
 
-    public static func load(_ data: Data) throws -> Budget {
+    /// O orçamento só com o que está na cópia.
+    public func budget() -> Budget {
         var b = Budget()
-        try Backup(data).apply(to: &b)
+        apply(to: &b)
         return b
     }
+
+    public static func load(_ data: Data) throws -> Budget { try Backup(data).budget() }
 }
