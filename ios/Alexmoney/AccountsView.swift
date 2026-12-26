@@ -22,13 +22,11 @@ struct AccountsView: View {
     }
 
     private var money: Int { model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(model.budget, $1.id) } }
-    private var positiveMoney: Int { model.cashAccounts.reduce(0) { $0 + max(0, Engine.accountBalance(model.budget, $1.id)) } }
-    private var overdraftDebt: Int { model.cashAccounts.reduce(0) { $0 + max(0, -Engine.accountBalance(model.budget, $1.id)) } }
     private var cardDebt: Int { model.activeCards.reduce(0) { $0 + $1.owed + $1.future } }
     private var loanDebt: Int { model.budget.loanList.reduce(0) { $0 + Engine.loanStatus(model.budget, $1).balance } }
 
     private var band: some View {
-        let have = positiveMoney, debt = cardDebt + loanDebt + overdraftDebt
+        let (have, debt) = model.wealth
         return Band(level: waterLevel(have, of: have + max(0, debt))) {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) { Text("Patrimônio").font(.subheadline); Money(value: have - debt) }.accessibilityElement(children: .combine)
@@ -129,6 +127,15 @@ struct AccountsView: View {
             header("Encerradas")
             Fields { ForEach(old) { a in Button { sheet = .account(a.id) } label: { Row(title: a.label) { AccountIcon(account: a) }.cardRow() }.buttonStyle(.plain) } }
         }
+    }
+}
+
+extension AppModel {
+    /// Em contas e em dívidas, iguais em Contas e em Análise: o cheque especial é dívida.
+    var wealth: (have: Int, debt: Int) {
+        let balances = budget.accountList.filter { !$0.isCard }.map { Engine.accountBalance(budget, $0.id) }
+        let cards = activeCards.reduce(0) { $0 + $1.owed + $1.future }, loans = budget.loanList.reduce(0) { $0 + Engine.loanStatus(budget, $1).balance }
+        return (balances.reduce(0) { $0 + max(0, $1) }, cards + loans + balances.reduce(0) { $0 + max(0, -$1) })
     }
 }
 
@@ -399,9 +406,11 @@ private struct LoanFields: View {
     @State private var left: Int?
     @State private var day: Int?
     @State private var rate: Double?
+    private let start: Int?
 
     init(old: Loan?, left: Int?) {
         self.old = old
+        self.start = left
         self.name = old?.name ?? ""
         self.parcel = old?.parcel ?? 0
         self.left = left
@@ -410,7 +419,7 @@ private struct LoanFields: View {
     }
 
     var body: some View {
-        FormSheet(title: old?.name ?? "Novo empréstimo", dirty: name != (old?.name ?? "") || parcel != (old?.parcel ?? 0)) {
+        FormSheet(title: old?.name ?? "Novo empréstimo", dirty: name != (old?.name ?? "") || parcel != (old?.parcel ?? 0) || left != start || day != old?.day || rate != old?.rate) {
             try model.change("Empréstimo salvo") {
                 try $0.saveLoan(id: old?.id, name: name.trimmingCharacters(in: .whitespaces), parcel: parcel, left: left ?? 0, rate: rate ?? 0, day: min(31, max(1, day ?? 1)), today: model.today)
             }
@@ -450,7 +459,7 @@ struct TaxSheet: View {
     @Environment(AppModel.self) private var model
     @State private var pct: Double?
     var body: some View {
-        FormSheet(title: "Imposto da PJ") {
+        FormSheet(title: "Imposto da PJ", dirty: pct != nil && pct != model.budget.settings.taxPct) {
             guard let pct, (0...60).contains(pct) else { throw Invalid("Use um valor de 0 a 60.") }
             model.change("Porcentagem salva") { $0.settings.taxPct = pct }
         } content: {

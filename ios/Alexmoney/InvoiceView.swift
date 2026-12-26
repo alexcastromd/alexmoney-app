@@ -126,9 +126,10 @@ struct CheckInvoiceSheet: View {
     @Environment(AppModel.self) private var model
     var card: String
     @State private var total = 0
+    @State private var zero = false                  // o banco mostra a fatura zerada
     var body: some View {
         if let i = model.card(card)?.next {
-            FormSheet(title: "Conferir fatura", enabled: total > 0, dirty: total != 0) {
+            FormSheet(title: "Conferir fatura", enabled: total > 0 || zero, dirty: total != 0 || zero) {
                 if total == i.total { model.toast = .init(text: "A fatura bate com o banco"); return }
                 model.change("Ajuste criado") { $0.put(Tx(kind: .adjust, acc: card, v: total - i.total, date: model.today, desc: "Ajuste de conferência", inv: i.inv)) }
             } content: {
@@ -136,7 +137,13 @@ struct CheckInvoiceSheet: View {
                 Section { AmountPanel(title: "Total que aparece no banco", value: $total, note: "No app: \(reais(i.total))", color: colors.1, water: colors.0) } footer: {
                     Text("No app, a fatura que vence em \(dayShort(i.due)) soma \(reais(i.total)). Se for diferente, o melhor é achar o lançamento que falta. Ao salvar, crio um ajuste com a diferença, sem pote.")
                 }
+                if total == 0 {
+                    Section {
+                        if !zero { Button("A fatura está zerada") { hideKeyboard(); zero = true } }
+                    } footer: { if zero { Hint(i.total == 0 ? "Bate com o app." : "Diferença de \(reais(-i.total)). Ao salvar, crio um ajuste.", alert: i.total != 0) } }
+                }
             }
+            .onChange(of: total) { if total > 0 { zero = false } }
         }
     }
 }

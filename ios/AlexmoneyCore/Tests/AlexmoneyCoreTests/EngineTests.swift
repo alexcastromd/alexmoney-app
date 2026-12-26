@@ -129,6 +129,19 @@ func cardStatus() {
     #expect(t.missing == 15_000)
 }
 
+@Test("a reserva cobre uma fatura de cada vez nos outros meses")
+func coveredByMonth() {
+    let b = mk([start(500_000), buy("nu", "mer", 90_000, "2026-01-02", n: 3)], ["2026-01": ["card:nu": 45_000]])
+    let s = Engine.cardStatus(b, Engine.compute(b, until: "2026-04"), "nu", today: "2026-01-15")!
+    let months = s.list.filter { $0.total > 0 }.map(\.inv)
+    #expect(months.count == 3)
+    #expect(months.map { s.covered($0, reserve: s.set) } == [30_000, 15_000, 0])
+    let p = mk([start(500_000), buy("nu", "mer", 100_000, "2026-01-02"), pay("nu", 40_000, "2026-01-10")])
+    let t = Engine.cardStatus(p, Engine.compute(p, until: "2026-03"), "nu", today: "2026-02-15")!
+    let old = t.list.first { $0.total > 0 }!.inv
+    #expect(old < t.next.inv && t.covered(old, reserve: 0) == 40_000)
+}
+
 @Test("renda PJ e distribuição em mês futuro")
 func incomeAndFuture() {
     let m = at(mk([income(1_000_000, "2026-01-05", tax: 100_000, "imp")]), "2026-01")

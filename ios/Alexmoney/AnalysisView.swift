@@ -64,8 +64,7 @@ struct AnalysisView: View {
     }
 
     @ViewBuilder private var wealth: some View {
-        let b = model.budget, cash = b.accountList.filter { !$0.isCard }.reduce(0) { $0 + Engine.accountBalance(b, $1.id) }
-        let cards = model.activeCards.reduce(0) { $0 + $1.owed + $1.future }, debt = cards + b.loans.values.reduce(0) { $0 + Engine.loanStatus(b, $1).balance }
+        let (cash, debt) = model.wealth
         header("Patrimônio", reais(cash - debt))
         Card {
             LabeledContent("Em contas", value: num(cash)).cardRow()

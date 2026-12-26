@@ -171,6 +171,7 @@ private struct PotFormFields: View {
     @State private var addingGroup = false
     @State private var removeError: String?
     @Environment(\.dismiss) private var dismiss
+    private let startBy: String
 
     init(id: String?, initial: Pot, now: String) {
         self.id = id
@@ -178,7 +179,9 @@ private struct PotFormFields: View {
         self.p = initial
         self.kind = initial.target?.t
         self.value = initial.target?.v ?? 0
-        self.by = initial.target?.by ?? Dates.add(now, 6)
+        let by = initial.target?.by ?? Dates.add(now, 6)
+        self.startBy = by
+        self.by = by
         self.yearly = initial.target?.rep != nil
         self.refill = initial.target?.bal ?? false
         self.capped = initial.target?.cap != nil
@@ -186,7 +189,7 @@ private struct PotFormFields: View {
     }
 
     var body: some View {
-        FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0) || refill != (initial.target?.bal ?? false), action: save) {
+        FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0) || refill != (initial.target?.bal ?? false) || (kind == .by && (by != startBy || yearly != (initial.target?.rep != nil))) || (addingGroup && !newGroup.isEmpty), action: save) {
             let look = PotIcon.find(PotIcon.key(id ?? "", p)), env = id.map { model.envelope($0) } ?? Envelope()
             let full = max(kind == nil ? 0 : kind == .month && capped ? cap : value, env.carry + env.assigned + env.inflow)
             let level = full > 0 ? max(0, Double(env.avail) / Double(full)) : 0

@@ -98,6 +98,14 @@ public struct CardStatus: Identifiable, Sendable {
     public var unpaid: Int { rolled - revolving }
     /// Quanto ainda falta pagar para chegar ao mínimo sugerido da próxima fatura; zero se já chegou.
     public var minPayment: Int
+
+    /// Quanto da fatura do mês `inv` já está pago ou tem dinheiro separado. A reserva cobre uma fatura de cada vez, da mais antiga
+    /// para a mais nova: o mesmo dinheiro não aparece em dois meses. `reserve`: o separado até aquele mês.
+    public func covered(_ inv: String, reserve: Int) -> Int {
+        guard let i = list.first(where: { $0.inv == inv }) else { return 0 }
+        let before = list.reduce(0) { $0 + ($1.inv < inv ? $1.open : 0) }
+        return i.paid + min(i.open, max(0, reserve - before))
+    }
 }
 
 /// Um pote de onde dá para tirar dinheiro. `locked`: já tem compromisso.

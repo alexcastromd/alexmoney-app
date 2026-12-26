@@ -167,7 +167,9 @@ struct MonthView: View {
         else if let open = inv?.open, open > 0 { note = "Em aberto: \(num(open))" }
         else { note = "Paga" }
         let due = dayShort(late ?? (current ? c.next.due : inv?.due ?? Engine.dueDate(c.card, m)))
-        return .init(name: c.card.name, due: late == nil ? due : "venceu \(due)", spoken: late == nil ? "Vence \(due)" : "Venceu \(due)", late: late != nil, total: owe, note: note, level: owe > 0 ? Double(set) / Double(owe) : 1)
+        // Fora do mês atual a água é só o que está pago ou separado para aquela fatura.
+        let covered = current ? set : c.covered(m, reserve: set)
+        return .init(name: c.card.name, due: late == nil ? due : "venceu \(due)", spoken: late == nil ? "Vence \(due)" : "Venceu \(due)", late: late != nil, total: owe, note: note, level: owe > 0 ? Double(covered) / Double(owe) : 1)
     }
 
     // ---------- potes ----------
