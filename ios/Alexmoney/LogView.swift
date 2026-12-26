@@ -5,22 +5,31 @@ struct LogView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var sheet: Sheet?
+    /// Mês escolhido no topo; sem escolha, o atual.
+    @State private var picked: String?
+
+    private var month: String { picked ?? model.now }
 
     var body: some View {
         @Bindable var model = model
-        let days = Dictionary(grouping: rows, by: \.date).sorted { $0.key > $1.key }
+        let all = rows
+        let shown = overview ? all.filter { $0.date.hasPrefix(month) } : all
+        let days = Dictionary(grouping: shown, by: \.date).sorted { $0.key > $1.key }
         NavigationStack {
-            List { content(days) }
+            List { content(days, empty: all.isEmpty) }
             .listStyle(.plain).environment(\.defaultMinListRowHeight, 0).contentMargins(.top, 0, for: .scrollContent).contentMargins(.bottom, 24, for: .scrollContent)
             .scrollContentBackground(.hidden)
             // Ao puxar a tela para baixo, aparece a cor da faixa. As linhas têm fundo próprio.
-            .background { VStack(spacing: 0) { if overview && !days.isEmpty { Color.band.frame(height: 200) }; Color.page }.ignoresSafeArea() }
-            .overlay { if days.isEmpty { if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) } } }
+            .background { VStack(spacing: 0) { if overview && !all.isEmpty { Color.band.frame(height: 200) }; Color.page }.ignoresSafeArea() }
+            .overlay { if all.isEmpty { if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) } } }
             .searchable(text: $query, prompt: "Nome, pote ou valor")
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
             .toolbar {
+                if overview && month != model.now {
+                    ToolbarItem(placement: .topBarLeading) { Button("Hoje") { withAnimation { picked = nil } } }
+                }
                 ToolbarItem(placement: .pinned) {
                     Menu("Filtrar", systemImage: model.logFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
                         Picker("Mostrar", selection: $model.logFilter) {
@@ -37,10 +46,14 @@ struct LogView: View {
         .sheets($sheet)
     }
 
-    @ViewBuilder private func content(_ days: [(key: String, value: [Tx])]) -> some View {
+    @ViewBuilder private func content(_ days: [(key: String, value: [Tx])], empty: Bool) -> some View {
         if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
-        if overview && !days.isEmpty { summary }
-        if overview && !model.budget.recs.isEmpty { scheduled }
+        if overview && !empty { summary }
+        // Agendados são o que ainda vem: ficam no mês atual.
+        if overview && month == model.now && !model.budget.recs.isEmpty { scheduled }
+        if overview && !empty && days.isEmpty {
+            Text("Nenhum lançamento em \(monthName(month))").foregroundStyle(Color.soft).frame(maxWidth: .infinity).padding(.top, 32).listPiece()
+        }
         ForEach(days, id: \.key) { day, txs in
             let sum = total(txs)
             SmallTitle(title: dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))"), total: sum == 0 ? "" : (sum > 0 ? "+" : "") + num(sum)).listPiece()
@@ -51,17 +64,23 @@ struct LogView: View {
     /// Lista inteira, sem filtro nem busca.
     private var overview: Bool { model.logFilter == .all && query.isEmpty }
 
-    /// O mês em uma olhada: o que entrou e o que saiu. A água é o que ainda não saiu.
-    @ViewBuilder private var summary: some View {
-        if let f = Engine.report(model.calc, [model.now]).flow.first {
-            Band(level: f.income > 0 ? waterLevel(f.income - f.out, of: f.income) : nil) {
+    /// Escolher o mês e, nele, o que entrou e o que saiu. A água é o que ainda não saiu.
+    private var summary: some View {
+        let first = model.budget.txList.first.map { Dates.month($0.date) }
+        let from = min(first ?? model.now, Dates.add(model.now, -3), month), to = max(Dates.add(model.now, 11), month)
+        let flow = Engine.report(model.calc, (0...max(0, Dates.diff(from, to))).map { Dates.add(from, $0) }).flow
+        let spent = Dictionary(uniqueKeysWithValues: flow.map { ($0.month, max(0, $0.out)) })
+        let f = flow.first { $0.month == month }, income = f?.income ?? 0, out = f?.out ?? 0
+        return Band(level: income > 0 ? waterLevel(income - out, of: income) : nil) {
+            VStack(alignment: .leading, spacing: 10) {
+                MonthStrip(selection: month, lists: [], spent: spent, first: first) { m in withAnimation { picked = m == model.now ? nil : m } }
                 HStack(alignment: .top, spacing: 16) {
-                    stat("Entrou", f.income, "arrow.down.left")
-                    stat("Saiu", f.out, "arrow.up.right")
+                    stat("Entrou", income, "arrow.down.left")
+                    stat("Saiu", out, "arrow.up.right")
                 }
             }
-            .listPiece()
         }
+        .listPiece()
     }
     /// Transferências e saldos iniciais não contam no total do dia.
     private func total(_ txs: [Tx]) -> Int {
@@ -85,7 +104,7 @@ struct LogView: View {
     private var title: String {
         switch model.logFilter {
         // Com o resumo na tela, o título diz de que mês ele é.
-        case .all: query.isEmpty && !model.budget.txList.isEmpty ? monthLong(model.now).capitalizedFirst : "Movimentos"
+        case .all: query.isEmpty && !model.budget.txList.isEmpty ? monthLong(month).capitalizedFirst : "Movimentos"
         case .noPot: "Sem pote"
         case .account(let id): model.accountName(id)
         }

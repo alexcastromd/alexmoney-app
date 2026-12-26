@@ -283,16 +283,20 @@ extension View {
     }
 }
 
-/// Linha dos meses: o peso das faturas de cada mês, e também a navegação.
+/// Linha dos meses: o peso das faturas (ou dos gastos) de cada mês, e também a navegação.
 struct MonthStrip: View {
     @Environment(AppModel.self) private var model
     var selection: String
     var lists: [[Invoice]]
+    /// Sem faturas: os gastos de cada mês, para a tela de Movimentos.
+    var spent: [String: Int]? = nil
+    /// Mês mais antigo que a linha alcança, quando há histórico antes dos três de sempre.
+    var first: String? = nil
     var pick: (String) -> Void
 
     var body: some View {
-        let sums = lists.joined().reduce(into: [String: Int]()) { $0[$1.inv, default: 0] += max(0, $1.total) }
-        let from = min(Dates.add(model.now, -3), selection), to = max(Dates.add(model.now, 11), selection)
+        let sums = spent ?? lists.joined().reduce(into: [String: Int]()) { $0[$1.inv, default: 0] += max(0, $1.total) }
+        let from = min(Dates.add(model.now, -3), selection, first ?? selection), to = max(Dates.add(model.now, 11), selection)
         let months = (0...max(0, Dates.diff(from, to))).map { Dates.add(from, $0) }, top = max(1, months.compactMap { sums[$0] }.max() ?? 1)
         ScrollViewReader { scroll in
             ScrollView(.horizontal) {
@@ -310,7 +314,7 @@ struct MonthStrip: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain).id(m)
-                        .accessibilityLabel("\(monthLong(m)), faturas de \(reais(v))")
+                        .accessibilityLabel("\(monthLong(m)), \(spent == nil ? "faturas" : "gastos") de \(reais(v))")
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
