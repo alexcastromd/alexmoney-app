@@ -70,7 +70,7 @@ extension AppModel {
 }
 
 // ---------- textos ----------
-private let br = Locale(identifier: "pt_BR")
+let br = Locale(identifier: "pt_BR")
 
 /// R$ 1.234,56
 func reais(_ v: Int) -> String { (Decimal(v) / 100).formatted(.currency(code: "BRL").locale(br)) }
