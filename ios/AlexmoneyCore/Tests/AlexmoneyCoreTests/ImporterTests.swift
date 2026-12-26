@@ -235,17 +235,84 @@ func jsonStatement() {
     #expect(Importer.account(bank(), for: Importer.read(#"{"extrato":{"conta":"Inter"},"lancamentos":[]}"#)) == nil)
 }
 
+private func apply(_ b: inout Budget, _ f: ImportFile, today: String) throws { for i in f.items { try b.apply(i, today: today) } }
+
 @Test("JSON de empréstimos: cria, atualiza pelo nome e recusa o que não dá para ler")
 func jsonLoans() throws {
     let f = Importer.read(#"{"emprestimos":[{"nome":"FIES","parcela":"350,00","faltam":48,"juros":"0,5%","dia":15},{"nome":"Carro","parcela":900},{"nome":"Casa","parcela":900,"faltam":10,"juros":40}]}"#)
-    #expect(f.rows.isEmpty && f.bad == 2 && f.loans == [LoanRow(name: "FIES", parcel: 35_000, left: 48, rate: 0.5, day: 15)])
+    #expect(f.rows.isEmpty && f.bad == 2 && f.items.map(\.what) == [.loan(LoanRow(name: "FIES", parcel: 35_000, left: 48, rate: 0.5, day: 15))])
     var b = bank()
-    try b.importLoan(f.loans[0], today: "2026-01-15")
+    try apply(&b, f, today: "2026-01-15")
     let made = b.loanList[0]
-    #expect(made.rate == 0.5 && made.day == 15 && b.cats[made.cat]?.target?.v == 35_000)
-    try b.importLoan(LoanRow(name: "fies", parcel: 36_000, left: 40), today: "2026-02-15")
+    #expect(made.rate == 0.5 && made.day == 15 && b.cats[made.cat]?.target?.v == 35_000 && b.has(f.items[0]))
+    try b.apply(ImportItem(what: .loan(LoanRow(name: "fies", parcel: 36_000, left: 40))), today: "2026-02-15")
     #expect(b.loans.count == 1 && b.loanList[0].parcel == 36_000 && b.loanList[0].rate == 0.5 && Engine.loanStatus(b, b.loanList[0]).left == 40)
-    #expect(try Backup.load(Backup.encode(b, today: "2026-02-15")) == b)
     let both = Importer.read(#"{"emprestimos":[{"nome":"FIES","parcela":1,"faltam":2}],"lancamentos":[{"data":"2026-01-10","valor":5}]}"#)
-    #expect(both.rows.count == 1 && both.loans.count == 1 && both.bad == 0)
+    #expect(both.rows.count == 1 && both.items.count == 1 && both.bad == 0)
+}
+
+@Test("JSON para montar o app: contas, cartões, potes, metas e lançamentos que citam os novos")
+func jsonSetup() throws {
+    let f = Importer.read(#"""
+    {"contas":[{"nome":"Inter","saldo":-150.5,"data":"2026-01-10"},{"nome":"Carteira","saldo":80}],
+     "cartoes":[{"nome":"Inter","fechamento":3,"vencimento":10,"fatura_fechada":500,"fatura_aberta":"1.200,00"},{"nome":"Ruim","fechamento":5,"vencimento":5}],
+     "potes":[{"nome":"Mercado","grupo":"Dia a dia","palavras":"Feira, padaria","meta":{"tipo":"completar","valor":900},"guardado":300},
+              {"nome":"IPVA","grupo":"dia a dia","meta":{"tipo":"data","valor":2400,"ate":"2026-12","repete":"ano"}},{"nome":"Reserva","meta":{"tipo":"mensal","valor":300,"total":10000}}],
+     "lancamentos":[{"data":"2026-01-12","valor":50,"tipo":"gasto","descricao":"Feira livre","conta":"Inter conta"}]}
+    """#)
+    #expect(f.bad == 1 && f.items.count == 6 && f.items.allSatisfy(\.first))
+    var b = Budget()
+    try apply(&b, f, today: "2026-01-15")
+    let cash = b.accountList[0], card = b.accountList[2], mer = b.pot(named: "mercado")!
+    #expect(b.accountList.map(\.name) == ["Inter conta", "Carteira", "Inter"] && card.isCard && card.close == 3)
+    #expect(Engine.accountBalance(b, cash.id) == -15_050)
+    #expect(Engine.cardStatus(b, Engine.compute(b, until: "2026-01"), card.id, today: "2026-01-15")?.owed == 170_000)
+    #expect(mer.words == "feira,padaria" && mer.target == Goal(t: .refill, v: 90_000, since: "2026-01") && b.assigned["2026-01"]?[mer.id] == 30_000)
+    #expect(b.groups == ["Dia a dia", "Geral"] && b.pot(named: "IPVA")?.target?.rep == 12 && b.pot(named: "Reserva")?.target?.cap == 1_000_000)
+    let p = Importer.propose(b, card.id, f.rows, flip: false, today: "2026-01-15")[0]
+    #expect(p.on && p.tx.acc == cash.id && p.tx.cat == mer.id)
+    // De novo: a conta não muda de saldo, o cartão e o pote são atualizados e nada duplica.
+    let n = (b.accounts.count, b.cats.count, b.tx.count)
+    #expect(throws: Invalid.self) { try b.apply(f.items[0], today: "2026-01-15") }
+    for i in f.items.dropFirst(2) { #expect(b.has(i)); try b.apply(i, today: "2026-01-15") }
+    #expect((b.accounts.count, b.cats.count, b.tx.count) == n && b.assigned["2026-01"]?[mer.id] == 30_000)
+    #expect(try Backup.load(Backup.encode(b, today: "2026-01-15")) == b)
+}
+
+@Test("JSON de agendados: repetição, data que passou, dia 31, PJ e conta que falta")
+func jsonSchedules() throws {
+    let f = Importer.read(#"""
+    {"agendados":[{"descricao":"Aluguel","valor":1800,"conta":"Nubank","tipo":"gasto","pote":"Mercado","repete":"mes","proxima":"2025-10-31"},
+      {"descricao":"Boleto","valor":90,"conta":"Banco do Brasil","proxima":"2026-02-05"},{"descricao":"Plantão","valor":1000,"tipo":"renda","conta":"Nubank","pj":true,"repete":"mes","proxima":"2026-02-10"},
+      {"descricao":"Vencido","valor":90,"conta":"Banco do Brasil","proxima":"2026-01-05"},{"descricao":"X","valor":1,"conta":"Inter","proxima":"2026-02-05"},{"descricao":"Y","valor":1,"repete":"quinzena","proxima":"2026-02-05"}]}
+    """#)
+    #expect(f.bad == 1 && f.items.count == 5)
+    var b = bank()
+    b.settings = Settings(taxCat: "mer", taxPct: 15)
+    for i in f.items.prefix(3) { try b.apply(i, today: "2026-02-01") }
+    for i in f.items.suffix(2) { #expect(throws: Invalid.self) { try b.apply(i, today: "2026-02-01") } }
+    func rec(_ d: String) -> Recurring { b.recList.first { $0.tx.desc == d }! }
+    #expect(rec("Aluguel").next == "2026-02-28" && rec("Aluguel").day == 31 && rec("Aluguel").tx.acc == "nu" && rec("Aluguel").tx.cat == "mer")
+    #expect(rec("Boleto").freq == .once && rec("Plantão").tx.acc == "nuc" && rec("Plantão").tx.tax == 15_000 && rec("Plantão").tx.taxCat == "mer")
+    try b.apply(f.items[0], today: "2026-02-01")
+    #expect(b.recs.count == 3 && b.tx.isEmpty)
+    #expect(try Backup.load(Backup.encode(b, today: "2026-02-01")) == b)
+    Engine.postDue(&b, today: "2026-03-31")
+    #expect(b.tx.values.filter { $0.desc == "Aluguel" }.map(\.date).sorted() == ["2026-02-28", "2026-03-31"])
+}
+
+@Test("JSON: compra dividida, renda da PJ e observação")
+func jsonDetails() {
+    let f = Importer.read(#"""
+    [{"data":"2026-01-10","valor":100,"tipo":"gasto","conta":"Nubank","descricao":"Atacado","observacao":"garantia até 2028","dividir":[{"pote":"Mercado","valor":70},{"pote":"roupas","valor":30}]},
+     {"data":"2026-01-10","valor":100,"tipo":"gasto","dividir":[{"pote":"Mercado","valor":70}]},
+     {"data":"2026-01-10","valor":50,"tipo":"gasto","conta":"Nubank","parcela":"2/4","dividir":[{"pote":"Mercado","valor":20},{"pote":"Outro","valor":30}]},
+     {"data":"2026-01-10","valor":1000,"tipo":"renda","pj":true},{"data":"2026-01-10","valor":1000,"tipo":"renda","pj":"sim","imposto":60}]
+    """#)
+    var b = bank()
+    b.settings = Settings(taxCat: "mer", taxPct: 15)
+    let p = Importer.propose(b, "bb", f.rows, flip: false)
+    #expect(f.bad == 1 && p[0].tx.split == [SplitPart(cat: "mer", v: 7_000), SplitPart(cat: "rou", v: 3_000)] && p[0].tx.note == "garantia até 2028")
+    #expect(p[1].tx.v == 20_000 && p[1].tx.split == [SplitPart(cat: "mer", v: 8_000), SplitPart(cat: nil, v: 12_000)] && p[1].tx.lacksPot)
+    #expect(p[2].tx.tax == 15_000 && p[2].tx.taxCat == "mer" && p[3].tx.tax == 6_000)
 }

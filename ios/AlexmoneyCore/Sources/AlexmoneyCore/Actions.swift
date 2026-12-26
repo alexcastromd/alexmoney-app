@@ -84,13 +84,6 @@ extension Budget {
         if !groups.contains(c.group) { groups.append(c.group) }
     }
 
-    /// O empréstimo de mesmo nome, se já existe: importar atualiza em vez de criar outro.
-    public func loan(named name: String) -> Loan? { loanList.first { Importer.plain($0.name) == Importer.plain(name) } }
-    public mutating func importLoan(_ r: LoanRow, today: String) throws {
-        let old = loan(named: r.name)
-        try saveLoan(id: old?.id, name: old?.name ?? r.name, parcel: r.parcel, left: r.left, rate: r.rate ?? old?.rate ?? 0, day: r.day ?? old?.day ?? 1, today: today)
-    }
-
     public mutating func removeLoan(_ id: String) {
         guard let l = loans.removeValue(forKey: id) else { return }
         cats[l.cat]?.target = nil

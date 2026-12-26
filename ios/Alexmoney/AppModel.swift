@@ -21,6 +21,9 @@ final class AppModel {
     /// Há um orçamento guardado antes de "Apagar tudo".
     private(set) var hasPrevious = false
     var toast: Toast?
+    /// Arquivo que chegou de fora e espera a vez de abrir.
+    struct Arrival: Identifiable { let id = UUID(); var text: String; var copy: Backup? }
+    var arrival: Arrival?
     var section = Section.month
     var showingSettings = false
     var logFilter = LogFilter.all
@@ -158,6 +161,17 @@ final class AppModel {
         guide = nil; guidePlan = nil; logFilter = .all; openAccount = nil
         change("Cópia restaurada") { $0 = copy.budget() }
         if broken { previous = nil; toast = Toast(text: "Cópia restaurada") }   // não há orçamento anterior para voltar
+    }
+
+    /// Uma cópia ou um arquivo para importar, vindo do botão Compartilhar.
+    func receive(_ data: Data) {
+        if isDemo { leaveDemo() }
+        do { arrival = Arrival(text: "", copy: try Backup(data)) } catch BackupError.newer {
+            toast = Toast(text: "Esta cópia é de uma versão mais nova do app", failed: true)
+        } catch {
+            if unreadable { toast = Toast(text: "Antes, restaure uma cópia para recuperar seus dados", failed: true) }
+            else { arrival = Arrival(text: Importer.decode(data)) }
+        }
     }
 
     /// Tira os dados do app e abre o guia. O orçamento fica em outro arquivo, para a pessoa poder recuperar depois.

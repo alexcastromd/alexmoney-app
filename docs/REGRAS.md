@@ -85,6 +85,7 @@ Cada cartão tem um pote de pagamento.
 
 - **Importar, transferências:** Pix, TED ou transferência de mesmo valor em duas contas suas, com até 3 dias de diferença, vira uma transferência só.
 - **Importar fatura em JSON (só no iPhone):** a parcela com a data da compra original anda para o mês dela, e a soma é conferida com o total. "Parcelamento de fatura" vem desmarcado se o cartão já tem lançamentos, para a dívida não contar em dobro.
+- **Importar contas, potes e agendados (só no iPhone):** o que tem o mesmo nome é atualizado, não duplicado; saldo de conta e dinheiro guardado de pote existente não mudam. Agendado com data que passou começa na próxima vez, sem lançar as antigas.
 - **Lançar por texto:** o nome do lugar fica como foi escrito. Valor digitado à mão não é trocado pela frase.
 
 ### Começar no meio do mês

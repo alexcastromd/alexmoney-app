@@ -1,0 +1,232 @@
+// O que o JSON traz além de lançamentos: contas, cartões, potes, empréstimos e agendados. O formato está em docs/IMPORTAR.md.
+import Foundation
+
+public struct AccountRow: Equatable, Sendable {
+    public var key = Budget.newId()
+    public var name: String, type: AccountType
+    public var close = 1, due = 1
+    /// Conta: saldo e o dia dele (sem dia, hoje). Cartão: o que já se deve na fatura fechada e na aberta.
+    public var balance = 0
+    public var date: String?
+    public var closed = 0, open = 0
+}
+
+public struct PotRow: Equatable, Sendable {
+    public var key = Budget.newId()
+    public var name: String
+    public var group: String?
+    public var words: [String] = []
+    public var goal: Goal?
+    /// Dinheiro que já está separado para este pote. Só vale para pote novo.
+    public var saved = 0
+}
+
+/// Um empréstimo no arquivo. Sem juros ou dia, ficam os que o app já tem.
+public struct LoanRow: Equatable, Sendable {
+    public var name: String, parcel: Int, left: Int
+    public var rate: Double?
+    public var day: Int?
+}
+
+public struct ScheduleRow: Equatable, Sendable {
+    public var key = Budget.newId()
+    public var kind = TxKind.expense
+    public var v: Int, desc: String
+    public var acc: String?, to: String?, cat: String?
+    public var n = 1, note = "", pj = false
+    public var freq = Frequency.once
+    public var next: String
+}
+
+public struct ImportItem: Equatable, Identifiable, Sendable {
+    public enum What: Equatable, Sendable { case account(AccountRow), pot(PotRow), loan(LoanRow), schedule(ScheduleRow) }
+    public var id = 0
+    public var what: What
+    public var on = true
+    /// Contas e potes entram antes dos lançamentos, que podem citar os dois.
+    public var first: Bool { switch what { case .account, .pot: true; case .loan, .schedule: false } }
+}
+
+extension Importer {
+    /// As listas que não são de lançamentos, na ordem em que entram.
+    private static let readers: [(keys: [String], read: (JSONValue) -> ImportItem.What?)] = [
+        (["contas"], { jsonAccount($0, .cash).map { .account($0) } }), (["cartoes"], { jsonAccount($0, .card).map { .account($0) } }),
+        (["potes"], { jsonPot($0).map { .pot($0) } }), (["emprestimos", "emprestimo"], { jsonLoan($0).map { .loan($0) } }), (["agendados"], { jsonSchedule($0).map { .schedule($0) } }),
+    ]
+    static let itemKeys = Set(readers.flatMap(\.keys))
+
+    static func items(_ o: Fields) -> (items: [ImportItem], bad: Int) {
+        var out: [ImportItem] = [], bad = 0
+        for r in readers {
+            for k in r.keys {
+                var list: [JSONValue] = []
+                if case .list(let l)? = o.all[k] { list = l } else if case .object? = o.all[k] { list = [o.all[k]!] }
+                for x in list { if let w = r.read(x) { out.append(ImportItem(id: out.count, what: w)) } else { bad += 1 } }
+            }
+        }
+        return (out, bad)
+    }
+
+    /// O nome da conta diz que é conta, para não se confundir com o cartão do mesmo banco.
+    public static func cashName(_ bank: String) -> String {
+        let q = plain(bank)
+        return ["carteira", "dinheiro", "poupanca", "cofre", "conta"].contains { q.contains($0) } ? bank : "\(bank) conta"
+    }
+
+    private static func dayOf(_ s: String?) -> Int? { s.flatMap { Int($0) }.flatMap { (1...31).contains($0) ? $0 : nil } }
+
+    private static func jsonAccount(_ item: JSONValue, _ type: AccountType) -> AccountRow? {
+        guard let o = Fields(item), let name = o.text("nome") else { return nil }
+        if type == .cash {
+            var r = AccountRow(name: cashName(name), type: .cash)
+            if o.text("saldo") != nil { guard let v = o.cents("saldo") else { return nil }; r.balance = v }
+            if let d = o.text("data") { guard let d = toDate(d) else { return nil }; r.date = d }
+            return r
+        }
+        guard let close = dayOf(o.text("fechamento")), let due = dayOf(o.text("vencimento")), close != due else { return nil }
+        var r = AccountRow(name: name, type: .card, close: close, due: due)
+        r.closed = max(0, o.cents("fatura fechada") ?? 0); r.open = max(0, o.cents("fatura aberta") ?? 0)
+        return r
+    }
+
+    private static let goals: [String: GoalKind] = ["mensal": .month, "completar": .refill, "data": .by]
+    private static func jsonPot(_ item: JSONValue) -> PotRow? {
+        guard let o = Fields(item), let name = o.text("nome") else { return nil }
+        var r = PotRow(name: name, group: o.text("grupo"))
+        r.words = (o.text("palavras") ?? "").split(separator: ",").map { plain(String($0)) }.filter { !$0.isEmpty }
+        r.saved = max(0, o.cents("guardado") ?? 0)
+        if let m = Fields(o.all["meta"]) {
+            guard let t = m.text("tipo").flatMap({ goals[plain($0)] }), let v = m.cents("valor"), v > 0 else { return nil }
+            var g = Goal(t: t, v: v)
+            if t == .by {
+                guard let by = m.text("ate").flatMap({ Dates.isMonth($0) ? $0 : toDate($0).map(Dates.month) }) else { return nil }
+                g.by = by; g.rep = m.text("repete").map(plain) == "ano" ? 12 : nil
+            }
+            if t == .month, let cap = m.cents("total"), cap > 0 { g.cap = cap }
+            r.goal = g
+        }
+        return r
+    }
+
+    private static func jsonLoan(_ item: JSONValue) -> LoanRow? {
+        guard let o = Fields(item), let name = o.text("nome", "name"), let parcel = o.cents("parcela", "valor da parcela"), parcel > 0,
+              let left = o.text("faltam", "parcelas restantes").flatMap({ Int($0) }), (1...1200).contains(left) else { return nil }
+        var row = LoanRow(name: name, parcel: parcel, left: left)
+        if let s = o.text("juros", "juros ao mes") {
+            guard let r = Double(s.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)), r >= 0, r <= 30 else { return nil }
+            row.rate = r
+        }
+        if let s = o.text("dia") {
+            guard let d = dayOf(s) else { return nil }
+            row.day = d
+        }
+        return row
+    }
+
+    private static let repeats: [String: Frequency] = ["nao": .once, "semana": .week, "mes": .month, "ano": .year]
+    private static func jsonSchedule(_ item: JSONValue) -> ScheduleRow? {
+        guard let o = Fields(item), let next = toDate(o.text("proxima", "data")), let v = o.cents("valor"), v != 0 else { return nil }
+        var r = ScheduleRow(v: abs(v), desc: o.text("descricao", "nome") ?? "", next: next)
+        if let s = o.text("tipo") { guard let k = kinds[plain(s)], k != .refund else { return nil }; r.kind = k }
+        if let s = o.text("repete") { guard let f = repeats[plain(s)] else { return nil }; r.freq = f }
+        if let s = o.text("parcelas") { guard let n = Int(s), (1...48).contains(n), n == 1 || r.freq == .once else { return nil }; r.n = n }
+        r.acc = o.text("conta", "cartao"); r.to = o.text("para"); r.cat = o.text("pote")
+        r.note = o.text("observacao") ?? ""; r.pj = o.flag("pj")
+        return r
+    }
+}
+
+extension Budget {
+    private func same(_ a: String, _ b: String) -> Bool { Importer.plain(a) == Importer.plain(b) }
+    public func pot(named name: String) -> Pot? { catList.first { same($0.name, name) && !$0.hidden } ?? catList.first { same($0.name, name) } }
+    /// O empréstimo de mesmo nome, se já existe: importar atualiza em vez de criar outro.
+    public func loan(named name: String) -> Loan? { loanList.first { same($0.name, name) } }
+    /// `cash`: renda e transferência saem de conta. "Nubank" acha "Nubank conta" se o outro for cartão.
+    func account(named name: String, cash: Bool) -> Account? {
+        let open = accountList.filter { !$0.archived && (!cash || !$0.isCard) }
+        return open.first { same($0.name, name) } ?? open.first { same($0.name, Importer.cashName(name)) }
+    }
+    private func recurring(like r: ScheduleRow) -> Recurring? { r.desc.isEmpty ? nil : recList.first { $0.tx.kind == r.kind && $0.freq == r.freq && same($0.tx.desc, r.desc) } }
+    /// O imposto que a renda da PJ separa, pela porcentagem de Configurações.
+    func companyTax(_ v: Int) -> Int { settings.taxCat == nil ? 0 : min(v, max(0, Int((Double(v) * settings.taxPct / 100).rounded()))) }
+
+    /// Já existe um item com esse nome: importar muda o que está lá.
+    public func has(_ item: ImportItem) -> Bool {
+        switch item.what {
+        case .account(let r): accounts.values.contains { $0.type == r.type && same($0.name, r.name) }
+        case .pot(let r): pot(named: r.name) != nil
+        case .loan(let r): loan(named: r.name) != nil
+        case .schedule(let r): recurring(like: r) != nil
+        }
+    }
+
+    /// `usual`: conta escolhida na tela, para o agendado que não diz a dele.
+    public mutating func apply(_ item: ImportItem, usual: String? = nil, today: String) throws {
+        switch item.what {
+        case .account(let r): try add(r, today: today)
+        case .pot(let r): try add(r, today: today)
+        case .loan(let r):
+            let old = loan(named: r.name)
+            try saveLoan(id: old?.id, name: old?.name ?? r.name, parcel: r.parcel, left: r.left, rate: r.rate ?? old?.rate ?? 0, day: r.day ?? old?.day ?? 1, today: today)
+        case .schedule(let r): try add(r, usual: usual, today: today)
+        }
+    }
+
+    private mutating func add(_ r: AccountRow, today: String) throws {
+        if var a = accounts.values.first(where: { $0.type == r.type && same($0.name, r.name) }) {
+            if !a.isCard { throw Invalid("Já existe; o saldo dela não muda.") }
+            a.close = r.close; a.due = r.due
+            return saveAccount(a, today: today)
+        }
+        if accounts.values.contains(where: { same($0.name, r.name) }) { throw Invalid("Já existe uma conta com esse nome.") }
+        let from = r.date ?? today
+        if from > today { throw Invalid("O saldo tem uma data que ainda não chegou.") }
+        let a = Account(id: r.key, name: r.name, type: r.type, close: r.close, due: r.due, ord: (accountList.last?.ord ?? -1) + 1)
+        accounts[a.id] = a
+        if !a.isCard { put(Tx(id: a.id + "s", kind: .start, acc: a.id, v: r.balance, date: from, desc: "Saldo inicial")); return }
+        let inv = Engine.invoiceOf(a, today)
+        if r.closed > 0 { put(Tx(id: a.id + "p", kind: .start, acc: a.id, v: r.closed, date: today, desc: "Fatura fechada que já existia", inv: Dates.add(inv, -1))) }
+        if r.open > 0 { put(Tx(id: a.id + "o", kind: .start, acc: a.id, v: r.open, date: today, desc: "Fatura aberta que já existia", inv: inv)) }
+    }
+
+    private mutating func add(_ r: PotRow, today: String) throws {
+        let old = pot(named: r.name), month = Dates.month(today)
+        var c = old ?? Pot(id: r.key, name: r.name, group: r.group ?? "Geral", ord: (catList.last?.ord ?? 0) + 1)
+        c.hidden = false
+        // Grupo que já existe com outra grafia continua um só.
+        if let g = r.group { c.group = groupList.first { same($0, g) } ?? g }
+        var words = c.words.split(separator: ",").map(String.init)
+        for w in r.words where !words.contains(w) { words.append(w) }
+        c.words = words.joined(separator: ",")
+        if var g = r.goal {
+            if g.t == .by && g.rep == nil && (g.by ?? "") < month { throw Invalid("A data da meta já passou.") }
+            g.since = old?.target?.t == g.t ? old?.target?.since ?? month : month
+            c.target = g
+        }
+        cats[c.id] = c
+        if !groups.contains(c.group) { groups.append(c.group) }
+        if old == nil && r.saved > 0 { assign(month, c.id, r.saved) }
+    }
+
+    private mutating func add(_ r: ScheduleRow, usual: String?, today: String) throws {
+        let cash = r.kind != .expense
+        guard let acc = r.acc == nil ? usual.flatMap({ accounts[$0] }) : account(named: r.acc ?? "", cash: cash) else { throw Invalid(r.acc.map { "Não achei a conta \"\($0)\"." } ?? "Escolha a conta.") }
+        var t = Tx(kind: r.kind, acc: acc.id, v: r.v, date: r.next, desc: r.desc, n: acc.isCard ? r.n : 1, note: r.note)
+        if r.kind == .transfer {
+            guard let to = r.to.flatMap({ account(named: $0, cash: false) }) else { throw Invalid("Não achei a conta de destino.") }
+            t.to = to.id
+        }
+        if r.kind == .expense { t.cat = r.cat.flatMap { pot(named: $0)?.id } ?? Importer.guessCat(self, r.desc) }
+        if r.kind == .income && r.pj { t.tax = companyTax(r.v); t.taxCat = t.tax > 0 ? settings.taxCat : nil }
+        // Data que passou em algo que se repete: vale a próxima vez, sem lançar as que já foram.
+        let day = Dates.day(r.next)
+        while t.date < today {
+            guard let next = Engine.nextDate(r.freq, day: day, after: t.date) else { throw Invalid("A data já passou.") }
+            t.date = next
+        }
+        try validate(t, today: t.date)
+        let key = recurring(like: r)?.id ?? r.key, next = t.date
+        t.date = ""
+        recs[key] = Recurring(id: key, tx: t, freq: r.freq, day: day, next: next)
+    }
+}

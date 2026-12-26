@@ -378,11 +378,14 @@ struct PotPicker: View {
     @Environment(AppModel.self) private var model
     var title: String
     @Binding var selection: String?
+    /// Outro orçamento que não o do app, como na conferência de um arquivo.
+    var budget: Budget?
     var body: some View {
+        let b = budget ?? model.budget
         Picker(title, selection: $selection) {
             Text("Sem pote").tag(String?.none)
-            ForEach(model.budget.groupList, id: \.self) { g in
-                let pots = model.budget.catList.filter { $0.group == g && (!$0.hidden || $0.id == selection) }
+            ForEach(b.groupList, id: \.self) { g in
+                let pots = b.catList.filter { $0.group == g && (!$0.hidden || $0.id == selection) }
                 if !pots.isEmpty { Section(g) { ForEach(pots) { Text($0.name).tag(String?.some($0.id)) } } }
             }
         }

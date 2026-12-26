@@ -319,8 +319,7 @@ struct BankPicker: View {
     static let wallet = "Carteira"
     /// O nome da conta diz que é conta, para não se confundir com o cartão do mesmo banco.
     static func title(_ bank: String, card: Bool) -> String {
-        let q = Importer.plain(bank)
-        return card || ["carteira", "dinheiro", "poupanca", "cofre", "conta"].contains { q.contains($0) } ? bank : "\(bank) conta"
+        card ? bank : Importer.cashName(bank)
     }
     /// "Nubank conta" vira "Nubank" onde a tela já diz que são contas.
     static func short(_ name: String) -> String { name.hasSuffix(" conta") && name != "Minha conta" ? String(name.dropLast(6)) : name }

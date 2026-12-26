@@ -8,11 +8,13 @@ struct RootView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var sheet: Sheet?
     @State private var tab = AppModel.Section.month
+    @State private var arrived: AppModel.Arrival?      // arquivo aberto na janela de importar
+    @State private var copy: Backup?
 
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            NoticeBar()
+            NoticeBar(open: openArrival)
             if model.unreadable { UnreadableView() }
             else if model.guide != nil { GuideView() }
             else if model.budget.isEmpty { WelcomeView() }
@@ -45,9 +47,33 @@ struct RootView: View {
         .sheets($sheet)
         .sheet(isPresented: $model.showingSettings) { SettingsView(behind: scheme) }
         .preferredColorScheme(theme.scheme)
+        .sheet(item: $arrived) { ImportSheet(text: $0.text) }
+        .modifier(ConfirmRestore(copy: $copy))
+        .onOpenURL { url in
+            guard let data = try? readFile(url) else { model.toast = .init(text: "Não consegui ler o arquivo", failed: true); return }
+            if url.path().contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }      // o iOS deixa uma cópia aqui
+            model.receive(data)
+        }
+        .task(id: model.arrival?.id) {
+            if model.arrival == nil { return }
+            try? await Task.sleep(for: .milliseconds(600))         // a janela de escolher arquivo termina de fechar
+            if !Task.isCancelled { openArrival() }
+        }
         #if DEBUG
         .task { await tour() }
         #endif
+    }
+
+    /// Com outra janela aberta, o arquivo espera no aviso do alto: abrir por cima perderia o que a pessoa digitou.
+    private func openArrival() {
+        guard let a = model.arrival else { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if scenes.contains(where: { $0.keyWindow?.rootViewController?.presentedViewController != nil }) {
+            model.toast = .init(text: "Feche esta janela para abrir o arquivo")
+            return
+        }
+        model.arrival = nil
+        if a.copy != nil { copy = a.copy } else { model.pause(); model.guide = nil; arrived = a }
     }
 
     #if DEBUG
@@ -111,7 +137,9 @@ final class PhotoTour {
 
 private struct NoticeBar: View {
     @Environment(AppModel.self) private var model
+    var open: () -> Void
     var body: some View {
+        if model.arrival != nil { bar("Arquivo pronto para abrir", "Abrir", open) }
         if let e = model.saveError { bar(e, "Tentar de novo") { model.retry() } }
         else if model.isDemo && (!PhotoTour.on || PhotoTour.shared.screen == "analise") { bar("Dados fictícios, nada é salvo", "Usar os meus") { model.leaveDemo() } }
     }
@@ -224,25 +252,35 @@ private struct Restoring: ViewModifier {
     @Binding var isPresented: Bool
     @Binding var failed: Bool
     @State private var reason = ""
-    @State private var copy: Backup?                  // lida, esperando a confirmação
-    @State private var confirming = false
+    @State private var copy: Backup?
     func body(content: Content) -> some View {
         content
             .fileImporter(isPresented: $isPresented, allowedContentTypes: [.json]) { result in
                 guard case .success(let url) = result else { return }
-                do { copy = try Backup(readFile(url)); confirming = true } catch BackupError.newer {
+                guard let data = try? readFile(url) else { reason = "Não consegui ler o arquivo. Tente de novo."; failed = true; return }
+                do { copy = try Backup(data) } catch BackupError.newer {
                     reason = "Esta cópia é de uma versão mais nova do app. Atualize antes de restaurar."; failed = true
-                } catch is BackupError {
-                    reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true
-                } catch { reason = "Não consegui restaurar. Tente de novo."; failed = true }
-            }
-            .alert("Substituir tudo pela cópia?", isPresented: $confirming, presenting: copy) { copy in
-                Button("Substituir tudo", role: .destructive) {
-                    do { try model.restore(copy) } catch { reason = "Não consegui restaurar. Tente de novo."; failed = true }
+                } catch {
+                    let file = Importer.read(Importer.decode(data))       // não é cópia, mas pode ser um arquivo de importar
+                    if file.rows.isEmpty && file.items.isEmpty { reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true } else { model.receive(data) }
                 }
-                Button("Cancelar", role: .cancel) {}
-            } message: { copy in Text(summary(copy)) }
+            }
+            .modifier(ConfirmRestore(copy: $copy))
             .alert(reason, isPresented: $failed) { Button("OK") {} }
+    }
+}
+
+/// Mostra o que há na cópia e só troca o orçamento depois do sim.
+private struct ConfirmRestore: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var copy: Backup?
+    func body(content: Content) -> some View {
+        content.alert("Substituir tudo pela cópia?", isPresented: Binding { copy != nil } set: { if !$0 { copy = nil } }, presenting: copy) { copy in
+            Button("Substituir tudo", role: .destructive) {
+                do { try model.restore(copy) } catch { model.toast = .init(text: "Não consegui restaurar. Tente de novo.", failed: true) }
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: { copy in Text(summary(copy)) }
     }
 
     /// O que há na cópia e o que acontece com o orçamento de agora.

@@ -80,3 +80,50 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 | `dia` | Dia do vencimento, de 1 a 31. |
 
 `emprestimos` pode vir no mesmo arquivo de uma fatura ou de um extrato.
+
+### Contas fixas e agendados
+
+```json
+{
+  "agendados": [
+    { "descricao": "Aluguel", "valor": 1800, "tipo": "gasto", "conta": "Nubank conta", "pote": "Aluguel", "repete": "mes", "proxima": "2027-01-05" },
+    { "descricao": "Plantões", "valor": 5000, "tipo": "renda", "conta": "Nubank conta", "pj": true, "repete": "mes", "proxima": "2027-01-08" },
+    { "descricao": "Boleto do curso", "valor": 320, "tipo": "gasto", "conta": "Nubank conta", "repete": "nao", "proxima": "2027-01-15" }
+  ]
+}
+```
+
+- `proxima`: a próxima vez. Se já passou e o item se repete, vale a seguinte, sem lançar as antigas. Dia 31 vira o último dia nos meses curtos.
+- `repete`: `nao`, `semana`, `mes` ou `ano`. Sem ele, entra uma vez só. `parcelas` só vale para `nao`, em cartão.
+- `tipo`: `gasto`, `renda` ou `transferencia`, com `para`. Um agendado com a mesma `descricao`, `tipo` e `repete` é atualizado.
+
+### Contas, cartões, potes e metas
+
+```json
+{
+  "contas": [ { "nome": "Nubank conta", "saldo": 1500.00, "data": "2026-12-26" } ],
+  "cartoes": [ { "nome": "Nubank", "fechamento": 3, "vencimento": 10, "fatura_fechada": 0, "fatura_aberta": 820.40 } ],
+  "potes": [
+    { "nome": "Mercado", "grupo": "Dia a dia", "palavras": "mercado, feira", "meta": { "tipo": "completar", "valor": 900 }, "guardado": 350 },
+    { "nome": "IPVA", "grupo": "Gastos anuais", "meta": { "tipo": "data", "valor": 2400, "ate": "2027-01", "repete": "ano" } },
+    { "nome": "Reserva", "grupo": "Guardar", "meta": { "tipo": "mensal", "valor": 300, "total": 10000 } }
+  ]
+}
+```
+
+- Conta que já existe não muda. Cartão que já existe muda só fechamento e vencimento. Pote que já existe recebe grupo, palavras e meta.
+- `saldo` vale no dia de `data`; lançamento de antes desse dia vem desmarcado.
+- Meta `mensal` pede o valor todo mês (com `total`, até juntar esse total); `completar` pede o que falta para o pote voltar ao valor; `data` divide o valor até o mês de `ate`.
+- `guardado`: dinheiro que já está separado, só em pote novo.
+- Em app vazio, o arquivo com potes substitui os potes iniciais.
+
+### Mais detalhe em um lançamento
+
+| Campo | O que é |
+|---|---|
+| `observacao` | Texto livre, como garantia. |
+| `dividir` | Compra em mais de um pote: `[{ "pote": "Mercado", "valor": 70 }, { "pote": "Casa", "valor": 30 }]`. As partes somam o `valor`. |
+| `pj` | `true` em renda da PJ: separa o imposto pela porcentagem de Configurações. |
+| `imposto` | Com `pj`, o valor do imposto em reais, se for outro. |
+
+Todas as listas podem vir no mesmo arquivo. Contas e potes entram primeiro, então os lançamentos podem citar os novos.

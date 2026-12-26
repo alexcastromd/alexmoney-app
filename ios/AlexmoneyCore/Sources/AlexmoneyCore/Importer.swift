@@ -39,23 +39,20 @@ public struct StatementRow: Equatable, Sendable {
     /// O valor é o de uma parcela, como vem na fatura; sem isso, é o total da compra.
     public var each = false
     public var inv: String?
+    /// Compra dividida: nome do pote e valor de cada parte.
+    public var split: [SplitPart]?
+    public var note = ""
+    /// Renda da PJ: separa o imposto. Sem valor, usa a porcentagem de Configurações.
+    public var pj = false
+    public var tax: Int?
     public init(date: String, v: Int, desc: String, ref: String? = nil) { self.date = date; self.v = v; self.desc = desc; self.ref = ref }
 }
 
-/// Um empréstimo no arquivo. Sem juros ou dia, ficam os que o app já tem.
-public struct LoanRow: Equatable, Identifiable, Sendable {
-    public var id = 0
-    public var name: String, parcel: Int, left: Int
-    public var rate: Double?
-    public var day: Int?
-    public var on = true
-}
-
-/// O que veio no arquivo: lançamentos, empréstimos e, no JSON, de que documento eles saíram.
+/// O que veio no arquivo: lançamentos, itens como contas e potes e, no JSON, de que documento eles saíram.
 public struct ImportFile: Equatable, Sendable {
     public enum Source: Equatable, Sendable { case invoice, statement }
     public var rows: [StatementRow] = []
-    public var loans: [LoanRow] = []
+    public var items: [ImportItem] = []
     /// Itens que não deu para ler.
     public var bad = 0
     public var source: Source?
@@ -178,11 +175,12 @@ public enum Importer {
     }
 
     // ---------- JSON ----------
-    private enum JSONValue: Decodable {
-        case text(String), number(Double), list([JSONValue]), object([String: JSONValue]), other
+    enum JSONValue: Decodable {
+        case text(String), number(Double), flag(Bool), list([JSONValue]), object([String: JSONValue]), other
         init(from decoder: Decoder) throws {
             let c = try decoder.singleValueContainer()
-            if c.decodeNil() || (try? c.decode(Bool.self)) != nil { self = .other }
+            if c.decodeNil() { self = .other }
+            else if let x = try? c.decode(Bool.self) { self = .flag(x) }
             else if let x = try? c.decode(String.self) { self = .text(x) }
             else if let x = try? c.decode(Double.self) { self = .number(x) }
             else if let x = try? c.decode([JSONValue].self) { self = .list(x) }
@@ -198,20 +196,20 @@ public enum Importer {
         }
     }
     private static let jsonHead = Rx("^\\ufeff?\\s*(?:```\\w*\\s*)?(?=[\\[\\{])"), jsonTail = Rx("```\\s*$"), invoiceMonth = Rx("^\\d{4}-(0[1-9]|1[0-2])$")
-    private static let kinds: [String: TxKind] = [
+    static let kinds: [String: TxKind] = [
         "gasto": .expense, "despesa": .expense, "compra": .expense, "expense": .expense, "renda": .income, "receita": .income, "entrada": .income, "income": .income,
         "estorno": .refund, "refund": .refund, "transferencia": .transfer, "transfer": .transfer,
     ]
 
     /// Campos de um objeto, sem diferença de acento, maiúscula ou "_".
-    private struct Fields {
+    struct Fields {
         let all: [String: JSONValue]
         init?(_ item: JSONValue?) {
             guard case .object(let raw)? = item else { return nil }
             all = Dictionary(raw.map { (plain($0.key).replacingOccurrences(of: "_", with: " "), $0.value) }, uniquingKeysWith: { $1 })
         }
-        func get(_ keys: String...) -> JSONValue? { keys.lazy.compactMap { all[$0] }.first { $0.string != nil } }
         func text(_ keys: String...) -> String? { keys.lazy.compactMap { all[$0]?.string }.first }
+        func flag(_ key: String) -> Bool { if case .flag(let b)? = all[key] { b } else { ["sim", "true"].contains(plain(all[key]?.string ?? "")) } }
         /// Reais em centavos.
         func cents(_ keys: String...) -> Int? {
             guard let x = keys.lazy.compactMap({ all[$0] }).first(where: { $0.string != nil }) else { return nil }
@@ -219,7 +217,6 @@ public enum Importer {
             return abs(d) * 100 > Double(maxAmount) ? nil : Int((d * 100 + 0.5).rounded(.down))
         }
     }
-    private static let loanKeys: Set<String> = ["emprestimos", "emprestimo", "loans"]
 
     /// Uma lista de lançamentos, ou um objeto com a lista dentro. O formato está em docs/IMPORTAR.md.
     static func parseJSON(_ text: String) -> ImportFile {
@@ -233,16 +230,12 @@ public enum Importer {
             return f
         }
         let invoice = Fields(o.all["fatura"]), statement = invoice == nil ? Fields(o.all["extrato"]) : nil, head = invoice ?? statement
-        var debts: [JSONValue] = []
-        for k in loanKeys.sorted() {
-            if case .list(let l)? = o.all[k] { debts += l } else if case .object? = o.all[k] { debts.append(o.all[k]!) }
-        }
-        let list = o.all.keys.sorted().lazy.filter { !loanKeys.contains($0) }.compactMap { k -> [JSONValue]? in if case .list(let l)? = o.all[k] { l } else { nil } }.first
-        items = list ?? (head == nil && debts.isEmpty ? [root] : [])
+        let extra = Importer.items(o)
+        let list = o.all.keys.sorted().lazy.filter { !itemKeys.contains($0) }.compactMap { k -> [JSONValue]? in if case .list(let l)? = o.all[k] { l } else { nil } }.first
+        items = list ?? (head == nil && extra.items.isEmpty && extra.bad == 0 ? [root] : [])
         f.rows = items.compactMap(jsonRow)
-        f.loans = debts.compactMap(jsonLoan)
-        for i in f.loans.indices { f.loans[i].id = i }
-        f.bad = items.count - f.rows.count + debts.count - f.loans.count
+        f.items = extra.items
+        f.bad = items.count - f.rows.count + extra.bad
         guard let head else { return f }
         f.source = invoice == nil ? .statement : .invoice
         f.account = head.text("cartao", "conta")
@@ -266,21 +259,6 @@ public enum Importer {
         return f
     }
 
-    private static func jsonLoan(_ item: JSONValue) -> LoanRow? {
-        guard let o = Fields(item), let name = o.text("nome", "name"), let parcel = o.cents("parcela", "valor da parcela"), parcel > 0,
-              let left = o.text("faltam", "parcelas restantes").flatMap({ Int($0) }), (1...1200).contains(left) else { return nil }
-        var row = LoanRow(name: name, parcel: parcel, left: left)
-        if let s = o.text("juros", "juros ao mes") {
-            guard let r = Double(s.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)), r >= 0, r <= 30 else { return nil }
-            row.rate = r
-        }
-        if let s = o.text("dia") {
-            guard let d = Int(s), (1...31).contains(d) else { return nil }
-            row.day = d
-        }
-        return row
-    }
-
     private static func jsonRow(_ item: JSONValue) -> StatementRow? {
         guard let o = Fields(item), let date = toDate(o.text("data", "date")), var v = o.cents("valor", "value", "amount"), v != 0 else { return nil }
         let kind = o.text("tipo", "type", "kind").flatMap { kinds[plain($0)] }
@@ -296,6 +274,13 @@ public enum Importer {
             if abs(v) * of.n > maxAmount { return nil }
             row.n = of.n; row.first = of.k; row.each = true
         }
+        if case .list(let l)? = o.all["dividir"] {              // as partes precisam somar o valor do item
+            let parts = l.compactMap { Fields($0) }.compactMap { p in p.cents("valor").map { SplitPart(cat: p.text("pote"), v: abs($0) * (row.each ? row.n ?? 1 : 1)) } }
+            if parts.count != l.count || parts.reduce(0, { $0 + $1.v }) != abs(v) * (row.each ? row.n ?? 1 : 1) { return nil }
+            if parts.count > 1 { row.split = parts } else if row.cat == nil { row.cat = parts.first?.cat }
+        }
+        row.note = o.text("observacao") ?? ""
+        row.pj = o.flag("pj"); row.tax = o.cents("imposto").map(abs)
         if let inv = o.text("fatura") { if !invoiceMonth.test(inv) { return nil }; row.inv = inv }
         return row
     }
@@ -461,7 +446,14 @@ public enum Importer {
             if tx.kind == .income && card { blocked = true; skip = "renda não entra em cartão" }
             if (tx.kind == .income || tx.kind == .transfer) && r.date > today { blocked = true; skip = "data futura" }
             if own == nil { skip = "não achei a conta \"\(r.acc ?? "")\"" }
-            if tx.isPurchase { tx.cat = cat ?? guesser.guess(r.desc) }
+            tx.note = r.note
+            if tx.kind == .income && r.pj {
+                tx.tax = b.settings.taxCat == nil ? 0 : min(tx.v, r.tax ?? b.companyTax(tx.v))
+                tx.taxCat = tx.tax > 0 ? b.settings.taxCat : nil
+                if tx.tax == 0 { warn = warn ?? "escolha o pote do imposto em Configurações para separar o da PJ" }
+            }
+            if tx.isPurchase, let split = r.split { tx.split = split.map { p in SplitPart(cat: p.cat.flatMap { b.pot(named: $0)?.id }, v: p.v) } }
+            else if tx.isPurchase { tx.cat = cat ?? guesser.guess(r.desc) }
             out.append(ImportRow(id: i, tx: tx, skip: skip, warn: skip == nil ? warn : nil, on: skip == nil, blocked: blocked))
         }
         return out
