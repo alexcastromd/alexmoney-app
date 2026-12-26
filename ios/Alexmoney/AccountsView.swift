@@ -22,11 +22,13 @@ struct AccountsView: View {
     }
 
     private var money: Int { model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(model.budget, $1.id) } }
+    private var positiveMoney: Int { model.cashAccounts.reduce(0) { $0 + max(0, Engine.accountBalance(model.budget, $1.id)) } }
+    private var overdraftDebt: Int { model.cashAccounts.reduce(0) { $0 + max(0, -Engine.accountBalance(model.budget, $1.id)) } }
     private var cardDebt: Int { model.activeCards.reduce(0) { $0 + $1.owed + $1.future } }
     private var loanDebt: Int { model.budget.loanList.reduce(0) { $0 + Engine.loanStatus(model.budget, $1).balance } }
 
     private var band: some View {
-        let have = money, debt = cardDebt + loanDebt
+        let have = positiveMoney, debt = cardDebt + loanDebt + overdraftDebt
         return Band(level: waterLevel(have, of: have + max(0, debt))) {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) { Text("Patrimônio").font(.subheadline); Money(value: have - debt) }.accessibilityElement(children: .combine)
@@ -55,9 +57,11 @@ struct AccountsView: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: size.isAccessibilitySize ? 1 : 2), spacing: 12) {
             ForEach(model.cashAccounts) { a in
                 let v = Engine.accountBalance(model.budget, a.id), wait = v - Engine.clearedBalance(model.budget, a.id)
-                NavigationLink(value: a.id) { AccountTile(name: a.label, value: v, note: wait != 0 ? "\(num(wait)) a conferir" : "") }
+                let over = v < 0 && a.name != BankPicker.wallet
+                NavigationLink(value: a.id) { AccountTile(name: a.label, value: v, note: over ? "No cheque especial" : wait != 0 ? "\(num(wait)) a conferir" : "", alert: over) }
                     .buttonStyle(.plain)
                     .contextMenu {
+                        if over { Button("Lançar juros", systemImage: "percent") { sheet = .interest(a.id) } }
                         Button("Conferir com o banco", systemImage: "checkmark.circle") { sheet = .reconcile(a.id) }
                         Button("Editar conta", systemImage: "pencil") { sheet = .account(a.id) }
                     }
@@ -155,6 +159,22 @@ struct AccountView: View {
         let list = model.budget.txList.filter { $0.acc == id || $0.to == id }
         AccountPanel(name: a.label, note: wait != 0 ? "\(num(wait)) ainda não conferidos" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "Ainda não conferida com o banco") { Money(value: v) }
             .accessibilityElement(children: .combine).padding(.horizontal, side).padding(.top, 16)
+        if v < 0 && a.name != BankPicker.wallet {
+            let est = Engine.overdraftEstimate(-v)
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("No cheque especial: \(reais(-v))", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.miss)
+                    Text("Em 30 dias, a estimativa de encargos é de até \(reais(est.total)) (teto de 8% a.m. + IOF). Alguns bancos oferecem dias sem juros; lance o valor real quando aparecer no extrato.")
+                        .font(.footnote).foregroundStyle(Color.soft)
+                    Button("Lançar juros", systemImage: "percent") { sheet = .interest(id) }
+                        .font(.footnote.weight(.semibold)).buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+            }
+            .padding(.top, 16)
+        }
         HStack(spacing: 12) {
             quick("Conferir", "checkmark.circle") { sheet = .reconcile(id) }
             if a.name != BankPicker.wallet { quick("Importar", "square.and.arrow.down") { sheet = .importInto(id) } }

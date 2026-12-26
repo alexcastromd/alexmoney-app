@@ -407,6 +407,11 @@ public enum Engine {
         return RevolvingEstimate(balance: b, interest: interest, iof: iof, rate: r, days: d)
     }
 
+    /// Estimativa de juros e IOF do cheque especial PF (Resolução CMN 4.765/2019: teto de 8% a.m. + IOF PF).
+    public static func overdraftEstimate(_ used: Int, rate: Double = 8, days: Int = 30) -> RevolvingEstimate {
+        revolvingEstimate(used, rate: rate, days: days)
+    }
+
     /// Quanto um lançamento muda o saldo de uma conta.
     public static func effect(_ t: Tx, on acc: String) -> Int {
         (t.acc == acc ? (t.kind == .expense || t.kind == .transfer ? -t.v : t.v) : 0) + (t.to == acc ? t.v : 0)

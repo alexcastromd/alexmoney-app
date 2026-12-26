@@ -16,7 +16,7 @@ struct TxForm: View {
         case .pay(let card): TxEditor(initial: Tx(kind: .transfer, acc: model.cashAccounts.first?.id ?? "", to: card, v: model.card(card)?.toPay ?? 0, date: model.today, desc: "Pagamento da fatura"))
         case .transfer(let id): TxEditor(initial: Tx(kind: .transfer, acc: id, to: model.cashAccounts.first { $0.id != id }?.id, date: model.today))
         case .refund(let id): if let t = b.tx[id] { TxEditor(initial: Engine.refund(of: t, b.accounts, today: model.today)) }
-        case .interest(let card): TxEditor(initial: Tx(acc: card, cat: b.cats["jur"] == nil ? nil : "jur", date: model.today, desc: "Juros"))
+        case .interest(let acc): TxEditor(initial: Tx(acc: acc, cat: b.cats["jur"] == nil ? nil : "jur", date: model.today, desc: b.isCard(acc) ? "Juros" : "Juros do cheque especial"))
         }
     }
 

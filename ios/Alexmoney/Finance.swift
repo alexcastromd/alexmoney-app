@@ -224,12 +224,13 @@ struct AccountTile: View {
     var name: String
     var value: Int
     var note = ""
+    var alert = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 9) { BankMark(name: name, side: 30); Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75) }
             VStack(alignment: .leading, spacing: 0) {
                 Text(num(value)).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(value < 0 ? Color.miss : Color.primary)
-                if !note.isEmpty { Text(note).font(.caption).foregroundStyle(Color.soft) }
+                if !note.isEmpty { Text(note).font(.caption).foregroundStyle(alert ? Color.miss : Color.soft) }
             }
             .lineLimit(1).minimumScaleFactor(0.6)
             Spacer(minLength: 0)

@@ -588,7 +588,7 @@ func minimumPayment() throws {
     #expect(s.minPayment == 0)
 }
 
-@Test("estimativa de rotativo: juros e IOF de pessoa física em 30 dias")
+@Test("estimativa de rotativo e cheque especial: juros e IOF de pessoa física em 30 dias")
 func revolvingEstimate() {
     let est = Engine.revolvingEstimate(100_000)                 // R$ 1.000 a 15% a.m. em 30 dias
     #expect(est.balance == 100_000)
@@ -596,8 +596,14 @@ func revolvingEstimate() {
     #expect(est.iof == 626)                                     // 0,38% (R$ 3,80) + 0,0082% * 30 (R$ 2,46) = R$ 6,26
     #expect(est.total == 15_626)
 
+    let ov = Engine.overdraftEstimate(100_000)                  // R$ 1.000 no teto de 8% a.m. em 30 dias
+    #expect(ov.interest == 8_000)                               // R$ 80,00
+    #expect(ov.iof == 626)
+    #expect(ov.total == 8_626)
+
     let zero = Engine.revolvingEstimate(0)
     #expect(zero.total == 0)
+    #expect(Engine.overdraftEstimate(0).total == 0)
 }
 
 @Test("rotativo vs atraso: fatura vencida com pagamento parcial vai para o rotativo")

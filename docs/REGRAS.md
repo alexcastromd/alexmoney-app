@@ -49,6 +49,7 @@ Cada cartão tem um pote de pagamento.
 - **Fatura parcelada pelo banco:** tira o valor da fatura atual e cria as parcelas novas, já com juros, nas próximas.
   - No iPhone, o dinheiro que já estava separado para esse valor passa do cartão para o pote "Parcelamento de fatura" e vai pagando as parcelas. Os juros faltam no fim. "Repetir o mês passado" não repete essa passagem.
 - **Dívida sem dinheiro separado:** dívida deste mês e dos anteriores menos a reserva do cartão. Aparece mesmo com a próxima fatura coberta.
+- **Cheque especial (iPhone):** saldo negativo em conta bancária aparece em "Em dívidas" no Patrimônio (sem mudar o patrimônio líquido), destaca "No cheque especial" na lista e na tela da conta, estima encargos em 30 dias pelo teto do Banco Central (8% a.m. + IOF PF, só visual) e oferece atalho para lançar juros.
 - **Renda PJ:** uma porcentagem vai direto para o pote de impostos e conta como distribuída na meta dele. Mudar a porcentagem não altera recebimentos antigos.
 - **Empréstimos:** saldo estimado pela tabela Price com as parcelas que faltam. As pagas são contadas pelo total do mês dividido pela parcela: atrasadas pagas juntas contam todas, multa pequena não conta, estorno desconta. O que passa das parcelas já vencidas é amortização: sai inteiro do saldo, sem juros, e encurta o prazo.
 - **Conta no campo:** vezes e dividir vêm antes de mais e menos; `/2` usa o valor atual.
