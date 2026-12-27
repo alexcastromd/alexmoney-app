@@ -22,7 +22,8 @@ struct AccountsView: View {
     }
 
     private var money: Int { model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(model.budget, $1.id) } }
-    private var cardDebt: Int { model.activeCards.reduce(0) { $0 + $1.owed + $1.future } }
+    private var cardsCurrent: Int { model.activeCards.reduce(0) { $0 + $1.toPay } }
+    private var cardsFuture: Int { model.activeCards.reduce(0) { $0 + $1.future } }
     private var loanDebt: Int { model.budget.loanList.reduce(0) { $0 + Engine.loanStatus(model.budget, $1).balance } }
 
     private var band: some View {
@@ -77,11 +78,14 @@ struct AccountsView: View {
 
     @ViewBuilder private var cards: some View {
         if !model.activeCards.isEmpty {
-            header("Cartões", model.activeCards.count > 1 ? -cardDebt : nil)
+            header("Cartões", model.activeCards.count > 1 ? -cardsCurrent : nil)
             ScrollView(.horizontal) {
                 HStack(spacing: 14) {
                     ForEach(model.activeCards) { c in
-                        NavigationLink(value: c.id) { PlasticCard(name: c.card.name, close: c.card.close, due: c.card.due, caption: "Dívida total", value: c.owed + c.future) }
+                        let dueText = "\(c.next.due < model.today ? "venceu" : "vence") \(dayShort(c.next.due))"
+                        NavigationLink(value: c.id) {
+                            PlasticCard(name: c.card.name, close: c.card.close, due: c.card.due, caption: "Fatura atual", value: c.toPay, dueText: dueText, future: c.future)
+                        }
                             .buttonStyle(.plain).containerRelativeFrame(.horizontal) { w, _ in min(320, w * 0.8) }
                             .contextMenu { Button("Editar cartão", systemImage: "pencil") { sheet = .account(c.id) } }
                     }
@@ -89,7 +93,11 @@ struct AccountsView: View {
                 .scrollTargetLayout()
             }
             .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden).contentMargins(.horizontal, side, for: .scrollContent)
-            note("A dívida total inclui as parcelas futuras.")
+            if model.activeCards.count > 1 {
+                note(cardsFuture > 0
+                    ? "O total acima soma só as faturas atuais. Parcelas futuras: \(reais(cardsFuture))."
+                    : "O total acima soma só as faturas atuais.")
+            }
         }
     }
 
@@ -309,8 +317,12 @@ private struct AccountFields: View {
         }
         Section {
             if isCard {
-                let owed = old.flatMap { model.card($0.id) }.map { $0.owed + $0.future }
-                PlasticCard(name: name, close: close, due: due, caption: old == nil ? "Fatura aberta" : "Dívida total", value: owed ?? (open > 0 ? open : nil)).heroRow()
+                if let c = old.flatMap({ model.card($0.id) }) {
+                    let dueText = "\(c.next.due < model.today ? "venceu" : "vence") \(dayShort(c.next.due))"
+                    PlasticCard(name: name, close: close, due: due, caption: "Fatura atual", value: c.toPay, dueText: dueText, future: c.future).heroRow()
+                } else {
+                    PlasticCard(name: name, close: close, due: due, caption: "Fatura aberta", value: open > 0 ? open : nil).heroRow()
+                }
             } else if let old {
                 AccountPanel(name: name, caption: "Saldo atual") { Money(value: Engine.accountBalance(model.budget, old.id)) }
             } else {

@@ -41,9 +41,20 @@ struct InvoiceView: View {
             VStack(alignment: .leading, spacing: 14) {
                 MonthStrip(selection: inv, lists: [c.list]) { m in withAnimation { selected = m } }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Vence \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")).font(.subheadline)
+                    Text(isNext
+                         ? "Fatura atual · \(i.due < model.today ? "venceu" : "vence") \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")
+                         : "\(i.due < model.today ? "Venceu" : "Vence") \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : ""))
+                        .font(.subheadline)
                     Money(value: isNext ? c.toPay : i.status == .late ? i.open : i.total)
                     Text(status(c, i, isNext: isNext)).font(.subheadline).monospacedDigit()
+                    if isNext {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("Parcelas futuras").foregroundStyle(.white.opacity(0.82))
+                            Text(reais(c.future)).fontWeight(.semibold).monospacedDigit()
+                        }
+                        .font(.footnote)
+                        .padding(.top, 6)
+                    }
                 }
                 .accessibilityElement(children: .combine)
                 if isNext {
@@ -93,8 +104,11 @@ struct InvoiceView: View {
             if isNext && c.toPay > 0 && c.minPayment > 0 && c.minPayment < c.toPay {
                 LabeledContent("Pagamento mínimo sugerido", value: reais(c.minPayment)).cardRow()
             }
-            LabeledContent("Dívida até a fatura aberta", value: reais(c.owed)).cardRow()
-            LabeledContent("Parcelas depois dela", value: reais(c.future)).cardRow()
+            LabeledContent("Fatura atual", value: reais(c.toPay)).cardRow()
+            if c.owed != c.toPay {
+                LabeledContent("Dívida até a fatura aberta", value: reais(c.owed)).cardRow()
+            }
+            LabeledContent("Parcelas futuras", value: reais(c.future)).cardRow()
             if c.uncovered > 0 { LabeledContent("Dívida sem dinheiro separado") { Text(reais(c.uncovered)).foregroundStyle(Color.miss) }.cardRow() }
             if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
         }

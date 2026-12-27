@@ -120,6 +120,8 @@ struct PlasticCard: View {
     var due: Int?
     var caption = ""
     var value: Int?
+    var dueText: String?
+    var future: Int?
     var body: some View {
         let colors = CardColor.of(name)
         VStack(alignment: .leading, spacing: 0) {
@@ -127,18 +129,35 @@ struct PlasticCard: View {
                 Text(name.isEmpty ? "Seu cartão" : name).font(.title3.weight(.bold)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "wave.3.right").font(.title3).accessibilityHidden(true)
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
             chip
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
             if let value {
-                Text(caption).font(.footnote)
-                Text(reais(value)).font(.title2.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(dueText.map { "\(caption) · \($0)" } ?? caption)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                    Text(reais(value))
+                        .font(.title2.weight(.bold)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                }
+                if let future {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Parcelas futuras").foregroundStyle(.white.opacity(0.82))
+                        Spacer(minLength: 4)
+                        Text(reais(future)).fontWeight(.semibold).monospacedDigit()
+                    }
+                    .font(.footnote)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .padding(.top, 6)
+                }
             }
             HStack {
                 Text(close.map { "Fecha dia \($0)" } ?? "Fechamento").frame(maxWidth: .infinity, alignment: .leading)
                 Text(due.map { "Vence dia \($0)" } ?? "Vencimento")
             }
-            .font(.footnote.weight(.medium)).padding(.top, 6)
+            .font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.8)).padding(.top, 8)
         }
         .foregroundStyle(.white).padding(20)
         .frame(maxWidth: .infinity, minHeight: 200)
