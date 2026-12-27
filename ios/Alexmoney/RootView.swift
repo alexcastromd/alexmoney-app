@@ -201,7 +201,7 @@ private struct WelcomeView: View {
                 Text("Cada real no seu pote").font(.largeTitle.weight(.bold))
                 Text("Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.").foregroundStyle(.secondary)
                 Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar de onde parei" : "Montar meu orçamento").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
-                Button { importing = true } label: { Text("Importar extratos e faturas").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
+                Button { importing = true } label: { Text("Importar arquivos").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
                 Button { picking = true } label: { Text("Importar uma cópia").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
                 if model.hasPrevious { Button("Recuperar o orçamento anterior") { model.recover() }.frame(minHeight: 44) }
                 Button("Ver com dados fictícios") { model.startDemo() }.frame(minHeight: 44)

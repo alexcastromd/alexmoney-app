@@ -68,6 +68,22 @@ public struct BatchRowEdit: Equatable, Sendable {
     public init() {}
 }
 
+/// Escolha da pessoa quando um pote ou cartão da distribuição não existe ou serve para mais de um.
+public enum DistributionResolution: Equatable, Sendable {
+    /// Escolheu um destino específico (`pot.id` ou `cardKey(card.id)`).
+    case target(String)
+    /// Pulou esta linha.
+    case skip
+}
+
+/// Escolha da pessoa quando há linhas repetidas para o mesmo pote/cartão e mês.
+public enum DistributionDuplicateChoice: Equatable, Sendable {
+    /// Usar o valor da linha com este `id`.
+    case keep(String)
+    /// Não alterar este pote/cartão neste mês.
+    case skip
+}
+
 /// Estado editável de uma importação (um ou vários arquivos).
 public struct ImportBatchState: Equatable, Sendable {
     public var files: [ImportFile] = []
@@ -83,6 +99,12 @@ public struct ImportBatchState: Equatable, Sendable {
     public var missing: [String: MissingAccount] = [:]
     /// Edições por lançamento (desmarcar, trocar pote, escolher cartão em pagamento ambíguo, etc.).
     public var rowEdits: [BatchRowKey: BatchRowEdit] = [:]
+    /// Linhas de distribuição desmarcadas pela pessoa (chave = id estável da DistributionRowPlan).
+    public var disabledDistributions: Set<String> = []
+    /// Resolução manual de nome inexistente ou ambíguo na distribuição.
+    public var distributionResolutions: [String: DistributionResolution] = [:]
+    /// Escolha da pessoa para linhas repetidas do mesmo pote/cartão e mês (chave = "\(month)|\(targetKey)").
+    public var distributionDuplicates: [String: DistributionDuplicateChoice] = [:]
 
     public init(files: [ImportFile] = [], usualAccount: String = "") {
         self.files = files
@@ -127,6 +149,59 @@ public struct BatchFilePlan: Identifiable, Sendable {
     public var rows: [ImportRow]
 }
 
+/// Uma linha planejada de distribuição em um mês.
+public struct DistributionRowPlan: Equatable, Identifiable, Sendable {
+    public enum Status: Equatable, Sendable {
+        case ready
+        case notFound
+        case ambiguous([String])
+        case duplicate(groupKey: String)
+    }
+
+    public var id: String
+    public var fileIndex: Int
+    public var month: String
+    public var kind: DistributionRow.TargetKind
+    public var rawName: String
+    public var value: Int
+    /// Chave no `Budget.assigned` (`pot.id` ou `cardKey(card.id)`), quando resolvida.
+    public var targetKey: String?
+    /// Nome legível do pote ou "Fatura <Cartão>".
+    public var targetName: String?
+    /// Valor distribuído antes desta importação.
+    public var currentValue: Int
+    public var status: Status
+    public var duplicateGroup: String?
+    public var skipped: Bool
+    public var on: Bool
+    public var unchanged: Bool { targetKey != nil && currentValue == value }
+}
+
+/// Grupo de linhas repetidas para o mesmo pote ou cartão no mesmo mês.
+public struct DistributionDuplicateGroup: Equatable, Identifiable, Sendable {
+    public var id: String
+    public var month: String
+    public var targetKey: String
+    public var targetName: String
+    public var kind: DistributionRow.TargetKind
+    public var currentValue: Int
+    public var rowIds: [String]
+    public var choice: DistributionDuplicateChoice?
+}
+
+/// Resumo de distribuição em um mês, com "Livre para distribuir" antes e depois.
+public struct DistributionMonthPlan: Equatable, Identifiable, Sendable {
+    public var id: String { month }
+    public var month: String
+    public var freeBefore: Int
+    public var freeAfter: Int
+    /// Quanto falta de dinheiro livre quando o total distribuído passa do livre (> 0 se passa).
+    public var shortfall: Int
+    public var rows: [DistributionRowPlan]
+    public var duplicates: [DistributionDuplicateGroup]
+    public var exceedsFree: Bool { shortfall > 0 }
+}
+
 /// Plano completo de uma importação em lote, pronto para conferência na tela ou gravação.
 public struct ImportBatchPlan: Sendable {
     public var base: Budget
@@ -134,15 +209,22 @@ public struct ImportBatchPlan: Sendable {
     public var items: [BatchItem]
     public var missing: [MissingAccount]
     public var files: [BatchFilePlan]
+    public var distributionMonths: [DistributionMonthPlan]
     public var fileErrors: [FileError]
     public var rejected: [RejectedItem]
     public var bad: Int
     public var defaultAccount: String
-    /// Quantos itens e lançamentos serão efetivamente gravados.
+    /// Quantos itens, lançamentos e distribuições serão efetivamente gravados.
     public var activeItemCount: Int { items.filter { $0.on && $0.problem == nil }.count + missing.filter { $0.action == .create && $0.confirmed && $0.validationError == nil }.count }
     public var activeRowCount: Int { allRows.filter { $0.on && !$0.blocked }.count }
     public var allRows: [ImportRow] { files.flatMap(\.rows) }
-    public var canImport: Bool { activeItemCount > 0 || activeRowCount > 0 }
+    public var allDistributions: [DistributionRowPlan] { distributionMonths.flatMap(\.rows) }
+    public var activeDistributionCount: Int { allDistributions.filter(\.on).count }
+    public var exceedsFree: Bool { distributionMonths.contains(where: \.exceedsFree) }
+    public var unresolvedDistributionDuplicates: Int {
+        distributionMonths.flatMap(\.duplicates).filter { $0.choice == nil }.count
+    }
+    public var canImport: Bool { activeItemCount > 0 || activeRowCount > 0 || activeDistributionCount > 0 }
 }
 
 public enum ImportBatch {
@@ -473,12 +555,199 @@ public enum ImportBatch {
             plannedItems.append(BatchItem(id: raw.id, fileIndex: raw.fileIndex, item: raw.item, originalName: origName, known: known, collision: false, problem: problem, on: on && problem == nil))
         }
 
+        // 7. Distribuição nos potes e cartões (sempre por último, depois de contas, cartões, potes, lançamentos, agendados e empréstimos)
+        struct RawDist { let id: String; let fileIndex: Int; let row: DistributionRow }
+        var rawDist: [RawDist] = []
+        for (fi, f) in files.enumerated() {
+            for (di, d) in f.distributions.enumerated() {
+                rawDist.append(RawDist(id: "\(fi):d:\(di)", fileIndex: fi, row: d))
+            }
+        }
+
+        var distributionMonths: [DistributionMonthPlan] = []
+        if !rawDist.isEmpty {
+            let workingBeforeDist = working
+            let activePots = workingBeforeDist.catList.filter { !$0.hidden }
+            let activeCards = workingBeforeDist.accountList.filter { !$0.archived && $0.isCard }
+
+            var plannedRows: [DistributionRowPlan] = []
+            for raw in rawDist {
+                let r = raw.row
+                let q = Importer.plain(r.name)
+                var targetKey: String? = nil
+                var targetName: String? = nil
+                var status: DistributionRowPlan.Status = .notFound
+                var skipped = false
+
+                // Resolução automática por nome exato normalizado (sem diferenciar maiúsculas, acentos e espaços extras).
+                func resolveAuto() {
+                    if r.kind == .pot {
+                        let matches = activePots.filter { Importer.plain($0.name) == q }
+                        if matches.count == 1 {
+                            targetKey = matches[0].id
+                            targetName = matches[0].name
+                            status = .ready
+                        } else if matches.count > 1 {
+                            status = .ambiguous(matches.map(\.id))
+                        } else {
+                            status = .notFound
+                        }
+                    } else {
+                        var matches = activeCards.filter { Importer.plain($0.name) == q }
+                        if matches.isEmpty, let aliasId = aliases["card:\(q)"], let c = workingBeforeDist.accounts[aliasId], !c.archived && c.isCard {
+                            matches = [c]
+                        }
+                        if matches.count == 1 {
+                            targetKey = cardKey(matches[0].id)
+                            targetName = "Fatura \(matches[0].name)"
+                            status = .ready
+                        } else if matches.count > 1 {
+                            status = .ambiguous(matches.map { cardKey($0.id) })
+                        } else {
+                            status = .notFound
+                        }
+                    }
+                }
+
+                if let manual = state.distributionResolutions[raw.id] {
+                    switch manual {
+                    case .skip:
+                        resolveAuto()
+                        targetKey = nil
+                        targetName = nil
+                        skipped = true
+                    case .target(let key):
+                        if r.kind == .pot, let p = workingBeforeDist.cats[key], !p.hidden {
+                            targetKey = p.id
+                            targetName = p.name
+                            status = .ready
+                        } else if r.kind == .card, let cid = cardId(key), let c = workingBeforeDist.accounts[cid], !c.archived && c.isCard {
+                            targetKey = key
+                            targetName = "Fatura \(c.name)"
+                            status = .ready
+                        } else {
+                            resolveAuto()
+                        }
+                    }
+                } else {
+                    resolveAuto()
+                }
+
+                let currentValue = targetKey.map { workingBeforeDist.assigned[r.month]?[$0] ?? 0 } ?? 0
+                let on = status == .ready && !skipped && !state.disabledDistributions.contains(raw.id)
+                plannedRows.append(DistributionRowPlan(
+                    id: raw.id,
+                    fileIndex: raw.fileIndex,
+                    month: r.month,
+                    kind: r.kind,
+                    rawName: r.name,
+                    value: r.value,
+                    targetKey: targetKey,
+                    targetName: targetName,
+                    currentValue: currentValue,
+                    status: status,
+                    duplicateGroup: nil,
+                    skipped: skipped,
+                    on: on
+                ))
+            }
+
+            // Detecta linhas repetidas para o mesmo pote/cartão e mês (sem somar: pede para escolher).
+            var groupOrder: [String] = []
+            var byGroup: [String: [Int]] = [:]
+            for idx in plannedRows.indices {
+                guard let key = plannedRows[idx].targetKey, !plannedRows[idx].skipped else { continue }
+                let gk = "\(plannedRows[idx].month)|\(key)"
+                if byGroup[gk] == nil { groupOrder.append(gk) }
+                byGroup[gk, default: []].append(idx)
+            }
+
+            var dupGroupsByMonth: [String: [DistributionDuplicateGroup]] = [:]
+            for gk in groupOrder {
+                guard let indices = byGroup[gk], indices.count > 1 else { continue }
+                let first = plannedRows[indices[0]]
+                let rowIds = indices.map { plannedRows[$0].id }
+                let validChoice: DistributionDuplicateChoice? = {
+                    guard let c = state.distributionDuplicates[gk] else { return nil }
+                    if case .keep(let cid) = c, !rowIds.contains(cid) { return nil }
+                    return c
+                }()
+                dupGroupsByMonth[first.month, default: []].append(DistributionDuplicateGroup(
+                    id: gk,
+                    month: first.month,
+                    targetKey: first.targetKey!,
+                    targetName: first.targetName ?? first.rawName,
+                    kind: first.kind,
+                    currentValue: first.currentValue,
+                    rowIds: rowIds,
+                    choice: validChoice
+                ))
+                for idx in indices {
+                    plannedRows[idx].duplicateGroup = gk
+                    switch validChoice {
+                    case nil:
+                        plannedRows[idx].status = .duplicate(groupKey: gk)
+                        plannedRows[idx].on = false
+                    case .skip:
+                        plannedRows[idx].status = .duplicate(groupKey: gk)
+                        plannedRows[idx].skipped = true
+                        plannedRows[idx].on = false
+                    case .keep(let chosenId):
+                        if plannedRows[idx].id == chosenId {
+                            plannedRows[idx].status = .ready
+                            plannedRows[idx].skipped = false
+                            plannedRows[idx].on = !state.disabledDistributions.contains(chosenId)
+                        } else {
+                            plannedRows[idx].status = .duplicate(groupKey: gk)
+                            plannedRows[idx].skipped = true
+                            plannedRows[idx].on = false
+                        }
+                    }
+                }
+            }
+
+            // Aplica cada linha ativa substituindo o valor do pote/cartão naquele mês (valor 0 zera).
+            for row in plannedRows where row.on {
+                guard let key = row.targetKey else { continue }
+                working.assign(row.month, key, row.value)
+                if working.assigned[row.month]?.isEmpty == true {
+                    working.assigned.removeValue(forKey: row.month)
+                }
+            }
+
+            let monthsSorted = Array(Set(plannedRows.map(\.month))).sorted()
+            let nowMonth = Dates.month(today)
+            let maxMonth = max(
+                nowMonth,
+                monthsSorted.last ?? nowMonth,
+                workingBeforeDist.assigned.keys.max() ?? nowMonth,
+                workingBeforeDist.txList.last.map { Dates.month($0.date) } ?? nowMonth
+            )
+            let calcBefore = Engine.compute(workingBeforeDist, until: maxMonth)
+            let calcAfter = Engine.compute(working, until: maxMonth)
+
+            for m in monthsSorted {
+                let freeBefore = Engine.free(calcBefore, m)
+                let freeAfter = Engine.free(calcAfter, m)
+                let shortfall = (freeAfter < 0 && freeAfter < freeBefore) ? -freeAfter : 0
+                distributionMonths.append(DistributionMonthPlan(
+                    month: m,
+                    freeBefore: freeBefore,
+                    freeAfter: freeAfter,
+                    shortfall: shortfall,
+                    rows: plannedRows.filter { $0.month == m },
+                    duplicates: dupGroupsByMonth[m] ?? []
+                ))
+            }
+        }
+
         return ImportBatchPlan(
             base: base,
             staged: working,
             items: plannedItems,
             missing: detectedMissing,
             files: filePlans,
+            distributionMonths: distributionMonths,
             fileErrors: fileErrors,
             rejected: allRejected,
             bad: bad,
@@ -486,7 +755,7 @@ public enum ImportBatch {
         )
     }
 
-    /// Grava o plano confirmado no orçamento (o `staged` já representa o resultado exato da ordem 1..6).
+    /// Grava o plano confirmado no orçamento (o `staged` já representa o resultado exato da ordem 1..7).
     public static func commit(_ plan: ImportBatchPlan, into budget: inout Budget) {
         budget = plan.staged
     }

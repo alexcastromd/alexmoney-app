@@ -31,7 +31,8 @@ Item sem data ou valor válido, ou com campo fora das regras, aparece na lista d
 
 Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o app escolhe a conta e confere se a soma bate com o total.
 
-- **App vazio e vários arquivos:** dá para importar direto da tela de boas-vindas ou de Contas, mesmo sem nenhuma conta cadastrada, e escolher vários arquivos de uma vez. Tudo passa por uma única tela de conferência antes de gravar, nesta ordem: potes, contas e cartões, extratos, faturas (da mais antiga para a mais nova), agendados e empréstimos.
+- **Tela organizada por tipo:** na tela Importar você pode escolher o que quer trazer (Fatura de cartão, Extrato de conta, Gastos e lançamentos, Contas e cartões, Potes e caixinhas, Distribuição nos potes, Agendados e empréstimos ou Vários arquivos juntos). Depois de ler o arquivo, a tela se adapta ao conteúdo e mostra controles e resumos específicos para cada tipo — e, quando há vários tipos no mesmo lote, oferece pílulas de filtro no topo.
+- **App vazio e vários arquivos:** dá para importar direto da tela de boas-vindas ou de Contas, mesmo sem nenhuma conta cadastrada, e escolher vários arquivos de uma vez. Tudo passa por uma única tela de conferência antes de gravar, nesta ordem: potes, contas e cartões, extratos, faturas (da mais antiga para a mais nova), agendados, empréstimos e, por último, distribuição nos potes.
 - **Arquivos sem cabeçalho (CSV e OFX):** quando há mais de uma conta ou cartão no app, a tela pede para você escolher qual conta recebe o arquivo em vez de adivinhar. Em OFX, se o banco repetir o mesmo `FITID` em lançamentos diferentes, o app avisa sem descartar a compra real.
 - **Conta ou cartão que ainda não existe:** se um extrato, fatura ou transferência citar uma conta ou cartão que não está no app nem nos outros arquivos, a própria tela de importação oferece criar (ou escolher um existente) antes de gravar — sempre só depois da sua confirmação. Para conta, sugere `saldo_inicial` na data do primeiro lançamento; para cartão, sugere o dia de vencimento a partir de `vencimento` e pede o dia de fechamento, sem inventar. Em pagamento de fatura cujo cartão não existe no app, também dá para lançar como gasto.
 - **Mesmo nome entre conta e cartão:** não bloqueia a importação; a tela permite renomear ou escolher uma conta/cartão existente.
@@ -130,6 +131,36 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 - `guardado`: dinheiro que já está separado, só em pote novo.
 - Em app vazio, o arquivo com potes substitui os potes iniciais.
 
+### Distribuição nos potes
+
+Pode vir sozinho ou junto com qualquer outro bloco no mesmo arquivo.
+
+```json
+{
+  "distribuicao": [
+    { "mes": "2026-12", "pote": "Mercado", "valor": 700.00 },
+    { "mes": "2026-12", "pote": "Luz", "valor": 150.00 },
+    { "mes": "2026-12", "cartao": "Cartão Teste", "valor": 400.00 }
+  ]
+}
+```
+
+| Campo | O que é |
+|---|---|
+| `mes` | Obrigatório. Mês no formato `AAAA-MM` (ex.: `"2026-12"`). |
+| `pote` | Nome do pote no app. Use `pote` **ou** `cartao`, nunca os dois na mesma linha. |
+| `cartao` | Nome do cartão no app, para definir a reserva de pagamento da fatura daquele cartão. |
+| `valor` | Obrigatório. Total distribuído naquele pote ou cartão no mês, em reais (`>= 0`). Valor `0` zera. |
+
+Regras da distribuição:
+- **Substitui, não soma:** o valor substitui o que estava distribuído naquele pote/cartão e mês. Importar o mesmo arquivo duas vezes não muda nada; potes, cartões e meses fora do arquivo ficam como estão.
+- **Aplicada por último:** entra depois de contas, cartões, potes, lançamentos, agendados e empréstimos do mesmo lote.
+- **Comparação de nomes:** ignora maiúsculas, acentos e espaços extras. Se o nome não existir no app ou servir para mais de um pote/cartão, o app não cria nem adivinha — permite escolher na tela ou pular.
+- **Linhas recusadas e repetidas:** linhas com mês inválido (ex.: `"2026-13"`), valor negativo/inválido, ou com `pote` e `cartao` juntos (ou nenhum dos dois) são recusadas com o motivo. Linhas repetidas para o mesmo pote/cartão e mês avisam e pedem para escolher qual valor usar, sem somar.
+- **Sem mexer em saldos nem faturas:** distribuir não cria lançamentos e não muda saldo de conta, valor de fatura nem patrimônio.
+- **Conferência e dinheiro livre:** antes de gravar, a tela mostra por mês cada pote/cartão, o valor de agora, o valor novo e o "Livre para distribuir" antes e depois, permitindo desmarcar cada linha. Se o total passar do dinheiro livre, o app avisa quanto falta e pede confirmação, sem cortar valores sozinho.
+- **Desfazer:** a importação inteira (incluindo a distribuição) pode ser desfeita de uma vez pelo botão Desfazer.
+
 ### Mais detalhe em um lançamento
 
 | Campo | O que é |
@@ -139,4 +170,45 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 | `pj` | `true` em renda da PJ: separa o imposto pela porcentagem de Configurações. |
 | `imposto` | Com `pj`, o valor do imposto em reais, se for outro. |
 
-Todas as listas podem vir no mesmo arquivo ou em arquivos separados escolhidos de uma vez. Contas e potes entram primeiro, então os lançamentos podem citar os novos.
+Todas as listas podem vir no mesmo arquivo ou em arquivos separados escolhidos de uma vez. Contas e potes entram primeiro, então os lançamentos podem citar os novos; a distribuição entra por último.
+
+## Instruções de conversão para IA
+
+Se você enviar PDFs de fatura, extratos, planilhas ou anotações para uma IA gerar o JSON do Alexmoney (iPhone), pode colar as instruções abaixo junto com os documentos:
+
+```text
+Converta os documentos financeiros enviados em um ou mais arquivos JSON válidos para o app Alexmoney (iPhone), seguindo estritamente estas regras:
+
+1. Formato geral:
+   - Valores sempre em reais com ponto decimal (ex.: 85.90), nunca texto com "R$".
+   - Datas em "AAAA-MM-DD" e meses em "AAAA-MM".
+   - Um arquivo por fatura ou por extrato (nunca misturar "fatura" e "extrato" no mesmo JSON).
+   - Blocos aceitos (sozinhos ou juntos): "potes", "contas", "cartoes", "emprestimos", "agendados", "fatura" + "lancamentos", "extrato" + "lancamentos", e "distribuicao".
+
+2. Fatura de cartão:
+   - Cabeçalho: "fatura": { "cartao": "...", "vencimento": "AAAA-MM-DD", "total": 0.00, "saldo_anterior": 0.00 }.
+   - Em "lancamentos": compra/encargo positivo, estorno/crédito negativo. Não incluir o pagamento da fatura passada.
+   - Em compra parcelada vinda da fatura, usar "parcela": "3/6" (sem "parcelas") e "valor" de UMA parcela; a data pode ser a da compra original.
+   - Confira antes de entregar: soma dos itens == total - saldo_anterior.
+
+3. Extrato de conta:
+   - Cabeçalho: "extrato": { "conta": "...", "saldo_inicial": 0.00, "saldo_final": 0.00 }.
+   - Em "lancamentos": entrada positiva, saída negativa. Use "tipo": "transferencia" com "para" quando for pagamento de fatura ou transferência entre contas do usuário.
+   - Confira antes de entregar: saldo_inicial + soma dos itens == saldo_final.
+
+4. Contas, cartões, potes, agendados e empréstimos:
+   - "contas": [{ "nome": "...", "saldo": 0.00, "data": "AAAA-MM-DD" }]
+   - "cartoes": [{ "nome": "...", "fechamento": 1..31, "vencimento": 1..31, "fatura_fechada": 0, "fatura_aberta": 0, "minimo": 15, "juros": 15 }] (não inventar fechamento/vencimento se não constar).
+   - "potes": [{ "nome": "...", "grupo": "...", "palavras": "...", "meta": { "tipo": "mensal|completar|data", "valor": 0, "ate": "AAAA-MM", "repete": "ano", "total": 0 }, "guardado": 0 }]
+   - "emprestimos": [{ "nome": "...", "parcela": 0.00, "faltam": 1..1200, "juros": 0.0, "dia": 1..31 }]
+   - "agendados": [{ "descricao": "...", "valor": 0.00, "tipo": "gasto|renda|transferencia", "conta": "...", "para": "...", "pote": "...", "repete": "nao|semana|mes|ano", "proxima": "AAAA-MM-DD", "pj": false }]
+
+5. Distribuição nos potes ("distribuicao"):
+   - Formato: "distribuicao": [ { "mes": "AAAA-MM", "pote": "Nome do pote", "valor": 0.00 }, { "mes": "AAAA-MM", "cartao": "Nome do cartão", "valor": 0.00 } ].
+   - Cada linha deve ter "pote" OU "cartao" (nunca os dois juntos, nem nenhum).
+   - "valor" é o TOTAL distribuído naquele pote ou reserva de cartão naquele mês (>= 0; valor 0 zera). Ele substitui o valor do mês, não soma.
+   - Não repetir o mesmo pote/cartão no mesmo mês.
+   - Usar nomes exatos de potes e cartões já existentes ou definidos em "potes"/"cartoes" do mesmo arquivo.
+   - Não inventar valores nem cortar automaticamente; confira se a soma cabe no dinheiro livre do mês.
+```
+

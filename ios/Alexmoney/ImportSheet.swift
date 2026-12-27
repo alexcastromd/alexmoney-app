@@ -1,12 +1,194 @@
 import AlexmoneyCore
 import SwiftUI
 
+/// O que a pessoa quer importar (para escolher antes de abrir o arquivo ou focar a conferência).
+private enum ImportKind: String, CaseIterable, Identifiable, Hashable {
+    case invoice
+    case statement
+    case expenses
+    case accounts
+    case pots
+    case distribution
+    case scheduledLoans
+    case bundle
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .invoice: "Fatura de cartão"
+        case .statement: "Extrato de conta"
+        case .expenses: "Gastos e lançamentos"
+        case .accounts: "Contas e cartões"
+        case .pots: "Potes e caixinhas"
+        case .distribution: "Distribuição nos potes"
+        case .scheduledLoans: "Agendados e empréstimos"
+        case .bundle: "Vários arquivos juntos"
+        }
+    }
+
+    var sheetTitle: String {
+        switch self {
+        case .invoice: "Importar fatura"
+        case .statement: "Importar extrato"
+        case .expenses: "Importar gastos"
+        case .accounts: "Importar contas"
+        case .pots: "Importar potes"
+        case .distribution: "Importar distribuição"
+        case .scheduledLoans: "Agendados e empréstimos"
+        case .bundle: "Importar arquivos"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .invoice: "Compras, parcelas, estornos e conferência do total"
+        case .statement: "Entradas, saídas, Pix e pagamento de fatura"
+        case .expenses: "OFX, CSV ou lista rápida de gastos e rendas"
+        case .accounts: "Cadastrar contas com saldo e cartões com datas"
+        case .pots: "Criar grupos, metas e dinheiro guardado"
+        case .distribution: "Quanto separar em cada pote e cartão por mês"
+        case .scheduledLoans: "Contas fixas, parcelas futuras e empréstimos"
+        case .bundle: "Traga faturas, extratos, potes e tudo de uma vez"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .invoice: "Aceita JSON de fatura (com cartão, vencimento e total) ou CSV/OFX do cartão."
+        case .statement: "Aceita extrato em OFX, CSV ou JSON com saldo inicial e final."
+        case .expenses: "Aceita OFX, CSV ou lista JSON. Você escolhe a conta, o sinal e os potes antes de gravar."
+        case .accounts: "Aceita JSON com \"contas\" e \"cartoes\" (saldos, fechamento, vencimento, mínimo e juros)."
+        case .pots: "Aceita JSON com \"potes\" (grupos, palavras-chave, metas e valor guardado)."
+        case .distribution: "Aceita JSON com \"distribuicao\". Substitui o valor do mês sem criar lançamentos."
+        case .scheduledLoans: "Aceita JSON com \"agendados\" e \"emprestimos\"."
+        case .bundle: "Escolha vários arquivos de uma vez. O app separa cada coisa com suas próprias opções."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .invoice: "creditcard.fill"
+        case .statement: "building.columns.fill"
+        case .expenses: "cart.fill"
+        case .accounts: "wallet.bifold.fill"
+        case .pots: "shippingbox.fill"
+        case .distribution: "drop.fill"
+        case .scheduledLoans: "calendar.badge.clock"
+        case .bundle: "square.stack.3d.up.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .invoice: .potIndigo
+        case .statement: .potBlue
+        case .expenses: .potOrange
+        case .accounts: .potTeal
+        case .pots: .potGreen
+        case .distribution: .potCyan
+        case .scheduledLoans: .potBrown
+        case .bundle: .brand
+        }
+    }
+
+    var pickButtonTitle: String {
+        switch self {
+        case .invoice: "Escolher fatura (JSON, CSV ou OFX)"
+        case .statement: "Escolher extrato (OFX, CSV ou JSON)"
+        case .expenses: "Escolher arquivo (OFX, CSV ou JSON)"
+        case .accounts: "Escolher JSON de contas e cartões"
+        case .pots: "Escolher JSON de potes"
+        case .distribution: "Escolher JSON de distribuição"
+        case .scheduledLoans: "Escolher JSON de agendados/empréstimos"
+        case .bundle: "Escolher arquivos (OFX, CSV ou JSON)"
+        }
+    }
+
+    var pasteTitle: String {
+        switch self {
+        case .invoice: "Colar JSON da fatura"
+        case .statement: "Colar JSON do extrato"
+        case .expenses: "Colar JSON de lançamentos"
+        case .accounts: "Colar JSON de contas e cartões"
+        case .pots: "Colar JSON de potes"
+        case .distribution: "Colar JSON da distribuição"
+        case .scheduledLoans: "Colar JSON de agendados/empréstimos"
+        case .bundle: "Colar JSON"
+        }
+    }
+
+    var acceptsAccountBeforeFile: Bool {
+        switch self {
+        case .invoice, .statement, .expenses: true
+        case .accounts, .pots, .distribution, .scheduledLoans, .bundle: false
+        }
+    }
+}
+
+/// Seções realmente presentes depois que um ou mais arquivos são lidos.
+private enum LoadedSection: String, Identifiable, Hashable {
+    case accounts, cards, pots, statements, invoices, expenses, schedules, loans, distribution
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .accounts: "Contas"
+        case .cards: "Cartões"
+        case .pots: "Potes"
+        case .statements: "Extratos"
+        case .invoices: "Faturas"
+        case .expenses: "Gastos"
+        case .schedules: "Agendados"
+        case .loans: "Empréstimos"
+        case .distribution: "Distribuição"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .accounts: "building.columns.fill"
+        case .cards: "creditcard.fill"
+        case .pots: "shippingbox.fill"
+        case .statements: "arrow.left.arrow.right"
+        case .invoices: "doc.text.fill"
+        case .expenses: "cart.fill"
+        case .schedules: "calendar.badge.clock"
+        case .loans: "banknote.fill"
+        case .distribution: "drop.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .accounts: .potTeal
+        case .cards: .potIndigo
+        case .pots: .potGreen
+        case .statements: .potBlue
+        case .invoices: .potIndigo
+        case .expenses: .potOrange
+        case .schedules: .potBrown
+        case .loans: .potPink
+        case .distribution: .potCyan
+        }
+    }
+}
+
+private struct SectionCount: Identifiable {
+    var section: LoadedSection
+    var count: Int
+    var id: LoadedSection { section }
+}
+
 struct ImportSheet: View {
     @Environment(AppModel.self) private var model
     var account = ""
     /// Arquivo que chegou pelo botão Compartilhar.
     var text = ""
     @State private var state = ImportBatchState()
+    @State private var chosenKind: ImportKind?
+    @State private var activeFilter: LoadedSection?
     @State private var picking = false
     @State private var problem: String?
     @State private var pasting = false
@@ -16,133 +198,63 @@ struct ImportSheet: View {
         ImportBatch.plan(on: model.budget, state: state, today: model.today)
     }
 
+    private var hasFiles: Bool { !state.files.isEmpty }
+
     var body: some View {
         let p = plan
-        let onRows = p.allRows.filter { $0.on && !$0.blocked }
-        let open = p.staged.accountList.filter { !$0.archived }
+        let cashItems = p.items.filter { if case .account(let r) = $0.item.what { return r.type == .cash }; return false }
+        let cardItems = p.items.filter { if case .account(let r) = $0.item.what { return r.type == .card }; return false }
+        let potItems = p.items.filter { if case .pot = $0.item.what { return true }; return false }
+        let schedItems = p.items.filter { if case .schedule = $0.item.what { return true }; return false }
+        let loanItems = p.items.filter { if case .loan = $0.item.what { return true }; return false }
+        let statementFiles = p.files.filter { $0.source == .statement && (!$0.rows.isEmpty || $0.gap != nil) }
+        let invoiceFiles = p.files.filter { $0.source == .invoice && (!$0.rows.isEmpty || $0.gap != nil) }
+        let looseFiles = p.files.filter { $0.source == nil && !$0.rows.isEmpty }
+        let present = presentSections(
+            cash: cashItems, cards: cardItems, pots: potItems,
+            statements: statementFiles, invoices: invoiceFiles, loose: looseFiles,
+            schedules: schedItems, loans: loanItems, dist: p.distributionMonths
+        )
+        let currentFilter = activeFilter.flatMap { f in present.contains(where: { $0.section == f }) ? f : nil }
+        let openAccounts = p.staged.accountList.filter { !$0.archived }
+
         FormSheet(
-            title: "Importar",
-            confirm: "Importar",
+            title: sheetTitle(present: present),
+            confirm: hasFiles ? "Importar" : nil,
             enabled: p.canImport,
-            dirty: !state.files.isEmpty
+            dirty: hasFiles,
+            back: !hasFiles && chosenKind != nil && account.isEmpty ? { chosenKind = nil; problem = nil; pasting = false } : nil,
+            confirmPrompt: p.exceedsFree ? ConfirmPrompt(
+                title: "Passa do dinheiro livre",
+                message: overFreeMessage(p),
+                button: "Importar mesmo assim"
+            ) : nil
         ) {
-            model.change(summary(onRows.count, p.activeItemCount), action: "import", source: .importFile) { b in
+            model.change(summary(p), action: "import", source: .importFile) { b in
                 ImportBatch.commit(p, into: &b)
             }
         } content: {
-            Section {
-                if !p.allRows.isEmpty {
-                    TotalPanel(
-                        title: "\(onRows.count) de \(p.allRows.count) lançamentos",
-                        value: onRows.filter { $0.tx.kind == .expense }.reduce(0) { $0 + $1.tx.v },
-                        note: p.activeItemCount > 0 ? "Total em gastos · mais \(p.activeItemCount) \(p.activeItemCount == 1 ? "item" : "itens")" : "Total em gastos"
-                    )
+            if !hasFiles {
+                if let kind = chosenKind {
+                    kindSetupContent(kind: kind, openAccounts: openAccounts)
                 } else {
-                    Panel {
-                        VStack(spacing: 8) {
-                            Image(systemName: "doc.text.magnifyingglass").font(.system(size: 40)).accessibilityHidden(true)
-                            Text(p.items.isEmpty && p.missing.isEmpty ? "Traga faturas, extratos e mais" : "\(p.activeItemCount) de \(p.items.count + p.missing.count) itens").font(.title3.weight(.bold))
-                            Text(p.items.isEmpty && p.missing.isEmpty ? "Você pode escolher vários arquivos de uma vez. Nada é gravado antes da sua conferência." : "Confira abaixo antes de importar.").font(.subheadline).multilineTextAlignment(.center)
-                        }
-                    }
+                    kindPickerContent
                 }
-            }
-            Section {
-                if !open.isEmpty && needsUsualAccount(p) {
-                    AccountPicker(title: "Conta ou cartão", symbol: "building.columns", accounts: open, selection: $state.usualAccount)
-                }
-                Button(state.files.isEmpty ? "Escolher arquivos OFX, CSV ou JSON" : "Adicionar mais arquivos", systemImage: "doc.badge.plus") { picking = true }
-                if !state.files.isEmpty {
-                    HStack {
-                        Text(state.files.count == 1 ? (state.files[0].fileName ?? "1 arquivo carregado") : "\(state.files.count) arquivos carregados")
-                            .font(.footnote).foregroundStyle(Color.soft)
-                        Spacer()
-                        Button("Limpar", role: .destructive) { clear() }.font(.footnote)
-                    }
-                }
-                DisclosureGroup("Colar JSON", isExpanded: $pasting) {
-                    TextField("Cole aqui", text: $pasted, axis: .vertical).lineLimit(3...8).font(.callout.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    Button("Ler") { appendTexts([(nil, pasted)]); pasted = "" }.disabled(pasted.isEmpty)
-                }
-                if canFlip(p) {
-                    Toggle("Gasto é valor positivo", isOn: Binding {
-                        state.flipOverride ?? p.files.first?.flip ?? false
-                    } set: { state.flipOverride = $0 })
-                }
-            } footer: {
-                if let problem { Hint(problem, alert: true) }
-                else if p.files.contains(where: \.needsAccountChoice) { Hint("Escolha acima a conta ou o cartão que recebe estes lançamentos.", alert: true) }
-                else if !p.allRows.isEmpty { Text(tally(p, on: onRows.count)) }
-                else if p.bad > 0 { Hint("\(p.bad) \(p.bad == 1 ? "item recusado" : "itens recusados"). Veja o motivo abaixo.", alert: true) }
-            }
-
-            if !p.fileErrors.isEmpty {
-                Section("Arquivos com erro") {
-                    ForEach(p.fileErrors) { err in
-                        VStack(alignment: .leading, spacing: 2) {
-                            if let name = err.fileName { Text(name).font(.headline) }
-                            Hint(err.message, alert: true).font(.footnote)
-                        }
-                    }
-                }
-            }
-
-            if !p.missing.isEmpty {
-                Section("Contas e cartões que faltam") {
-                    ForEach(p.missing) { m in
-                        MissingAccountRow(
-                            missing: missingBinding(for: m),
-                            existing: p.staged.accountList.filter { !$0.archived && $0.type == m.type }
-                        )
-                    }
-                }
-            }
-
-            let checked = p.files.filter { $0.gap != nil }
-            if !checked.isEmpty {
-                Section("Conferência dos totais") {
-                    ForEach(checked) { f in checkLine(f, many: checked.count > 1) }
-                }
-            }
-
-            if !p.rejected.isEmpty {
-                Section("Itens recusados (\(p.rejected.count))") {
-                    ForEach(p.rejected) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                            Text(item.reason).font(.footnote).foregroundStyle(Color.miss)
-                        }
-                    }
-                }
-            }
-
-            if !p.items.isEmpty {
-                Section("Potes, contas, cartões, agendados e empréstimos") {
-                    ForEach(p.items) { item in
-                        BatchItemLine(
-                            item: item,
-                            existingSameType: existingAccounts(for: item, in: p.staged),
-                            resolution: Binding { state.itemResolutions[item.id] } set: { state.itemResolutions[item.id] = $0 },
-                            on: Binding { !state.disabledItems.contains(item.id) && item.problem == nil } set: { on in
-                                if on { state.disabledItems.remove(item.id) } else { state.disabledItems.insert(item.id) }
-                            }
-                        )
-                    }
-                }
-            }
-
-            ForEach(p.files) { f in
-                if !f.rows.isEmpty {
-                    Section(p.files.count > 1 ? fileHeader(f) : "Lançamentos") {
-                        ForEach(f.rows) { row in
-                            ImportLine(
-                                row: row,
-                                staged: p.staged,
-                                edit: editBinding(fileIndex: f.fileIndex, rowId: row.id)
-                            )
-                        }
-                    }
-                }
+            } else {
+                loadedContent(
+                    p: p,
+                    present: present,
+                    filter: currentFilter,
+                    openAccounts: openAccounts,
+                    cashItems: cashItems,
+                    cardItems: cardItems,
+                    potItems: potItems,
+                    statementFiles: statementFiles,
+                    invoiceFiles: invoiceFiles,
+                    looseFiles: looseFiles,
+                    schedItems: schedItems,
+                    loanItems: loanItems
+                )
             }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
@@ -155,16 +267,746 @@ struct ImportSheet: View {
         }
         .onAppear {
             if state.usualAccount.isEmpty {
-                if !account.isEmpty { state.usualAccount = account }
-                else if model.activeAccounts.count == 1 { state.usualAccount = model.activeAccounts[0].id }
+                if !account.isEmpty {
+                    state.usualAccount = account
+                    if chosenKind == nil {
+                        chosenKind = model.budget.isCard(account) ? .invoice : .statement
+                    }
+                } else if model.activeAccounts.count == 1 {
+                    state.usualAccount = model.activeAccounts[0].id
+                }
             }
             if !text.isEmpty && state.files.isEmpty { appendTexts([(nil, text)]) }
         }
     }
 
+    // ---------- estado inicial: escolher o que importar ----------
+
+    @ViewBuilder
+    private var kindPickerContent: some View {
+        Section {
+            Panel {
+                VStack(spacing: 8) {
+                    Image(systemName: "square.and.arrow.down.on.square.fill")
+                        .font(.system(size: 36))
+                        .accessibilityHidden(true)
+                    Text("O que você quer importar?")
+                        .font(.title3.weight(.bold))
+                    Text("Escolha abaixo ou envie vários arquivos de uma vez. As opções se adaptam ao que vier no arquivo.")
+                        .font(.subheadline)
+                        .multilineTextAlignment(.center)
+                }
+            }
+        }
+
+        Section("Movimentos do dia a dia") {
+            kindRow(.invoice)
+            kindRow(.statement)
+            kindRow(.expenses)
+        }
+
+        Section("Orçamento e planejamento") {
+            kindRow(.distribution)
+            kindRow(.pots)
+            kindRow(.accounts)
+            kindRow(.scheduledLoans)
+        }
+
+        Section("Pacote completo") {
+            kindRow(.bundle)
+        } footer: {
+            if let problem { Hint(problem, alert: true) }
+            else { Text("Nada é gravado antes da sua conferência.") }
+        }
+    }
+
+    private func kindRow(_ kind: ImportKind) -> some View {
+        Button {
+            problem = nil
+            chosenKind = kind
+            if kind == .invoice {
+                let cards = model.activeAccounts.filter(\.isCard)
+                if !cards.contains(where: { $0.id == state.usualAccount }) {
+                    state.usualAccount = cards.count == 1 ? cards[0].id : ""
+                }
+            } else if kind == .statement {
+                let cash = model.activeAccounts.filter { !$0.isCard }
+                if !cash.contains(where: { $0.id == state.usualAccount }) {
+                    state.usualAccount = cash.count == 1 ? cash[0].id : ""
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Seal(symbol: kind.symbol, color: kind.color)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(kind.title).fontWeight(.semibold).foregroundStyle(Color.primary)
+                    Text(kind.subtitle).font(.footnote).foregroundStyle(Color.soft)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.soft)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func kindSetupContent(kind: ImportKind, openAccounts: [Account]) -> some View {
+        let filteredAccounts: [Account] = {
+            switch kind {
+            case .invoice: openAccounts.filter(\.isCard)
+            case .statement: openAccounts.filter { !$0.isCard }
+            default: openAccounts
+            }
+        }()
+
+        Section {
+            Panel(color: kind.color) {
+                VStack(spacing: 8) {
+                    Image(systemName: kind.symbol)
+                        .font(.system(size: 36))
+                        .accessibilityHidden(true)
+                    Text(kind.title).font(.title3.weight(.bold))
+                    Text(kind.hint).font(.subheadline).multilineTextAlignment(.center)
+                }
+            }
+        }
+
+        Section {
+            if kind.acceptsAccountBeforeFile && !filteredAccounts.isEmpty {
+                AccountPicker(
+                    title: kind == .invoice ? "Cartão" : kind == .statement ? "Conta" : "Conta ou cartão",
+                    symbol: kind == .invoice ? "creditcard" : "building.columns",
+                    accounts: filteredAccounts,
+                    selection: $state.usualAccount
+                )
+            }
+            Button(kind.pickButtonTitle, systemImage: "doc.badge.plus") { picking = true }
+            DisclosureGroup(kind.pasteTitle, isExpanded: $pasting) {
+                TextField("Cole o JSON aqui", text: $pasted, axis: .vertical)
+                    .lineLimit(3...8)
+                    .font(.callout.monospaced())
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button("Ler conteúdo") {
+                    appendTexts([(nil, pasted)])
+                    pasted = ""
+                }
+                .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        } footer: {
+            if let problem { Hint(problem, alert: true) }
+            else { Text("Se o arquivo tiver mais de um tipo (por exemplo, fatura e distribuição), o app reconhece tudo automaticamente.") }
+        }
+    }
+
+    // ---------- estado carregado: seções e controles específicos por tipo ----------
+
+    @ViewBuilder
+    private func loadedContent(
+        p: ImportBatchPlan,
+        present: [SectionCount],
+        filter: LoadedSection?,
+        openAccounts: [Account],
+        cashItems: [BatchItem],
+        cardItems: [BatchItem],
+        potItems: [BatchItem],
+        statementFiles: [BatchFilePlan],
+        invoiceFiles: [BatchFilePlan],
+        looseFiles: [BatchFilePlan],
+        schedItems: [BatchItem],
+        loanItems: [BatchItem]
+    ) -> some View {
+        // 1. Painel de topo adaptado ao tipo importado
+        Section {
+            heroPanel(
+                p: p,
+                present: present,
+                cashItems: cashItems,
+                cardItems: cardItems,
+                potItems: potItems,
+                statementFiles: statementFiles,
+                invoiceFiles: invoiceFiles,
+                looseFiles: looseFiles,
+                schedItems: schedItems,
+                loanItems: loanItems
+            )
+        }
+
+        // 2. Filtro por tipo quando o lote traz mais de uma categoria
+        if present.count > 1 {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        filterChip(title: "Tudo", symbol: "square.grid.2x2", color: .brand, selected: filter == nil) {
+                            activeFilter = nil
+                        }
+                        ForEach(present) { entry in
+                            filterChip(
+                                title: "\(entry.section.title) (\(entry.count))",
+                                symbol: entry.section.symbol,
+                                color: entry.section.color,
+                                selected: filter == entry.section
+                            ) {
+                                activeFilter = filter == entry.section ? nil : entry.section
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                .listRowBackground(Color.clear)
+            }
+        }
+
+        // 3. Arquivos carregados + adicionar mais / colar
+        Section {
+            HStack {
+                Label(
+                    state.files.count == 1 ? (state.files[0].fileName ?? "1 arquivo carregado") : "\(state.files.count) arquivos carregados",
+                    systemImage: "doc.on.doc"
+                )
+                .font(.footnote)
+                .foregroundStyle(Color.soft)
+                Spacer()
+                Button("Trocar / Limpar", role: .destructive) { clear() }
+                    .font(.footnote)
+            }
+            Button("Adicionar mais arquivos", systemImage: "doc.badge.plus") { picking = true }
+            DisclosureGroup("Colar outro JSON", isExpanded: $pasting) {
+                TextField("Cole aqui", text: $pasted, axis: .vertical)
+                    .lineLimit(3...8)
+                    .font(.callout.monospaced())
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button("Ler") {
+                    appendTexts([(nil, pasted)])
+                    pasted = ""
+                }
+                .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if !openAccounts.isEmpty && needsUsualAccount(p) {
+                AccountPicker(title: "Conta ou cartão", symbol: "building.columns", accounts: openAccounts, selection: $state.usualAccount)
+            }
+            if canFlip(p) {
+                Toggle("Gasto é valor positivo", isOn: Binding {
+                    state.flipOverride ?? p.files.first?.flip ?? false
+                } set: { state.flipOverride = $0 })
+            }
+        } footer: {
+            if let problem { Hint(problem, alert: true) }
+            else if p.unresolvedDistributionDuplicates > 0 {
+                Hint("Há linhas repetidas na distribuição. Escolha abaixo qual valor usar (sem somar).", alert: true)
+            } else if p.files.contains(where: \.needsAccountChoice) {
+                Hint("Escolha acima a conta ou o cartão que recebe os lançamentos sem cabeçalho.", alert: true)
+            } else if p.bad > 0 {
+                Hint("\(p.bad) \(p.bad == 1 ? "item recusado" : "itens recusados"). Veja o motivo abaixo.", alert: true)
+            }
+        }
+
+        // 4. Erros estruturais e contas/cartões faltantes (sempre visíveis)
+        if !p.fileErrors.isEmpty {
+            Section("Arquivos com erro") {
+                ForEach(p.fileErrors) { err in
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let name = err.fileName { Text(name).font(.headline) }
+                        Hint(err.message, alert: true).font(.footnote)
+                    }
+                }
+            }
+        }
+
+        if !p.missing.isEmpty {
+            Section("Contas e cartões que faltam") {
+                ForEach(p.missing) { m in
+                    MissingAccountRow(
+                        missing: missingBinding(for: m),
+                        existing: p.staged.accountList.filter { !$0.archived && $0.type == m.type }
+                    )
+                }
+            }
+        }
+
+        // 5. Seções específicas por tipo (filtráveis quando há múltiplos tipos)
+        Group {
+            if !cashItems.isEmpty && (filter == nil || filter == .accounts) {
+                Section {
+                    ForEach(cashItems) { item in
+                        TypedItemRow(
+                            item: item,
+                            existingSameType: existingAccounts(for: item, in: p.staged),
+                            resolution: Binding { state.itemResolutions[item.id] } set: { state.itemResolutions[item.id] = $0 },
+                            on: itemToggleBinding(item)
+                        )
+                    }
+                } header: {
+                    sectionHeader("Contas bancárias (\(cashItems.count))", items: cashItems)
+                }
+            }
+
+            if !cardItems.isEmpty && (filter == nil || filter == .cards) {
+                Section {
+                    ForEach(cardItems) { item in
+                        TypedItemRow(
+                            item: item,
+                            existingSameType: existingAccounts(for: item, in: p.staged),
+                            resolution: Binding { state.itemResolutions[item.id] } set: { state.itemResolutions[item.id] = $0 },
+                            on: itemToggleBinding(item)
+                        )
+                    }
+                } header: {
+                    sectionHeader("Cartões de crédito (\(cardItems.count))", items: cardItems)
+                }
+            }
+
+            if !potItems.isEmpty && (filter == nil || filter == .pots) {
+                Section {
+                    ForEach(potItems) { item in
+                        TypedItemRow(
+                            item: item,
+                            existingSameType: [],
+                            resolution: .constant(nil),
+                            on: itemToggleBinding(item)
+                        )
+                    }
+                } header: {
+                    sectionHeader("Potes e caixinhas (\(potItems.count))", items: potItems)
+                }
+            }
+        }
+
+        Group {
+            if !statementFiles.isEmpty && (filter == nil || filter == .statements) {
+                ForEach(statementFiles) { f in
+                    Section {
+                        statementSummaryRow(f)
+                        ForEach(f.rows) { row in
+                            ImportLine(
+                                row: row,
+                                staged: p.staged,
+                                isInvoice: false,
+                                edit: editBinding(fileIndex: f.fileIndex, rowId: row.id)
+                            )
+                        }
+                    } header: {
+                        Text(fileHeader(f))
+                    } footer: {
+                        Text(fileTally(f))
+                    }
+                }
+            }
+
+            if !invoiceFiles.isEmpty && (filter == nil || filter == .invoices) {
+                ForEach(invoiceFiles) { f in
+                    Section {
+                        invoiceSummaryRow(f)
+                        ForEach(f.rows) { row in
+                            ImportLine(
+                                row: row,
+                                staged: p.staged,
+                                isInvoice: true,
+                                edit: editBinding(fileIndex: f.fileIndex, rowId: row.id)
+                            )
+                        }
+                    } header: {
+                        Text(fileHeader(f))
+                    } footer: {
+                        Text(fileTally(f))
+                    }
+                }
+            }
+
+            if !looseFiles.isEmpty && (filter == nil || filter == .expenses) {
+                ForEach(looseFiles) { f in
+                    Section {
+                        ForEach(f.rows) { row in
+                            ImportLine(
+                                row: row,
+                                staged: p.staged,
+                                isInvoice: f.resolvedAccountId.map { p.staged.isCard($0) } ?? false,
+                                edit: editBinding(fileIndex: f.fileIndex, rowId: row.id)
+                            )
+                        }
+                    } header: {
+                        Text(f.fileName ?? "Gastos e lançamentos")
+                    } footer: {
+                        Text(fileTally(f))
+                    }
+                }
+            }
+        }
+
+        Group {
+            if !schedItems.isEmpty && (filter == nil || filter == .schedules) {
+                Section {
+                    ForEach(schedItems) { item in
+                        TypedItemRow(
+                            item: item,
+                            existingSameType: [],
+                            resolution: .constant(nil),
+                            on: itemToggleBinding(item)
+                        )
+                    }
+                } header: {
+                    sectionHeader("Agendados e contas fixas (\(schedItems.count))", items: schedItems)
+                }
+            }
+
+            if !loanItems.isEmpty && (filter == nil || filter == .loans) {
+                Section {
+                    ForEach(loanItems) { item in
+                        TypedItemRow(
+                            item: item,
+                            existingSameType: [],
+                            resolution: .constant(nil),
+                            on: itemToggleBinding(item)
+                        )
+                    }
+                } header: {
+                    sectionHeader("Empréstimos (\(loanItems.count))", items: loanItems)
+                }
+            }
+
+            if !p.distributionMonths.isEmpty && (filter == nil || filter == .distribution) {
+                ForEach(p.distributionMonths) { m in
+                    Section {
+                        DistributionMonthSummaryRow(month: m)
+                        ForEach(m.duplicates) { group in
+                            DistributionDuplicateRow(
+                                group: group,
+                                rows: m.rows.filter { group.rowIds.contains($0.id) },
+                                choice: Binding { state.distributionDuplicates[group.id] } set: { state.distributionDuplicates[group.id] = $0 }
+                            )
+                        }
+                        ForEach(m.rows) { row in
+                            DistributionImportLine(
+                                row: row,
+                                staged: p.staged,
+                                resolution: Binding { state.distributionResolutions[row.id] } set: { state.distributionResolutions[row.id] = $0 },
+                                on: Binding { row.on } set: { on in
+                                    if on { state.disabledDistributions.remove(row.id) } else { state.disabledDistributions.insert(row.id) }
+                                }
+                            )
+                        }
+                    } header: {
+                        Text("Distribuição · \(monthLong(m.month).capitalizedFirst)")
+                    } footer: {
+                        Text("O valor novo substitui o que estava distribuído no mês, sem criar lançamentos.")
+                    }
+                }
+            }
+
+            // 6. Itens recusados com motivo
+            if !p.rejected.isEmpty {
+                Section("Itens recusados (\(p.rejected.count))") {
+                    ForEach(p.rejected) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(item.title).fontWeight(.medium)
+                                if let fn = item.fileName, state.files.count > 1 {
+                                    Spacer()
+                                    Text(fn).font(.caption).foregroundStyle(Color.soft)
+                                }
+                            }
+                            Text(item.reason).font(.footnote).foregroundStyle(Color.miss)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- painel de topo adaptativo ----------
+
+    @ViewBuilder
+    private func heroPanel(
+        p: ImportBatchPlan,
+        present: [SectionCount],
+        cashItems: [BatchItem],
+        cardItems: [BatchItem],
+        potItems: [BatchItem],
+        statementFiles: [BatchFilePlan],
+        invoiceFiles: [BatchFilePlan],
+        looseFiles: [BatchFilePlan],
+        schedItems: [BatchItem],
+        loanItems: [BatchItem]
+    ) -> some View {
+        if present.count == 1, let only = present.first?.section {
+            switch only {
+            case .invoices:
+                let active = invoiceFiles.flatMap(\.rows).filter { $0.on && !$0.blocked }
+                let net = active.reduce(0) { sum, row in
+                    let one = row.tx.n > 1 ? Engine.parcels(row.tx.v, row.tx.n)[row.tx.first - 1] : row.tx.v
+                    return sum + (row.tx.kind == .refund ? -one : one)
+                }
+                let firstCard = invoiceFiles.first?.accountName ?? "Cartão"
+                let cardColor = CardColor.of(firstCard)
+                let gapOk = invoiceFiles.allSatisfy { ($0.gap ?? 0) == 0 }
+                let title = invoiceFiles.count == 1 ? fileHeader(invoiceFiles[0]) : "\(invoiceFiles.count) faturas de cartão"
+                TotalPanel(
+                    title: title,
+                    value: net,
+                    note: "\(active.count) itens marcados · " + (gapOk ? "Soma bate com o total" : "Confira a diferença abaixo"),
+                    color: cardColor.1,
+                    water: cardColor.0
+                )
+            case .statements:
+                let active = statementFiles.flatMap(\.rows).filter { $0.on && !$0.blocked }
+                let inflows = active.filter { $0.tx.kind == .income }.reduce(0) { $0 + $1.tx.v }
+                let outflows = active.filter { $0.tx.kind == .expense || $0.tx.kind == .transfer }.reduce(0) { $0 + $1.tx.v }
+                let title = statementFiles.count == 1 ? fileHeader(statementFiles[0]) : "\(statementFiles.count) extratos de conta"
+                Panel(color: .band) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(title, systemImage: "building.columns.fill").font(.subheadline.weight(.semibold))
+                        HStack(spacing: 16) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Entradas").font(.caption).opacity(0.8)
+                                Text("+\(reais(inflows))").font(.title3.weight(.bold)).monospacedDigit()
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Saídas").font(.caption).opacity(0.8)
+                                Text("-\(reais(outflows))").font(.title3.weight(.bold)).monospacedDigit()
+                            }
+                            Spacer()
+                        }
+                        Text("\(active.count) de \(statementFiles.flatMap(\.rows).count) lançamentos marcados")
+                            .font(.footnote).opacity(0.9)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            case .distribution:
+                let first = p.distributionMonths.first
+                let color: Color = p.exceedsFree ? .miss : .band
+                Panel(color: color) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(
+                            p.distributionMonths.count == 1
+                                ? "Distribuição · \(monthLong(first?.month ?? "").capitalizedFirst)"
+                                : "Distribuição em \(p.distributionMonths.count) meses",
+                            systemImage: "drop.fill"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        if let m = first, p.distributionMonths.count == 1 {
+                            Text("Livre para distribuir").font(.caption).opacity(0.85)
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(reais(m.freeBefore)).font(.title3.weight(.semibold)).opacity(0.8).monospacedDigit()
+                                Image(systemName: "arrow.right").font(.subheadline)
+                                Text(reais(m.freeAfter)).font(.title2.weight(.bold)).monospacedDigit()
+                            }
+                            if m.exceedsFree {
+                                Text("Faltam \(reais(m.shortfall)) — nada será cortado sem sua confirmação.")
+                                    .font(.footnote.weight(.semibold))
+                            } else {
+                                Text("\(p.activeDistributionCount) de \(p.allDistributions.count) linhas marcadas")
+                                    .font(.footnote).opacity(0.9)
+                            }
+                        } else {
+                            Text("\(p.activeDistributionCount) de \(p.allDistributions.count) linhas marcadas")
+                                .font(.title3.weight(.bold))
+                            if p.exceedsFree {
+                                Text("Passa do dinheiro livre em pelo menos um mês. Confira abaixo.")
+                                    .font(.footnote.weight(.semibold))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            case .pots:
+                let activePots = potItems.filter { $0.on && $0.problem == nil }
+                let saved = activePots.reduce(0) { sum, it in
+                    if case .pot(let r) = it.item.what, !it.known { return sum + r.saved }
+                    return sum
+                }
+                Panel(color: .potGreen) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Potes e caixinhas", systemImage: "shippingbox.fill").font(.subheadline.weight(.semibold))
+                        Text("\(activePots.count) de \(potItems.count) potes").font(.title2.weight(.bold))
+                        Text(saved > 0 ? "Total guardado nos potes novos: \(reais(saved))" : "Confira grupos e metas abaixo antes de importar.")
+                            .font(.footnote).opacity(0.92)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            case .accounts, .cards:
+                let activeAcc = (cashItems + cardItems).filter { $0.on && $0.problem == nil }
+                let totalBal = activeAcc.reduce(0) { sum, it in
+                    if case .account(let r) = it.item.what, r.type == .cash { return sum + r.balance }
+                    return sum
+                }
+                Panel(color: only == .cards ? .potIndigo : .potTeal) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(only == .cards ? "Cartões de crédito" : "Contas bancárias", systemImage: only.symbol).font(.subheadline.weight(.semibold))
+                        Text("\(activeAcc.count) de \(cashItems.count + cardItems.count) selecionados").font(.title2.weight(.bold))
+                        if only == .accounts {
+                            Text("Soma dos saldos iniciais: \(reais(totalBal))").font(.footnote).opacity(0.92).monospacedDigit()
+                        } else {
+                            Text("Confira fechamento, vencimento e faturas abaixo.").font(.footnote).opacity(0.92)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            case .expenses:
+                let onRows = looseFiles.flatMap(\.rows).filter { $0.on && !$0.blocked }
+                let totalExp = onRows.filter { $0.tx.kind == .expense }.reduce(0) { $0 + $1.tx.v }
+                TotalPanel(
+                    title: "\(onRows.count) de \(looseFiles.flatMap(\.rows).count) lançamentos",
+                    value: totalExp,
+                    note: "Total em gastos",
+                    color: .band
+                )
+            case .schedules, .loans:
+                let active = (schedItems + loanItems).filter { $0.on && $0.problem == nil }
+                Panel(color: only.color) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(only.title, systemImage: only.symbol).font(.subheadline.weight(.semibold))
+                        Text("\(active.count) de \(schedItems.count + loanItems.count) selecionados").font(.title2.weight(.bold))
+                        Text("Confira valores e datas abaixo antes de importar.").font(.footnote).opacity(0.92)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        } else {
+            let parts = present.map { "\($0.count) \($0.section.title.lowercased())" }
+            Panel(color: p.exceedsFree ? .miss : .band) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Conferência por tipo", systemImage: "square.stack.3d.up.fill").font(.subheadline.weight(.semibold))
+                    Text(parts.isEmpty ? "Confira os avisos abaixo" : parts.joined(separator: " · "))
+                        .font(.headline.weight(.bold))
+                    Text(p.exceedsFree
+                         ? "A distribuição passa do dinheiro livre. Confira a aba Distribuição antes de importar."
+                         : "Toque em um tipo abaixo para filtrar ou revise tudo na ordem de gravação.")
+                        .font(.footnote).opacity(0.9)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    // ---------- sub-blocos de resumo ----------
+
+    private func filterChip(title: String, symbol: String, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .foregroundStyle(selected ? .white : Color.primary)
+                .background(selected ? color : Color.card, in: .capsule)
+                .overlay {
+                    Capsule().strokeBorder(selected ? color : Color.soft.opacity(0.25), lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sectionHeader(_ title: String, items: [BatchItem]) -> some View {
+        let toggleable = items.filter { $0.problem == nil }
+        let allOn = !toggleable.isEmpty && toggleable.allSatisfy(\.on)
+        return HStack {
+            Text(title)
+            Spacer()
+            if toggleable.count > 1 {
+                Button(allOn ? "Desmarcar" : "Marcar todos") {
+                    for it in toggleable {
+                        if allOn { state.disabledItems.insert(it.id) } else { state.disabledItems.remove(it.id) }
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .textCase(nil)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func invoiceSummaryRow(_ f: BatchFilePlan) -> some View {
+        let onRows = f.rows.filter { $0.on && !$0.blocked }
+        let charges = onRows.filter { $0.tx.kind == .expense }.reduce(0) { $0 + ($1.tx.n > 1 ? Engine.parcels($1.tx.v, $1.tx.n)[$1.tx.first - 1] : $1.tx.v) }
+        let refunds = onRows.filter { $0.tx.kind == .refund }.reduce(0) { $0 + ($1.tx.n > 1 ? Engine.parcels($1.tx.v, $1.tx.n)[$1.tx.first - 1] : $1.tx.v) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Compras: \(reais(charges))", systemImage: "creditcard")
+                    .font(.footnote.weight(.semibold))
+                if refunds > 0 {
+                    Text("· Estornos: -\(reais(refunds))")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.good)
+                }
+            }
+            .monospacedDigit()
+            if let gap = f.gap {
+                if gap == 0 {
+                    Label("A soma bate com o total da fatura", systemImage: "checkmark.circle.fill")
+                        .font(.footnote).foregroundStyle(Color.good)
+                } else {
+                    Label("Diferença de \(reais(abs(gap))) em relação ao total da fatura", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(Color.miss)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func statementSummaryRow(_ f: BatchFilePlan) -> some View {
+        let onRows = f.rows.filter { $0.on && !$0.blocked }
+        let inflows = onRows.filter { $0.tx.kind == .income }.reduce(0) { $0 + $1.tx.v }
+        let outflows = onRows.filter { $0.tx.kind == .expense || $0.tx.kind == .transfer }.reduce(0) { $0 + $1.tx.v }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text("Entradas: +\(reais(inflows))").font(.footnote.weight(.semibold)).foregroundStyle(Color.good)
+                Text("Saídas: -\(reais(outflows))").font(.footnote.weight(.semibold))
+            }
+            .monospacedDigit()
+            if let gap = f.gap {
+                if gap == 0 {
+                    Label("A soma bate com o saldo final do extrato", systemImage: "checkmark.circle.fill")
+                        .font(.footnote).foregroundStyle(Color.good)
+                } else {
+                    Label("Diferença de \(reais(abs(gap))) em relação ao saldo final", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(Color.miss)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    // ---------- helpers ----------
+
+    private func presentSections(
+        cash: [BatchItem],
+        cards: [BatchItem],
+        pots: [BatchItem],
+        statements: [BatchFilePlan],
+        invoices: [BatchFilePlan],
+        loose: [BatchFilePlan],
+        schedules: [BatchItem],
+        loans: [BatchItem],
+        dist: [DistributionMonthPlan]
+    ) -> [SectionCount] {
+        var out: [SectionCount] = []
+        if !cash.isEmpty { out.append(SectionCount(section: .accounts, count: cash.count)) }
+        if !cards.isEmpty { out.append(SectionCount(section: .cards, count: cards.count)) }
+        if !pots.isEmpty { out.append(SectionCount(section: .pots, count: pots.count)) }
+        if !statements.isEmpty { out.append(SectionCount(section: .statements, count: statements.flatMap(\.rows).count)) }
+        if !invoices.isEmpty { out.append(SectionCount(section: .invoices, count: invoices.flatMap(\.rows).count)) }
+        if !loose.isEmpty { out.append(SectionCount(section: .expenses, count: loose.flatMap(\.rows).count)) }
+        if !schedules.isEmpty { out.append(SectionCount(section: .schedules, count: schedules.count)) }
+        if !loans.isEmpty { out.append(SectionCount(section: .loans, count: loans.count)) }
+        if !dist.isEmpty { out.append(SectionCount(section: .distribution, count: dist.flatMap(\.rows).count)) }
+        return out
+    }
+
+    private func sheetTitle(present: [SectionCount]) -> String {
+        if !hasFiles { return chosenKind?.sheetTitle ?? "Importar" }
+        if present.count == 1, let only = present.first?.section {
+            return "Importar " + only.title.lowercased()
+        }
+        return "Conferir importação"
+    }
+
     private func clear() {
         let usual = state.usualAccount
         state = ImportBatchState(files: [], usualAccount: usual)
+        activeFilter = nil
         problem = nil
     }
 
@@ -173,7 +1015,7 @@ struct ImportSheet: View {
         for (name, raw) in inputs {
             var f = Importer.read(raw)
             f.fileName = name
-            if f.error != nil || !f.rows.isEmpty || !f.items.isEmpty || !f.rejected.isEmpty {
+            if f.error != nil || !f.rows.isEmpty || !f.items.isEmpty || !f.distributions.isEmpty || !f.rejected.isEmpty {
                 state.files.append(f)
                 added += 1
             } else if f.bad > 0 {
@@ -186,14 +1028,14 @@ struct ImportSheet: View {
         } else if state.files.isEmpty {
             problem = badOnly > 0
                 ? "Não consegui ler nenhum item. Se for uma cópia do Alexmoney, use Restaurar cópia."
-                : "Não encontrei lançamentos. Use um extrato em OFX ou CSV, ou um JSON válido; PDF ainda não funciona."
+                : "Não encontrei dados para importar. Use OFX, CSV ou um JSON válido; PDF ainda não funciona."
         }
     }
 
     private func needsUsualAccount(_ p: ImportBatchPlan) -> Bool {
         let unnamedFile = state.files.contains { !$0.rows.isEmpty && $0.source == nil }
         let unnamedSchedule = state.files.contains { f in f.items.contains { if case .schedule(let s) = $0.what { s.acc == nil } else { false } } }
-        return unnamedFile || unnamedSchedule || p.files.contains(where: \.needsAccountChoice) || p.files.isEmpty
+        return unnamedFile || unnamedSchedule || p.files.contains(where: \.needsAccountChoice)
     }
 
     private func canFlip(_ p: ImportBatchPlan) -> Bool {
@@ -207,6 +1049,14 @@ struct ImportSheet: View {
         return staged.accountList.filter { !$0.archived && $0.type == r.type }
     }
 
+    private func itemToggleBinding(_ item: BatchItem) -> Binding<Bool> {
+        Binding {
+            !state.disabledItems.contains(item.id) && item.problem == nil
+        } set: { on in
+            if on { state.disabledItems.remove(item.id) } else { state.disabledItems.insert(item.id) }
+        }
+    }
+
     private func missingBinding(for m: MissingAccount) -> Binding<MissingAccount> {
         Binding { state.missing[m.id] ?? m } set: { state.missing[m.id] = $0 }
     }
@@ -218,34 +1068,38 @@ struct ImportSheet: View {
 
     private func fileHeader(_ f: BatchFilePlan) -> String {
         if let acc = f.accountName {
-            if f.source == .invoice, let inv = f.invoiceMonth { return "Fatura \(acc) (\(inv))" }
+            if f.source == .invoice, let inv = f.invoiceMonth { return "Fatura \(acc) · \(monthShort(inv))" }
             return f.source == .statement ? "Extrato \(acc)" : acc
         }
         return f.fileName ?? "Lançamentos"
     }
 
-    @ViewBuilder private func checkLine(_ f: BatchFilePlan, many: Bool) -> some View {
-        if let gap = f.gap {
-            let prefix = many ? "\(fileHeader(f)): " : ""
-            let whole = f.source == .invoice ? "o total da fatura" : "o saldo final do extrato"
-            if gap == 0 { Label("\(prefix)A soma bate com \(whole)", systemImage: "checkmark.circle") }
-            else { Hint("\(prefix)A soma não bate com \(whole): diferença de \(reais(abs(gap))). Confira antes de importar.", alert: true) }
+    private func fileTally(_ f: BatchFilePlan) -> String {
+        let on = f.rows.filter { $0.on && !$0.blocked }.count
+        let skipped = f.rows.filter { $0.skip != nil }.count
+        return "\(f.rows.count) linhas, \(skipped) já lançadas ou ignoradas. Vou importar \(on)."
+    }
+
+    private func overFreeMessage(_ p: ImportBatchPlan) -> String {
+        let parts = p.distributionMonths.filter(\.exceedsFree).map { m in
+            "\(monthLong(m.month)): faltam \(reais(m.shortfall))"
         }
+        return "O total distribuído passa do dinheiro livre (\(parts.joined(separator: "; "))). Os valores não serão cortados e o livre ficará negativo. Deseja importar mesmo assim?"
     }
 
-    private func tally(_ p: ImportBatchPlan, on: Int) -> String {
-        let skipped = p.allRows.filter { $0.skip != nil }.count
-        let bad = p.bad > 0 ? " Mais \(p.bad) que não consegui ler." : ""
-        return "\(p.allRows.count) linhas, \(skipped) já lançadas ou ignoradas.\(bad) Vou importar \(on)."
-    }
-
-    private func summary(_ rows: Int, _ items: Int) -> String {
+    private func summary(_ p: ImportBatchPlan) -> String {
         var done: [String] = []
+        let rows = p.activeRowCount
+        let items = p.activeItemCount
+        let dists = p.activeDistributionCount
         if rows > 0 { done.append(rows == 1 ? "1 lançamento" : "\(rows) lançamentos") }
         if items > 0 { done.append(items == 1 ? "1 item" : "\(items) itens") }
-        return "Importado: " + done.joined(separator: " e ")
+        if dists > 0 { done.append(dists == 1 ? "1 distribuição" : "\(dists) distribuições") }
+        return "Importado: " + done.joined(separator: ", ")
     }
 }
+
+// ---------- linhas específicas por tipo ----------
 
 /// Cria ou vincula uma conta ou cartão citado no arquivo que ainda não existe no app.
 private struct MissingAccountRow: View {
@@ -272,7 +1126,10 @@ private struct MissingAccountRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\"\(missing.rawName)\" não está no app").font(.headline)
+            HStack(spacing: 10) {
+                Seal(symbol: missing.type == .card ? "creditcard.fill" : "building.columns.fill", color: missing.type == .card ? .potIndigo : .potTeal)
+                Text("\"\(missing.rawName)\" não está no app").font(.headline)
+            }
             Picker("O que fazer", selection: mode) {
                 Text(missing.type == .card ? "Criar cartão" : "Criar conta").tag(Mode.create)
                 if missing.fromTransfer { Text("Lançar como gasto").tag(Mode.expense) }
@@ -308,8 +1165,8 @@ private struct MissingAccountRow: View {
     }
 }
 
-/// Conta, cartão, pote, empréstimo ou agendado.
-private struct BatchItemLine: View {
+/// Linha visual diferenciada para conta, cartão, pote, empréstimo ou agendado.
+private struct TypedItemRow: View {
     var item: BatchItem
     var existingSameType: [Account]
     @Binding var resolution: ItemResolution?
@@ -319,10 +1176,25 @@ private struct BatchItemLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle(isOn: $on) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    Text(item.problem ?? (item.known ? detail + ". Atualiza o que já existe" : detail))
-                        .font(.footnote).foregroundStyle(item.problem == nil ? Color.soft : Color.miss).monospacedDigit()
+                HStack(spacing: 12) {
+                    Seal(symbol: icon.symbol, color: icon.color)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(title).fontWeight(.medium)
+                            if item.problem == nil {
+                                Text(item.known ? "Atualiza" : "Novo")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .foregroundStyle(item.known ? Color.soft : icon.color)
+                                    .background((item.known ? Color.soft : icon.color).opacity(0.14), in: .capsule)
+                            }
+                        }
+                        Text(item.problem ?? detail)
+                            .font(.footnote)
+                            .foregroundStyle(item.problem == nil ? Color.soft : Color.miss)
+                            .monospacedDigit()
+                    }
                 }
             }
             .disabled(item.problem != nil)
@@ -353,6 +1225,20 @@ private struct BatchItemLine: View {
         }
     }
 
+    private var icon: (symbol: String, color: Color) {
+        switch item.item.what {
+        case .account(let r):
+            r.type == .card ? ("creditcard.fill", CardColor.of(r.name).0) : ("building.columns.fill", .potTeal)
+        case .pot(let r):
+            let found = PotIcon.find(PotIcon.key("", Pot(name: r.name)))
+            return (found.symbol, found.color)
+        case .loan:
+            ("banknote.fill", .potPink)
+        case .schedule(let r):
+            r.kind == .income ? ("arrow.down.left", .good) : ("calendar.badge.clock", .potBrown)
+        }
+    }
+
     private var title: String {
         switch item.item.what {
         case .account(let r): r.name
@@ -361,66 +1247,99 @@ private struct BatchItemLine: View {
         case .schedule(let r): r.desc.isEmpty ? TxRow.title(r.kind) : r.desc
         }
     }
+
     private var detail: String {
         switch item.item.what {
-        case .account(let r): account(r)
-        case .pot(let r): pot(r)
-        case .loan(let r): loan(r)
-        case .schedule(let r): schedule(r)
+        case .account(let r): accountDetail(r)
+        case .pot(let r): potDetail(r)
+        case .loan(let r): loanDetail(r)
+        case .schedule(let r): scheduleDetail(r)
         }
     }
-    private func account(_ r: AccountRow) -> String {
-        if r.type == .cash { return "Conta, saldo de " + reais(r.balance) + (r.date.map { " em " + dayNumeric($0) } ?? "") }
-        var out = "Cartão, fecha dia \(r.close) e vence dia \(r.due)"
-        if r.closed > 0 { out += ", fechada " + reais(r.closed) }
-        if r.open > 0 { out += ", aberta " + reais(r.open) }
-        return out
+
+    private func accountDetail(_ r: AccountRow) -> String {
+        if r.type == .cash {
+            return "Saldo inicial \(reais(r.balance))" + (r.date.map { " em \(dayNumeric($0))" } ?? "")
+        }
+        var out = ["Fecha dia \(r.close)", "vence dia \(r.due)"]
+        if r.closed > 0 { out.append("fechada \(reais(r.closed))") }
+        if r.open > 0 { out.append("aberta \(reais(r.open))") }
+        if let m = r.minPct { out.append("mín. \(percentText(m))%") }
+        if let j = r.rate { out.append("juros \(percentText(j))% a.m.") }
+        return out.joined(separator: " · ")
     }
-    private func pot(_ r: PotRow) -> String {
-        var out = ["Pote"]
+
+    private func potDetail(_ r: PotRow) -> String {
+        var out: [String] = []
         if let g = r.group { out.append(g) }
         if let g = r.goal {
             switch g.t {
-            case .month: out.append("meta de \(reais(g.v)) por mês")
-            case .refill: out.append("completar até \(reais(g.v)) por mês")
-            case .by: out.append("juntar \(reais(g.v)) até \(monthLong(g.by ?? ""))")
+            case .month: out.append("meta \(reais(g.v))/mês")
+            case .refill: out.append("completar até \(reais(g.v))")
+            case .by: out.append("juntar \(reais(g.v)) até \(monthShort(g.by ?? ""))")
             }
         }
         if r.saved > 0 && !item.known { out.append("\(reais(r.saved)) guardados") }
-        return out.joined(separator: ", ")
+        return out.isEmpty ? "Pote de orçamento" : out.joined(separator: " · ")
     }
-    private func loan(_ r: LoanRow) -> String {
-        var out = ["Empréstimo", (r.left == 1 ? "falta 1 parcela de " : "faltam \(r.left) parcelas de ") + reais(r.parcel)]
+
+    private func loanDetail(_ r: LoanRow) -> String {
+        var out = [(r.left == 1 ? "1 parcela de " : "\(r.left) parcelas de ") + reais(r.parcel)]
         if let day = r.day { out.append("dia \(day)") }
-        if let rate = r.rate { out.append("\(percentText(rate))% ao mês") }
-        return out.joined(separator: ", ")
+        if let rate = r.rate { out.append("\(percentText(rate))% a.m.") }
+        return out.joined(separator: " · ")
     }
-    private func schedule(_ r: ScheduleRow) -> String {
+
+    private func scheduleDetail(_ r: ScheduleRow) -> String {
         let how: String
         switch r.freq {
-        case .once: how = "uma vez, em " + dayNumeric(r.next)
-        case .week: how = "toda semana, desde " + dayNumeric(r.next)
+        case .once: how = "uma vez em \(dayNumeric(r.next))"
+        case .week: how = "toda semana"
         case .month: how = "todo mês, dia \(Dates.day(r.next))"
-        case .year: how = "todo ano, em " + dayShort(r.next)
+        case .year: how = "todo ano em \(dayShort(r.next))"
         }
-        return "Agendado, " + reais(r.kind == .income ? r.v : -r.v) + ", " + how
+        return "\(reais(r.kind == .income ? r.v : -r.v)) · \(how)"
     }
 }
 
+/// Linha de lançamento (fatura, extrato ou lista avulsa), com ícone e controles específicos do tipo.
 private struct ImportLine: View {
     var row: ImportRow
     /// Já com as contas e os potes que vêm no lote.
     var staged: Budget
+    var isInvoice: Bool
     @Binding var edit: BatchRowEdit
 
     var body: some View {
         let t = row.tx
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: Binding { row.on } set: { edit.on = $0 }) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(t.desc.isEmpty ? TxRow.title(t.kind) : t.desc)
-                    Text(detail)
-                        .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                HStack(spacing: 10) {
+                    Seal(symbol: mark.symbol, color: mark.color)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(t.desc.isEmpty ? TxRow.title(t.kind) : t.desc).fontWeight(.medium)
+                            if t.n > 1 {
+                                Text("\(t.first)/\(t.n)")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .foregroundStyle(Color.potIndigo)
+                                    .background(Color.potIndigo.opacity(0.14), in: .capsule)
+                            } else if t.kind == .refund {
+                                Text("Estorno")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .foregroundStyle(Color.good)
+                                    .background(Color.good.opacity(0.14), in: .capsule)
+                            }
+                        }
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(row.skip != nil ? Color.soft : Color.secondary)
+                            .monospacedDigit()
+                    }
                 }
             }
             .disabled(row.blocked || !row.choices.isEmpty)
@@ -444,8 +1363,8 @@ private struct ImportLine: View {
                             .font(.subheadline)
                     }
                 case .transfer:
-                    Text(staged.isCard(t.to) ? "Pagamento: \(name(t.to))" : "Para \(name(t.to))")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    Label(staged.isCard(t.to) ? "Pagamento: \(name(t.to))" : "Para \(name(t.to))", systemImage: staged.isCard(t.to) ? "creditcard" : "arrow.left.arrow.right")
+                        .font(.footnote).foregroundStyle(.secondary)
                 case .income:
                     if t.payback != nil {
                         Button("Não é devolução", systemImage: "person.2.slash") { edit.clearPayback = true }
@@ -459,14 +1378,254 @@ private struct ImportLine: View {
         }
     }
 
+    private var mark: (symbol: String, color: Color) {
+        let t = row.tx
+        switch t.kind {
+        case .expense:
+            if t.isSplit { return ("arrow.triangle.branch", .potOrange) }
+            if let c = t.cat, let p = staged.cats[c] {
+                let found = PotIcon.find(PotIcon.key(c, p))
+                return (found.symbol, found.color)
+            }
+            return (isInvoice ? "creditcard.fill" : "cart.fill", isInvoice ? .potIndigo : .potOrange)
+        case .refund: return ("arrow.uturn.backward", .good)
+        case .income: return ("arrow.down.left", .good)
+        case .transfer: return (staged.isCard(t.to) ? "creditcard.fill" : "arrow.left.arrow.right", .potIndigo)
+        case .start: return ("flag.fill", .potGray)
+        case .adjust: return ("slider.horizontal.3", .potGray)
+        }
+    }
+
     private func name(_ id: String?) -> String { id.flatMap { staged.accounts[$0]?.label } ?? "Conta removida" }
+
     private var detail: String {
         let t = row.tx, v = t.n > 1 ? Engine.parcels(t.v, t.n)[t.first - 1] : t.v
         var out = [dayShort(t.date), reais(t.kind == .expense || t.kind == .transfer ? -v : v)]
         if t.n > 1 { out.append("parcela \(t.first) de \(t.n)") }
-        if !t.clr { out.append(staged.isCard(t.acc) ? "Cartão \(name(t.acc))" : name(t.acc)) }
+        if !isInvoice && !t.clr { out.append(staged.isCard(t.acc) ? "Cartão \(name(t.acc))" : name(t.acc)) }
         if let note = row.skip ?? row.warn { out.append(note) }
         if !t.note.isEmpty { out.append(t.note) }
-        return out.joined(separator: ", ")
+        return out.joined(separator: " · ")
+    }
+}
+
+// ---------- distribuição nos potes ----------
+
+/// Mostra "Livre para distribuir" antes e depois no mês, e alerta se passar do livre.
+private struct DistributionMonthSummaryRow: View {
+    var month: DistributionMonthPlan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Livre antes").font(.caption).foregroundStyle(Color.soft)
+                    Text(reais(month.freeBefore))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(month.freeBefore < 0 ? Color.miss : Color.primary)
+                        .monospacedDigit()
+                }
+                Spacer()
+                Image(systemName: "arrow.right").foregroundStyle(Color.soft)
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("Livre depois").font(.caption).foregroundStyle(Color.soft)
+                    Text(reais(month.freeAfter))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(month.freeAfter < 0 ? Color.miss : Color.good)
+                        .monospacedDigit()
+                }
+            }
+            if month.exceedsFree {
+                Label(
+                    "Passa do dinheiro livre: faltam \(reais(month.shortfall)). Os valores não foram cortados.",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Color.miss)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// Aviso e escolha para linhas repetidas do mesmo pote ou cartão no mesmo mês (sem somar).
+private struct DistributionDuplicateRow: View {
+    var group: DistributionDuplicateGroup
+    var rows: [DistributionRowPlan]
+    @Binding var choice: DistributionDuplicateChoice?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(
+                "Linha repetida para \(group.targetName) neste mês",
+                systemImage: "exclamationmark.circle.fill"
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.miss)
+
+            Text("Escolha qual valor usar (os valores não são somados):")
+                .font(.footnote)
+                .foregroundStyle(Color.soft)
+
+            Menu(menuLabel) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { idx, r in
+                    Button("Usar \(reais(r.value)) (linha \(idx + 1))") {
+                        choice = .keep(r.id)
+                    }
+                }
+                Button("Não alterar (pular)") {
+                    choice = .skip
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var menuLabel: String {
+        switch choice {
+        case nil: "Escolher valor"
+        case .skip: "Não alterar (pulado)"
+        case .keep(let id):
+            if let r = rows.first(where: { $0.id == id }) {
+                "Escolhido: \(reais(r.value))"
+            } else {
+                "Escolher valor"
+            }
+        }
+    }
+}
+
+/// Uma linha de distribuição: mostra pote/cartão, valor de agora → valor novo e permite desmarcar ou resolver nome.
+private struct DistributionImportLine: View {
+    var row: DistributionRowPlan
+    var staged: Budget
+    @Binding var resolution: DistributionResolution?
+    @Binding var on: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch row.status {
+            case .ready:
+                Toggle(isOn: $on) {
+                    HStack(spacing: 10) {
+                        Seal(symbol: icon.symbol, color: icon.color)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.targetName ?? row.rawName).fontWeight(.medium)
+                            Text(comparisonText)
+                                .font(.footnote)
+                                .foregroundStyle(row.unchanged ? Color.soft : Color.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                if resolution != nil {
+                    Button("Trocar \(row.kind == .pot ? "pote" : "cartão") escolhido (\"\(row.rawName)\")") {
+                        resolution = nil
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Color.soft)
+                }
+            case .notFound:
+                unresolvedBlock(
+                    message: row.skipped
+                        ? "\"\(row.rawName)\" pulado."
+                        : "\(row.kind == .pot ? "Pote" : "Cartão") \"\(row.rawName)\" não existe no app (\(reais(row.value))).",
+                    candidates: []
+                )
+            case .ambiguous(let ids):
+                unresolvedBlock(
+                    message: row.skipped
+                        ? "\"\(row.rawName)\" pulado."
+                        : "\"\(row.rawName)\" serve para mais de um \(row.kind == .pot ? "pote" : "cartão") (\(reais(row.value))).",
+                    candidates: ids
+                )
+            case .duplicate:
+                HStack(spacing: 10) {
+                    Seal(symbol: icon.symbol, color: .potGray)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.targetName ?? row.rawName).foregroundStyle(Color.soft)
+                        Text(row.skipped ? "\(reais(row.value)) · ignorada por repetição" : "\(reais(row.value)) · escolha acima")
+                            .font(.footnote).foregroundStyle(Color.soft).monospacedDigit()
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func unresolvedBlock(message: String, candidates: [String]) -> some View {
+        let pots = staged.catList.filter { !$0.hidden }
+        let cards = staged.accountList.filter { !$0.archived && $0.isCard }
+        VStack(alignment: .leading, spacing: 6) {
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(row.skipped ? Color.soft : Color.miss)
+            HStack(spacing: 12) {
+                if row.kind == .pot {
+                    Menu("Escolher pote") {
+                        if !candidates.isEmpty {
+                            Section("Nomes parecidos") {
+                                ForEach(candidates, id: \.self) { id in
+                                    if let p = staged.cats[id] {
+                                        Button("\(p.name) (\(p.group))") { resolution = .target(id) }
+                                    }
+                                }
+                            }
+                        }
+                        ForEach(pots) { p in
+                            Button("\(p.name) · \(p.group)") { resolution = .target(p.id) }
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                } else {
+                    Menu("Escolher cartão") {
+                        if !candidates.isEmpty {
+                            Section("Nomes parecidos") {
+                                ForEach(candidates, id: \.self) { key in
+                                    if let cid = cardId(key), let c = staged.accounts[cid] {
+                                        Button(c.label) { resolution = .target(key) }
+                                    }
+                                }
+                            }
+                        }
+                        ForEach(cards) { c in
+                            Button(c.label) { resolution = .target(cardKey(c.id)) }
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                }
+                if !row.skipped {
+                    Button("Pular") { resolution = .skip }
+                        .font(.subheadline)
+                        .foregroundStyle(Color.soft)
+                }
+            }
+        }
+    }
+
+    private var icon: (symbol: String, color: Color) {
+        if row.kind == .card {
+            let cid = row.targetKey.flatMap(cardId)
+            let name = cid.flatMap { staged.accounts[$0]?.name } ?? row.rawName
+            return ("creditcard.fill", CardColor.of(name).0)
+        }
+        if let key = row.targetKey, let p = staged.cats[key] {
+            let found = PotIcon.find(PotIcon.key(key, p))
+            return (found.symbol, found.color)
+        }
+        return ("drop.fill", .potCyan)
+    }
+
+    private var comparisonText: String {
+        if row.unchanged {
+            return "Já está em \(reais(row.value)) · sem mudança"
+        }
+        if row.value == 0 {
+            return "Agora: \(reais(row.currentValue)) → Zerar (R$ 0,00)"
+        }
+        return "Agora: \(reais(row.currentValue)) → Novo: \(reais(row.value))"
     }
 }

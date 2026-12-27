@@ -49,6 +49,19 @@ public struct ImportItem: Equatable, Identifiable, Sendable {
     public var first: Bool { switch what { case .account, .pot: true; case .loan, .schedule: false } }
 }
 
+/// Uma linha do bloco "distribuicao" no JSON: substitui o valor distribuído no pote ou reserva do cartão naquele mês.
+public struct DistributionRow: Equatable, Sendable {
+    public enum TargetKind: Equatable, Sendable { case pot, card }
+    public var month: String
+    public var kind: TargetKind
+    public var name: String
+    /// Total distribuído no mês, em centavos (>= 0; zero zera).
+    public var value: Int
+    public init(month: String, kind: TargetKind, name: String, value: Int) {
+        self.month = month; self.kind = kind; self.name = name; self.value = value
+    }
+}
+
 extension Importer {
     /// As listas que não são de lançamentos, na ordem em que entram.
     private static let readers: [(keys: [String], label: String, read: (JSONValue) -> Result<ImportItem.What, Invalid>)] = [
@@ -59,6 +72,7 @@ extension Importer {
         (["agendados"], "Agendado", { jsonSchedule($0).map { .schedule($0) } }),
     ]
     static let itemKeys = Set(readers.flatMap(\.keys))
+    static let distributionKeys: Set<String> = ["distribuicao", "distribuicoes"]
 
     static func items(_ o: Fields) -> (items: [ImportItem], rejected: [RejectedItem]) {
         var out: [ImportItem] = [], rejected: [RejectedItem] = []
@@ -77,6 +91,73 @@ extension Importer {
             }
         }
         return (out, rejected)
+    }
+
+    static func distributions(_ o: Fields) -> (rows: [DistributionRow], rejected: [RejectedItem], found: Bool) {
+        var out: [DistributionRow] = [], rejected: [RejectedItem] = [], found = false
+        for k in ["distribuicao", "distribuicoes"] {
+            guard let raw = o.all[k] else { continue }
+            found = true
+            let list: [JSONValue]
+            switch raw {
+            case .list(let l): list = l
+            case .object: list = [raw]
+            default:
+                rejected.append(RejectedItem(id: rejected.count, title: "Distribuição", reason: "O campo \"distribuicao\" precisa ser uma lista."))
+                continue
+            }
+            for (idx, x) in list.enumerated() {
+                switch jsonDistribution(x) {
+                case .success(let row): out.append(row)
+                case .failure(let e):
+                    let f = Fields(x)
+                    let target = f?.text("pote") ?? f?.text("cartao")
+                    let mes = f?.text("mes")
+                    let title: String
+                    if let target, let mes { title = "\(target) (\(mes))" }
+                    else if let target { title = target }
+                    else if let mes { title = "Distribuição (\(mes))" }
+                    else { title = "Distribuição #\(idx + 1)" }
+                    rejected.append(RejectedItem(id: rejected.count, title: title, reason: e.message))
+                }
+            }
+        }
+        return (out, rejected, found)
+    }
+
+    private static func jsonDistribution(_ item: JSONValue) -> Result<DistributionRow, Invalid> {
+        guard let o = Fields(item) else { return .failure(Invalid("Linha de distribuição inválida.")) }
+        guard let rawMonth = o.text("mes") else { return .failure(Invalid("Falta o mês (use AAAA-MM).")) }
+        guard Dates.isReasonableMonth(rawMonth) else { return .failure(Invalid("Mês inválido (\(rawMonth)). Use AAAA-MM.")) }
+        let potName = o.text("pote")
+        let cardName = o.text("cartao")
+        if potName != nil && cardName != nil {
+            return .failure(Invalid("Informe só pote ou só cartão na mesma linha, não os dois."))
+        }
+        guard potName != nil || cardName != nil else {
+            return .failure(Invalid("Informe o nome do pote ou do cartão."))
+        }
+        guard let rawVal = o.all["valor"] else { return .failure(Invalid("Falta o valor.")) }
+        let centsValue: Int
+        switch rawVal {
+        case .number(let d):
+            guard d.isFinite else { return .failure(Invalid("Valor inválido.")) }
+            if d < 0 { return .failure(Invalid("Valor não pode ser negativo.")) }
+            guard d * 100 <= Double(maxAmount) else { return .failure(Invalid("Valor muito alto.")) }
+            centsValue = Int((d * 100 + 0.5).rounded(.down))
+        case .text(let raw):
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { return .failure(Invalid("Falta o valor.")) }
+            guard let v = money(trimmed) else { return .failure(Invalid("Valor inválido (\(trimmed)).")) }
+            let hasNegSign = trimmed.hasPrefix("-") || trimmed.hasPrefix("\u{2212}") || trimmed.hasPrefix("\u{2013}")
+                || trimmed.hasSuffix("-") || (trimmed.hasPrefix("(") && trimmed.hasSuffix(")")) || trimmed.uppercased().hasSuffix("D")
+            if v < 0 || hasNegSign { return .failure(Invalid("Valor não pode ser negativo.")) }
+            centsValue = v
+        default:
+            return .failure(Invalid("Valor inválido."))
+        }
+        let kind: DistributionRow.TargetKind = potName != nil ? .pot : .card
+        return .success(DistributionRow(month: rawMonth, kind: kind, name: potName ?? cardName!, value: centsValue))
     }
 
     /// O nome da conta diz que é conta, para não se confundir com o cartão do mesmo banco.

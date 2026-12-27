@@ -199,7 +199,7 @@ struct AccountsView: View {
     @ViewBuilder private var settings: some View {
         header("Mais")
         Fields {
-            action("Importar fatura ou extrato", "square.and.arrow.down") { sheet = .importFile }
+            action("Importar", "square.and.arrow.down") { sheet = .importFile }
             action("Configurações", "gearshape") { model.showingSettings = true }
         }
     }

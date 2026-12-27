@@ -429,6 +429,13 @@ struct AccountPicker: View {
 }
 
 // ---------- janelas ----------
+/// Confirmação opcional antes de executar a ação principal de um `FormSheet`.
+struct ConfirmPrompt {
+    var title: String
+    var message: String
+    var button: String
+}
+
 /// Moldura das janelas com formulário: Fechar no alto, confirmar embaixo com o erro logo acima.
 struct FormSheet<Content: View>: View {
     var title: String
@@ -437,11 +444,14 @@ struct FormSheet<Content: View>: View {
     var dirty = false
     /// Volta um passo dentro da mesma janela, no lugar de Fechar.
     var back: (() -> Void)?
+    /// Quando informado, pede confirmação explícita antes de rodar `action`.
+    var confirmPrompt: ConfirmPrompt? = nil
     var action: () throws -> Void
     @ViewBuilder var content: Content
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var asking = false
+    @State private var confirming = false
 
     var body: some View {
         NavigationStack {
@@ -464,6 +474,12 @@ struct FormSheet<Content: View>: View {
                 }
             }
             .safeAreaInset(edge: .bottom) { if let confirm { SaveBar(title: confirm, enabled: enabled, error: error, action: submit) } }
+            .alert(confirmPrompt?.title ?? "", isPresented: $confirming) {
+                Button(confirmPrompt?.button ?? "Confirmar") { runAction() }
+                Button("Voltar e conferir", role: .cancel) {}
+            } message: {
+                Text(confirmPrompt?.message ?? "")
+            }
         }
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(dirty)
@@ -471,6 +487,10 @@ struct FormSheet<Content: View>: View {
     }
 
     private func submit() {
+        if confirmPrompt != nil { confirming = true } else { runAction() }
+    }
+
+    private func runAction() {
         error = nil
         do { try action(); dismiss() } catch let e as Invalid { withAnimation { error = e.message } } catch { self.error = "Não foi possível salvar." }
     }
