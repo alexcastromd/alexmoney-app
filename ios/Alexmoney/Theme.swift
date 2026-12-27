@@ -89,4 +89,8 @@ func dayLong(_ d: String) -> String { Dates.date(d).formatted(.dateTime.weekday(
 func dayNumeric(_ d: String) -> String { Dates.date(d).formatted(.dateTime.day(.twoDigits).month(.twoDigits).year().locale(br)) }
 func monthName(_ m: String) -> String { Dates.date(m + "-01").formatted(.dateTime.month(.wide).locale(br)) }
 
+let hiddenText = "••••"
+let hiddenSpoken = "valor oculto"
+func monthNum(_ m: String) -> String { "\(m.suffix(2))/\(m.prefix(4))" }
+
 extension String { var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }

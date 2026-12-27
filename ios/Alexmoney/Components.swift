@@ -52,13 +52,21 @@ struct Jar: View {
 /// R$ e centavos menores que o valor.
 struct Money: View {
     var value: Int
+    var hidden = false
     var body: some View {
-        let t = num(abs(value)), small = Font.title3.weight(.semibold)
-        Text("\(Text(verbatim: value < 0 ? "-R$ " : "R$ ").font(small))\(Text(t.dropLast(3)))\(Text(t.suffix(3)).font(small))")
-            .font(.largeTitle.weight(.bold))
-            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
-            .accessibilityLabel(reais(value))
-            .contentTransition(.numericText(value: Double(value)))
+        if hidden {
+            Text(hiddenText)
+                .font(.largeTitle.weight(.bold))
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .accessibilityLabel(hiddenSpoken)
+        } else {
+            let t = num(abs(value)), small = Font.title3.weight(.semibold)
+            Text("\(Text(verbatim: value < 0 ? "-R$ " : "R$ ").font(small))\(Text(t.dropLast(3)))\(Text(t.suffix(3)).font(small))")
+                .font(.largeTitle.weight(.bold))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                .accessibilityLabel(reais(value))
+                .contentTransition(.numericText(value: Double(value)))
+        }
     }
 }
 
@@ -154,10 +162,15 @@ struct SmallTitle: View {
 struct GroupTitle: View {
     var title: String
     var total: String?
+    var hidden = false
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title).frame(maxWidth: .infinity, alignment: .leading)
-            if let total { Text(total).monospacedDigit() }
+            if hidden {
+                Text(hiddenText).accessibilityLabel(hiddenSpoken)
+            } else if let total {
+                Text(total).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+            }
         }
         .font(.title3.weight(.bold)).foregroundStyle(Color.primary).textCase(nil)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
@@ -214,6 +227,8 @@ struct Row<Icon: View>: View {
     var detail = ""
     var value = ""
     var valueColor = Color.primary
+    var detailSpoken: String?
+    var valueSpoken: String?
     @ViewBuilder var icon: Icon
     @Environment(\.dynamicTypeSize) private var size
     var body: some View {
@@ -223,11 +238,17 @@ struct Row<Icon: View>: View {
             layout {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).fontWeight(.medium)
-                    if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Color.soft) }
+                    if !detail.isEmpty {
+                        Text(detail).font(.subheadline).foregroundStyle(Color.soft)
+                            .accessibilityLabel(detailSpoken ?? detail)
+                    }
                 }
                 .lineLimit(size.isAccessibilitySize ? nil : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !value.isEmpty { Text(value).fontWeight(.semibold).monospacedDigit().foregroundStyle(valueColor).lineLimit(1).fixedSize() }
+                if !value.isEmpty {
+                    Text(value).fontWeight(.semibold).monospacedDigit().foregroundStyle(valueColor).lineLimit(1).fixedSize()
+                        .accessibilityLabel(valueSpoken ?? value)
+                }
             }
         }
         .contentShape(.rect)

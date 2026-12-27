@@ -109,6 +109,38 @@ public struct CardStatus: Identifiable, Sendable {
         let before = list.reduce(0) { $0 + ($1.inv < inv ? $1.open : 0) }
         return i.paid + min(i.open, max(0, reserve - before))
     }
+
+    /// Tudo que está em aberto nas faturas depois da fatura atual (`next`).
+    /// Somado a `toPay`, fecha o total devido no cartão (inclusive quando a atual já fechou e a próxima está aberta).
+    public var upcoming: Int { list.filter { $0.inv > next.inv }.reduce(0) { $0 + $1.open } }
+    /// Total devido no cartão (soma de todas as faturas em aberto).
+    public var totalDue: Int { list.reduce(0) { $0 + $1.open } }
+}
+
+/// Resumo patrimonial: contas, faturas atuais dos cartões e empréstimos.
+public struct Wealth: Equatable, Sendable {
+    public var cash: Int
+    public var bills: Int
+    public var loans: Int
+    public var net: Int { cash - bills - loans }
+    public init(cash: Int, bills: Int, loans: Int) { self.cash = cash; self.bills = bills; self.loans = loans }
+}
+
+/// Parcelamento de fatura em andamento em um cartão (só informativo; já entra nas faturas do cartão).
+public struct Refinancing: Identifiable, Equatable, Sendable {
+    public var id: String
+    public var cardId: String
+    public var cardName: String
+    public var parcel: Int
+    public var left: Int
+    public var total: Int
+    public var balance: Int
+    public var ends: String
+    public var done: Int { max(0, total - left) }
+    public init(id: String, cardId: String, cardName: String, parcel: Int, left: Int, total: Int, balance: Int, ends: String) {
+        self.id = id; self.cardId = cardId; self.cardName = cardName; self.parcel = parcel
+        self.left = left; self.total = total; self.balance = balance; self.ends = ends
+    }
 }
 
 /// Um gasto em que outra pessoa ainda deve `left`.
@@ -553,6 +585,45 @@ public enum Engine {
         l.left = left
         while l.left < 1200 && loanStatus(b, l).left < left { l.left += 1 }
         return l.left
+    }
+
+    // ---------- patrimônio e faturas parceladas (iPhone) ----------
+    /// Patrimônio = contas − faturas atuais − empréstimos.
+    public static func wealth(_ b: Budget, cards: [CardStatus]) -> Wealth {
+        let cash = b.accountList.filter { !$0.isCard }.reduce(0) { $0 + accountBalance(b, $1.id) }
+        let bills = cards.filter { !$0.card.archived }.reduce(0) { $0 + $1.toPay }
+        let loans = b.loanList.reduce(0) { $0 + loanStatus(b, $1).balance }
+        return Wealth(cash: cash, bills: bills, loans: loans)
+    }
+    public static func wealth(_ b: Budget, _ calc: Calc, today: String) -> Wealth {
+        let active = b.accountList.filter { $0.isCard && !$0.archived }.compactMap { cardStatus(b, calc, $0.id, today: today) }
+        return wealth(b, cards: active)
+    }
+
+    /// Faturas parceladas com parcelas ainda por vencer depois da fatura atual de cada cartão ativo.
+    /// Compras parceladas comuns ficam de fora; parcelamentos criados no app (`cat == "par"`) ou importados entram sozinhos e somem ao acabar.
+    public static func refinancings(_ b: Budget, cards: [CardStatus]) -> [Refinancing] {
+        let byId = Dictionary(uniqueKeysWithValues: cards.filter { !$0.card.archived }.map { ($0.id, $0) })
+        var out: [(ord: Double, item: Refinancing)] = []
+        for t in b.txList {
+            guard t.kind == .expense, let c = byId[t.acc],
+                  t.cat == "par" || (t.n > 1 && Importer.isRefinanced(t.desc)) else { continue }
+            var byInv: [String: Int] = [:]
+            for l in expand(t, b.accounts) {
+                let inv = l.inv ?? invoiceOf(c.card, l.date)
+                if inv > c.next.inv { byInv[inv, default: 0] += l.out }
+            }
+            let future = byInv.sorted { $0.key < $1.key }
+            guard let first = future.first, let last = future.last else { continue }
+            let left = future.count, total = max(t.n, left)
+            let balance = future.reduce(0) { $0 + $1.value }
+            out.append((c.card.ord, Refinancing(id: t.id, cardId: c.id, cardName: c.card.name, parcel: first.value, left: left, total: total, balance: balance, ends: last.key)))
+        }
+        return out.sorted { ($0.ord, $0.item.ends, $0.item.id) < ($1.ord, $1.item.ends, $1.item.id) }.map(\.item)
+    }
+    public static func refinancings(_ b: Budget, _ calc: Calc, today: String) -> [Refinancing] {
+        let active = b.accountList.filter { $0.isCard && !$0.archived }.compactMap { cardStatus(b, calc, $0.id, today: today) }
+        return refinancings(b, cards: active)
     }
 
     // ---------- sugestões ----------

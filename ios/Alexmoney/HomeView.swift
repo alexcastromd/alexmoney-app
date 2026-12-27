@@ -151,7 +151,7 @@ struct HomeView: View {
     }
 
     // ---------- vencimentos ----------
-    private struct Due: Identifiable { var id: String; var date: String; var name: String; var detail: String; var value: Int; var symbol: String; var color: Color; var income = false; var run: () -> Void }
+    private struct Due: Identifiable { var id: String; var date: String; var name: String; var detail: String; var value: Int; var symbol: String; var color: Color; var income = false; var isLoan = false; var run: () -> Void }
 
     /// Contas, empréstimos e faturas dos próximos 7 dias, e a próxima fatura de cada cartão mesmo que venha depois.
     private var dues: [Due] {
@@ -165,7 +165,7 @@ struct HomeView: View {
                 out.append(.init(id: r.id, date: r.due, name: r.name, detail: dayShort(r.due), value: r.amount, symbol: model.symbol(pot), color: model.color(pot)) { sheet = .recurring(id) })
             case .loan(let id):
                 let pot = model.budget.loans[id]?.cat ?? noCategory
-                out.append(.init(id: r.id, date: r.due, name: r.name, detail: dayShort(r.due), value: r.amount, symbol: model.symbol(pot), color: model.color(pot)) { sheet = .loan(id) })
+                out.append(.init(id: r.id, date: r.due, name: r.name, detail: dayShort(r.due), value: r.amount, symbol: model.symbol(pot), color: model.color(pot), isLoan: true) { sheet = .loan(id) })
             }
         }
         for st in model.activeCards where !cards.contains(st.id) && st.rolled == 0 && st.toPay > 0 { out.append(invoice(st, date: st.next.due, value: st.toPay)) }
@@ -186,8 +186,12 @@ struct HomeView: View {
             header("A seguir")
             Card {
                 ForEach(list) { d in
-                    Button(action: d.run) { Row(title: d.name, detail: d.detail, value: (d.income ? "+" : "") + num(d.value)) { Seal(symbol: d.symbol, color: d.color) }.cardRow() }
-                        .buttonStyle(.plain)
+                    let hide = d.isLoan && model.hideDebts
+                    Button(action: d.run) {
+                        Row(title: d.name, detail: d.detail, value: hide ? hiddenText : (d.income ? "+" : "") + num(d.value),
+                            valueSpoken: hide ? hiddenSpoken : nil) { Seal(symbol: d.symbol, color: d.color) }.cardRow()
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }

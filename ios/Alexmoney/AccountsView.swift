@@ -9,40 +9,59 @@ struct AccountsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) { band; cash; cards; loans; settings; closed }.padding(.bottom, 24)
+                VStack(alignment: .leading, spacing: 0) { band; cash; cards; loans; refinancings; settings; closed }.padding(.bottom, 24)
             }
             .background(Color.page)
             .navigationTitle("Contas")
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
             .navigationDestination(for: String.self) { if model.budget.isCard($0) { InvoiceView(id: $0) } else { AccountView(id: $0) } }
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Configurações", systemImage: "gearshape") { model.showingSettings = true } } }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { model.hideDebts.toggle() } label: { Image(systemName: model.hideDebts ? "eye.slash" : "eye") }
+                        .accessibilityLabel(model.hideDebts ? "Mostrar dívidas" : "Ocultar dívidas")
+                    Button("Configurações", systemImage: "gearshape") { model.showingSettings = true }
+                }
+            }
         }
         .sheets($sheet)
     }
 
     private var money: Int { model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(model.budget, $1.id) } }
     private var cardsCurrent: Int { model.activeCards.reduce(0) { $0 + $1.toPay } }
-    private var cardsFuture: Int { model.activeCards.reduce(0) { $0 + $1.future } }
+    private var cardsFuture: Int { model.activeCards.reduce(0) { $0 + $1.upcoming } }
     private var loanDebt: Int { model.budget.loanList.reduce(0) { $0 + Engine.loanStatus(model.budget, $1).balance } }
 
     private var band: some View {
-        let (have, debt) = model.wealth
-        return Band(level: waterLevel(have, of: have + max(0, debt))) {
+        let w = model.wealth
+        return Band(level: model.hideDebts ? nil : waterLevel(max(0, w.cash), of: max(0, w.cash) + max(0, w.bills + w.loans))) {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) { Text("Patrimônio").font(.subheadline); Money(value: have - debt) }.accessibilityElement(children: .combine)
-                HStack(spacing: 16) { stat("Em contas", have); stat("Em dívidas", debt) }
+                VStack(alignment: .leading, spacing: 2) { Text("Patrimônio").font(.subheadline); Money(value: w.net, hidden: model.hideDebts) }.accessibilityElement(children: .combine)
+                HStack(spacing: 16) { stat("Em contas", w.cash); stat("Empréstimos", w.loans, hidden: model.hideDebts) }
             }
         }
     }
-    private func stat(_ title: String, _ v: Int) -> some View {
-        VStack(alignment: .leading, spacing: 1) { Text(title).font(.subheadline); Text(reais(v)).font(.headline).monospacedDigit() }
-            .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+    private func stat(_ title: String, _ v: Int, hidden: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.subheadline)
+            if hidden {
+                Text(hiddenText).font(.headline).accessibilityLabel(hiddenSpoken)
+            } else {
+                Text(reais(v)).font(.headline).monospacedDigit()
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
-    private func header(_ title: String, _ total: Int? = nil) -> some View {
-        GroupTitle(title: title, total: total.map(reais)).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
+    private func header(_ title: String, _ total: Int? = nil, hidden: Bool = false) -> some View {
+        GroupTitle(title: title, total: total.map(reais), hidden: hidden).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
     }
-    private func note(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8) }
+    private func textHeader(_ title: String, _ total: String? = nil, hidden: Bool = false) -> some View {
+        GroupTitle(title: title, total: total, hidden: hidden).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
+    }
+    private func note(_ text: String, spoken: String? = nil) -> some View {
+        Text(text).font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
+            .accessibilityLabel(spoken ?? text)
+    }
     private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 14) { Image(systemName: symbol).font(.title3).frame(width: 34).accessibilityHidden(true); Text(title).fontWeight(.medium) }.foregroundStyle(Color.brand).cardRow()
@@ -84,7 +103,7 @@ struct AccountsView: View {
                     ForEach(model.activeCards) { c in
                         let dueText = "\(c.next.due < model.today ? "venceu" : "vence") \(dayShort(c.next.due))"
                         NavigationLink(value: c.id) {
-                            PlasticCard(name: c.card.name, close: c.card.close, due: c.card.due, caption: "Fatura atual", value: c.toPay, dueText: dueText, future: c.future)
+                            PlasticCard(name: c.card.name, close: c.card.close, due: c.card.due, caption: "Fatura atual", value: c.toPay, dueText: dueText, future: c.upcoming, hideFuture: model.hideDebts)
                         }
                             .buttonStyle(.plain).containerRelativeFrame(.horizontal) { w, _ in min(320, w * 0.8) }
                             .contextMenu { Button("Editar cartão", systemImage: "pencil") { sheet = .account(c.id) } }
@@ -94,23 +113,34 @@ struct AccountsView: View {
             }
             .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden).contentMargins(.horizontal, side, for: .scrollContent)
             if model.activeCards.count > 1 {
-                note(cardsFuture > 0
-                    ? "O total acima soma só as faturas atuais. Parcelas futuras: \(reais(cardsFuture))."
-                    : "O total acima soma só as faturas atuais.")
+                if model.hideDebts {
+                    note("O total acima soma só as faturas atuais. Parcelas futuras: \(hiddenText).",
+                         spoken: "O total acima soma só as faturas atuais. Parcelas futuras: \(hiddenSpoken).")
+                } else {
+                    note(cardsFuture > 0
+                        ? "O total acima soma só as faturas atuais. Parcelas futuras: \(reais(cardsFuture))."
+                        : "O total acima soma só as faturas atuais.")
+                }
             }
         }
     }
 
     @ViewBuilder private var loans: some View {
         let list = model.budget.loanList
-        header("Empréstimos", list.count > 1 ? -loanDebt : nil)
+        header("Empréstimos", list.count > 1 ? -loanDebt : nil, hidden: list.count > 1 && model.hideDebts)
         Fields {
             ForEach(list) { l in
                 let s = Engine.loanStatus(model.budget, l)
+                let unit = s.left == 1 ? "parcela" : "parcelas"
+                let detail = model.hideDebts ? "\(s.left) \(unit) de \(hiddenText)" : "\(s.left) \(unit) de \(num(l.parcel))"
+                let detailSpoken = model.hideDebts ? "\(s.left) \(unit) de \(hiddenSpoken)" : nil
                 Button { sheet = .loan(l.id) } label: {
                     VStack(spacing: 8) {
-                        Row(title: l.name, detail: "\(s.left) parcelas de \(num(l.parcel))", value: num(-s.balance)) { Seal(symbol: model.symbol(l.cat), color: model.color(l.cat)) }
-                        ProgressView(value: Double(max(0, l.left - s.left)), total: Double(max(1, l.left))).tint(model.color(l.cat)).accessibilityLabel("Parcelas pagas")
+                        Row(title: l.name, detail: detail, value: model.hideDebts ? hiddenText : num(-s.balance),
+                            detailSpoken: detailSpoken, valueSpoken: model.hideDebts ? hiddenSpoken : nil) { Seal(symbol: model.symbol(l.cat), color: model.color(l.cat)) }
+                        if !model.hideDebts {
+                            ProgressView(value: Double(max(0, l.left - s.left)), total: Double(max(1, l.left))).tint(model.color(l.cat)).accessibilityLabel("Parcelas pagas")
+                        }
                     }
                     .cardRow(minHeight: 68)
                 }
@@ -119,6 +149,51 @@ struct AccountsView: View {
             action("Adicionar empréstimo", "plus.circle.fill") { sheet = .loan(nil) }
         }
         if !list.isEmpty { note("O saldo é uma estimativa.") }
+    }
+
+    @ViewBuilder private var refinancings: some View {
+        let list = model.refinancings
+        if !list.isEmpty {
+            let monthly = list.reduce(0) { $0 + $1.parcel }
+            textHeader("Faturas parceladas", "\(reais(monthly)) por mês", hidden: model.hideDebts)
+            Fields {
+                ForEach(list) { p in
+                    let word = p.left == 1 ? "Falta 1 parcela de" : "Faltam \(p.left) parcelas de"
+                    let detail = model.hideDebts ? "\(word) \(hiddenText)" : "\(word) \(num(p.parcel))"
+                    let spokenDetail = model.hideDebts ? "\(word) \(hiddenSpoken)" : detail
+                    NavigationLink(value: p.cardId) {
+                        VStack(spacing: 8) {
+                            HStack(spacing: 12) {
+                                Seal(symbol: "square.split.2x1.fill", color: CardColor.of(p.cardName).0)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Text(p.cardName).fontWeight(.medium).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                        if model.hideDebts {
+                                            Text(hiddenText).fontWeight(.semibold).accessibilityLabel(hiddenSpoken)
+                                        } else {
+                                            Text(num(-p.balance)).fontWeight(.semibold).monospacedDigit().fixedSize()
+                                        }
+                                    }
+                                    Text(detail).font(.subheadline).foregroundStyle(Color.soft).monospacedDigit()
+                                        .accessibilityLabel(spokenDetail)
+                                    Text("Até \(monthNum(p.ends))").font(.caption).foregroundStyle(Color.soft)
+                                }
+                            }
+                            .contentShape(.rect)
+                            .accessibilityElement(children: .combine)
+                            if !model.hideDebts {
+                                ProgressView(value: Double(max(0, p.done)), total: Double(max(1, p.total)))
+                                    .tint(CardColor.of(p.cardName).0).accessibilityLabel("Parcelas pagas")
+                            }
+                        }
+                        .cardRow(minHeight: 68)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu { Button("Editar lançamento", systemImage: "pencil") { sheet = .tx(p.id) } }
+                }
+            }
+            note("Já incluído nas faturas dos cartões. Não entra no patrimônio.")
+        }
     }
 
     @ViewBuilder private var settings: some View {
@@ -135,15 +210,6 @@ struct AccountsView: View {
             header("Encerradas")
             Fields { ForEach(old) { a in Button { sheet = .account(a.id) } label: { Row(title: a.label) { AccountIcon(account: a) }.cardRow() }.buttonStyle(.plain) } }
         }
-    }
-}
-
-extension AppModel {
-    /// Em contas e em dívidas, iguais em Contas e em Análise: o cheque especial é dívida.
-    var wealth: (have: Int, debt: Int) {
-        let balances = budget.accountList.filter { !$0.isCard }.map { Engine.accountBalance(budget, $0.id) }
-        let cards = activeCards.reduce(0) { $0 + $1.owed + $1.future }, loans = budget.loanList.reduce(0) { $0 + Engine.loanStatus(budget, $1).balance }
-        return (balances.reduce(0) { $0 + max(0, $1) }, cards + loans + balances.reduce(0) { $0 + max(0, -$1) })
     }
 }
 
@@ -319,7 +385,7 @@ private struct AccountFields: View {
             if isCard {
                 if let c = old.flatMap({ model.card($0.id) }) {
                     let dueText = "\(c.next.due < model.today ? "venceu" : "vence") \(dayShort(c.next.due))"
-                    PlasticCard(name: name, close: close, due: due, caption: "Fatura atual", value: c.toPay, dueText: dueText, future: c.future).heroRow()
+                    PlasticCard(name: name, close: close, due: due, caption: "Fatura atual", value: c.toPay, dueText: dueText, future: c.upcoming, hideFuture: model.hideDebts).heroRow()
                 } else {
                     PlasticCard(name: name, close: close, due: due, caption: "Fatura aberta", value: open > 0 ? open : nil).heroRow()
                 }
@@ -438,8 +504,12 @@ private struct LoanFields: View {
         } content: {
             let n = min(1200, max(0, left ?? 0)), total = max(old?.left ?? n, n, 1)
             let owed = Engine.loanStatus(Budget(), Loan(cat: "", parcel: parcel, left: n, rate: rate ?? 0, since: "")).balance
+            let hide = old != nil && model.hideDebts
+            let unit = n == 1 ? "parcela" : "parcelas"
+            let noteText = n > 0 && parcel > 0 ? (hide ? "\(n) \(unit) de \(hiddenText)" : "\(n) \(unit) de \(num(parcel))") : "Preencha a parcela e quantas faltam"
+            let noteSpoken = n > 0 && parcel > 0 && hide ? "\(n) \(unit) de \(hiddenSpoken)" : nil
             Section {
-                TotalPanel(title: name.isEmpty ? "Falta pagar" : "Falta pagar de \(name)", value: owed, note: n > 0 && parcel > 0 ? "\(n) parcelas de \(num(parcel))" : "Preencha a parcela e quantas faltam",
+                TotalPanel(title: name.isEmpty ? "Falta pagar" : "Falta pagar de \(name)", value: owed, note: noteText, noteSpoken: noteSpoken, hidden: hide,
                            level: waterLevel(total - n, of: total))
             }
             Section {

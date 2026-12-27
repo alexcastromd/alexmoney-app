@@ -91,15 +91,20 @@ struct TotalPanel: View {
     var title: String
     var value: Int
     var note = ""
+    var noteSpoken: String?
+    var hidden = false
     var color = Color.band
     var water = Color.water
     var level: Double?
     var body: some View {
-        Panel(color: color, water: water, level: level) {
+        Panel(color: color, water: water, level: hidden ? nil : level) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.medium))
-                Money(value: value)
-                if !note.isEmpty { Text(note).font(.subheadline).monospacedDigit() }
+                Money(value: value, hidden: hidden)
+                if !note.isEmpty {
+                    Text(note).font(.subheadline).monospacedDigit()
+                        .accessibilityLabel(noteSpoken ?? note)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -122,6 +127,7 @@ struct PlasticCard: View {
     var value: Int?
     var dueText: String?
     var future: Int?
+    var hideFuture = false
     var body: some View {
         let colors = CardColor.of(name)
         VStack(alignment: .leading, spacing: 0) {
@@ -146,7 +152,11 @@ struct PlasticCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("Parcelas futuras").foregroundStyle(.white.opacity(0.82))
                         Spacer(minLength: 4)
-                        Text(reais(future)).fontWeight(.semibold).monospacedDigit()
+                        if hideFuture {
+                            Text(hiddenText).fontWeight(.semibold).accessibilityLabel(hiddenSpoken)
+                        } else {
+                            Text(reais(future)).fontWeight(.semibold).monospacedDigit()
+                        }
                     }
                     .font(.footnote)
                     .lineLimit(1).minimumScaleFactor(0.75)

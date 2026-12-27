@@ -445,6 +445,8 @@ public enum Importer {
     public static func guessCat(_ b: Budget, _ desc: String) -> String? { Guesser(b).guess(desc) }
 
     private static let refinanced = Rx("parcelamento.*(fatura|rotativo)|fatura parcelada")
+    /// Diz se a descrição representa um parcelamento de fatura (e não uma compra parcelada comum).
+    public static func isRefinanced(_ desc: String) -> Bool { refinanced.test(plain(desc)) }
     private static let refinancedCredit = Rx("(credito|estorno|abatimento).*parcelamento|parcelamento.*(credito|estorno)|fatura parcelada")
     private static let prevBalanceDesc = Rx("saldo.*(fatura anterior|anterior|financiado)")
     private static let payment = Rx("pagamento|pagto|pgto")

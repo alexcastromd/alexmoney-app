@@ -11,9 +11,13 @@ final class AppModel {
     /// `add` é o botão de registrar na barra: abre a janela e nunca fica escolhido.
     enum Section: Hashable { case home, month, log, accounts, add }
 
+    static let hideDebtsKey = "ocultar-dividas"
+    /// Oculta Patrimônio, Empréstimos, Faturas parceladas e parcelas futuras em todas as telas, lembrando a escolha.
+    var hideDebts: Bool { didSet { UserDefaults.standard.set(hideDebts, forKey: Self.hideDebtsKey) } }
     private(set) var budget = Budget()
     private(set) var calc = Calc()
     private(set) var cards: [CardStatus] = []          // todos, inclusive encerrados
+    private(set) var refinancings: [Refinancing] = []
     private(set) var coming: [String: Int] = [:]
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
@@ -45,6 +49,8 @@ final class AppModel {
     enum LogFilter: Hashable { case all, noPot, account(String) }
 
     init() {
+        // Lê antes da primeira renderização para não mostrar valores por um instante ao abrir o app.
+        hideDebts = UserDefaults.standard.bool(forKey: Self.hideDebtsKey)
         month = Dates.month(Dates.from(.now))
         load()
     }
@@ -59,6 +65,8 @@ final class AppModel {
     var canFix: Bool { (pots.map(\.id) + activeCards.map { cardKey($0.id) }).contains { envelope($0).avail > 0 } }
     /// Dinheiro nas contas hoje, sem cartões.
     var cashToday: Int { cashAccounts.reduce(0) { $0 + Engine.accountBalance(budget, $1.id) } }
+    /// Patrimônio = contas − faturas atuais − empréstimos.
+    var wealth: Wealth { Engine.wealth(budget, cards: activeCards) }
 
     func envelope(_ key: String) -> Envelope { calc.envelope(month, key) }
     func card(_ id: String) -> CardStatus? { cards.first { $0.id == id } }
@@ -115,6 +123,7 @@ final class AppModel {
     private func recalc() {
         calc = Engine.compute(budget, until: max(month, Dates.add(now, 12)))
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
+        refinancings = Engine.refinancings(budget, cards: cards)
         coming = Engine.upcoming(budget, month, today: today)
         rescheduleNotices()
     }

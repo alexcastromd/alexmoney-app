@@ -52,7 +52,7 @@ Cada cartão tem um pote de pagamento.
 - **Fatura parcelada pelo banco:** tira o valor da fatura atual e cria as parcelas novas, já com juros, nas próximas.
   - No iPhone, o dinheiro que já estava separado para esse valor passa do cartão para o pote "Parcelamento de fatura" e vai pagando as parcelas. Os juros faltam no fim. "Repetir o mês passado" não repete essa passagem.
 - **Dívida sem dinheiro separado:** dívida deste mês e dos anteriores menos a reserva do cartão. Aparece mesmo com a próxima fatura coberta.
-- **Cheque especial (iPhone):** saldo negativo em conta bancária aparece em "Em dívidas" no Patrimônio (sem mudar o patrimônio líquido), destaca "No cheque especial" na lista e na tela da conta, estima encargos em 30 dias pelo teto do Banco Central (8% a.m. + IOF PF, só visual) e oferece atalho para lançar juros.
+- **Cheque especial (iPhone):** saldo negativo em conta bancária reduz "Em contas" no Patrimônio, destaca "No cheque especial" na lista e na tela da conta, estima encargos em 30 dias pelo teto do Banco Central (8% a.m. + IOF PF, só visual) e oferece atalho para lançar juros.
 - **Renda PJ:** uma porcentagem vai direto para o pote de impostos e conta como distribuída na meta dele. Mudar a porcentagem não altera recebimentos antigos.
 - **Empréstimos:** saldo estimado pela tabela Price com as parcelas que faltam. As pagas são contadas pelo total do mês dividido pela parcela: atrasadas pagas juntas contam todas, multa pequena não conta, estorno desconta. O que passa das parcelas já vencidas é amortização: sai inteiro do saldo, sem juros, e encurta o prazo.
 - **Conta no campo:** vezes e dividir vêm antes de mais e menos; `/2` usa o valor atual.
@@ -142,3 +142,11 @@ Lidas só em resumos de busca: [Credit Card Refunds and Returns](https://support
 - **Agendados** (em Movimentos): aparecem no mês em que caem, do atual em diante.
 - **Faturas no Plano:** só quando ainda falta separar dinheiro ou há atraso.
 - **Pote fixado:** aparece no Início. Vai na cópia como `pinned`; a web não usa esse campo.
+
+## Contas e dívidas (só no iPhone)
+
+- **Patrimônio:** `contas − faturas atuais − empréstimos`. No topo da tela Contas aparecem `Em contas` e `Empréstimos` (em Análise: `Em contas`, `Faturas atuais` e `Empréstimos`). Parcelas futuras dos cartões e faturas parceladas não entram no patrimônio.
+- **Cartões (Fatura atual e Parcelas futuras):** `Fatura atual` mostra o valor a pagar agora (`toPay`), com o vencimento; `Parcelas futuras` soma tudo o que está em aberto nas faturas depois da fatura atual — inclusive a fatura seguinte que já abriu quando a atual fechou. Assim, `Fatura atual + Parcelas futuras = total devido no cartão`.
+- **Faturas parceladas:** seção informativa abaixo de Empréstimos em Contas, com uma linha por parcelamento de fatura (criado pelo app ou importado), mostrando quantas parcelas faltam depois da fatura atual, o mês final, o saldo restante e a barra de progresso; no título, o peso mensal (`R$ X por mês`). Compras parceladas comuns não entram, e a linha some quando acaba. Não soma no patrimônio.
+- **Ocultar dívidas (botão de olho no topo de Contas):** esconde na tela, com `••••` (e `valor oculto` no VoiceOver), Patrimônio, Empréstimos, Faturas parceladas (incluindo o peso mensal) e Parcelas futuras dos cartões, removendo as barras de progresso. Contas e faturas atuais continuam visíveis. Vale em todas as telas (inclusive Início e Análise), fica salvo no aparelho e não muda cálculos, avisos, exportação nem distribuição.
+

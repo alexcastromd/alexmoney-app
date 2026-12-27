@@ -18,7 +18,9 @@ struct AnalysisView: View {
         .bandBar()
     }
 
-    private func header(_ title: String, _ total: String? = nil) -> some View { GroupTitle(title: title, total: total).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10) }
+    private func header(_ title: String, _ total: String? = nil, hidden: Bool = false) -> some View {
+        GroupTitle(title: title, total: total, hidden: hidden).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
+    }
     private func note(_ text: String, alert: Bool = false) -> some View { Hint(text, alert: alert).font(.footnote).padding(.horizontal, inner).padding(.top, 8) }
 
     @ViewBuilder private var spending: some View {
@@ -62,11 +64,16 @@ struct AnalysisView: View {
     }
 
     @ViewBuilder private var wealth: some View {
-        let (cash, debt) = model.wealth
-        header("Patrimônio", reais(cash - debt))
+        let w = model.wealth
+        header("Patrimônio", reais(w.net), hidden: model.hideDebts)
         Card {
-            LabeledContent("Em contas", value: num(cash)).cardRow()
-            LabeledContent("Em dívidas", value: num(-debt)).cardRow()
+            LabeledContent("Em contas", value: num(w.cash)).cardRow()
+            LabeledContent("Faturas atuais", value: num(-w.bills)).cardRow()
+            if model.hideDebts {
+                LabeledContent("Empréstimos") { Text(hiddenText).accessibilityLabel(hiddenSpoken) }.cardRow()
+            } else {
+                LabeledContent("Empréstimos", value: num(-w.loans)).cardRow()
+            }
         }
     }
 

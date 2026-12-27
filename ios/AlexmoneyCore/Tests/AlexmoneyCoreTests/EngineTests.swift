@@ -722,3 +722,62 @@ func backupPhone() throws {
     #expect(try Backup.load(Data(copy.phone.previous!.utf8)) == Seed.starter())
     #expect(try Backup(old).phone == Phone())
 }
+
+@Test("patrimônio usa contas, faturas atuais e empréstimos; parcelas futuras não entram")
+func wealthUsesCurrentBillsAndLoans() throws {
+    var b = mk([
+        start(200_000),                                            // conta: 2.000,00
+        buy("nu", "mer", 120_000, "2026-01-02", n: 4),            // 4x 300,00 (300 na atual + 900 futuras)
+    ])
+    try b.saveLoan(id: nil, name: "Empréstimo", parcel: 25_000, left: 6, rate: 0, day: 15, today: "2026-01-03")
+    let calc = Engine.compute(b, until: "2026-07")
+    let w = Engine.wealth(b, calc, today: "2026-01-03")
+    #expect(w.cash == 200_000)
+    #expect(w.bills == 30_000)
+    #expect(w.loans == 150_000)
+    #expect(w.net == 20_000)                                       // 2.000 − 300 − 1.500 = 200 (900 futuras não subtraem)
+}
+
+@Test("fatura fechada: fatura atual + parcelas futuras sempre fecha o total devido")
+func closedInvoiceIncludesNextOpenInUpcoming() throws {
+    // Cartão nu fecha dia 5, vence dia 12. Em 08/01, a fatura de jan já fechou e a de fev já está aberta.
+    let b = mk([
+        start(500_000),
+        buy("nu", "mer", 90_000, "2026-01-02", n: 3),             // 300 em jan (fechada), 300 em fev (aberta), 300 em mar (futura)
+        buy("nu", "mer", 20_000, "2026-01-07"),                   // 200 nova na fatura aberta de fev
+    ])
+    let s = try #require(Engine.cardStatus(b, at1(b), "nu", today: "2026-01-08"))
+    #expect(s.next.inv == "2026-01" && s.next.status == .closed)
+    #expect(s.toPay == 30_000)                                     // só jan
+    #expect(s.upcoming == 50_000 + 30_000)                         // fev (300 + 200) + mar (300) = 800
+    #expect(s.toPay + s.upcoming == s.totalDue)                    // 300 + 800 = 1.100
+    #expect(s.totalDue == 110_000)
+}
+
+@Test("faturas parceladas: entra ao parcelar no app, ignora compra parcelada comum e some quando acaba")
+func refinancingsLifecycle() throws {
+    var b = mk([
+        start(500_000),
+        buy("nu", "mer", 100_000, "2026-01-02"),                   // 1.000 na fatura 2026-01
+        buy("nu", "mer", 60_000, "2026-01-03", n: 6),             // compra parcelada comum: não entra
+    ])
+    let s0 = try #require(Engine.cardStatus(b, at1(b), "nu", today: "2026-01-08"))
+    #expect(Engine.refinancings(b, at1(b), today: "2026-01-08").isEmpty)
+
+    // Parcela 800,00 em 3x de 300,00 a partir de 2026-02 (2026-02, 2026-03, 2026-04).
+    try b.refinance(card: "nu", value: 80_000, parcels: 3, parcel: 30_000, status: s0, today: "2026-01-08")
+    let r1 = Engine.refinancings(b, at1(b), today: "2026-01-08")
+    #expect(r1.count == 1)
+    #expect(r1[0].cardName == "Nubank")
+    #expect(r1[0].left == 3 && r1[0].total == 3 && r1[0].done == 0)
+    #expect(r1[0].parcel == 30_000 && r1[0].balance == 90_000 && r1[0].ends == "2026-04")
+
+    // Em 08/02, a fatura atual é 2026-02 (com a 1ª parcela): faltam 2 depois dela.
+    let r2 = Engine.refinancings(b, at1(b), today: "2026-02-08")
+    #expect(r2.count == 1 && r2[0].left == 2 && r2[0].done == 1 && r2[0].balance == 60_000 && r2[0].ends == "2026-04")
+
+    // Em 08/04, a última parcela já está na fatura atual: a linha some.
+    let r3 = Engine.refinancings(b, at1(b), today: "2026-04-08")
+    #expect(r3.isEmpty)
+}
+

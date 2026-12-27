@@ -50,7 +50,11 @@ struct InvoiceView: View {
                     if isNext {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("Parcelas futuras").foregroundStyle(.white.opacity(0.82))
-                            Text(reais(c.future)).fontWeight(.semibold).monospacedDigit()
+                            if model.hideDebts {
+                                Text(hiddenText).fontWeight(.semibold).accessibilityLabel(hiddenSpoken)
+                            } else {
+                                Text(reais(c.upcoming)).fontWeight(.semibold).monospacedDigit()
+                            }
                         }
                         .font(.footnote)
                         .padding(.top, 6)
@@ -105,10 +109,11 @@ struct InvoiceView: View {
                 LabeledContent("Pagamento mínimo sugerido", value: reais(c.minPayment)).cardRow()
             }
             LabeledContent("Fatura atual", value: reais(c.toPay)).cardRow()
-            if c.owed != c.toPay {
-                LabeledContent("Dívida até a fatura aberta", value: reais(c.owed)).cardRow()
+            if model.hideDebts {
+                LabeledContent("Parcelas futuras") { Text(hiddenText).accessibilityLabel(hiddenSpoken) }.cardRow()
+            } else {
+                LabeledContent("Parcelas futuras", value: reais(c.upcoming)).cardRow()
             }
-            LabeledContent("Parcelas futuras", value: reais(c.future)).cardRow()
             if c.uncovered > 0 { LabeledContent("Dívida sem dinheiro separado") { Text(reais(c.uncovered)).foregroundStyle(Color.miss) }.cardRow() }
             if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
         }
