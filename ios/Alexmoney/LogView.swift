@@ -22,7 +22,11 @@ struct LogView: View {
             .scrollContentBackground(.hidden)
             // Ao puxar a tela para baixo, aparece a cor da faixa. As linhas têm fundo próprio.
             .background { VStack(spacing: 0) { if overview && !all.isEmpty { Color.band.frame(height: 100) }; Color.page }.ignoresSafeArea() }
-            .overlay { if all.isEmpty { if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) } } }
+            .overlay {
+                if all.isEmpty && pendingToConfirm.isEmpty && upcoming.isEmpty {
+                    if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) }
+                }
+            }
             .searchable(text: $query, prompt: "Nome, pote ou valor")
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)

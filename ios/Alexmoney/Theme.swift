@@ -31,19 +31,20 @@ enum PotIcon {
     static func key(_ id: String, _ p: Pot?) -> String { PotIcons.key(id: id, pot: p) }
     static func find(_ key: String) -> Entry { convert(PotIcons.find(key)) }
     private static func convert(_ spec: PotIconSpec) -> Entry {
-        let color: Color = switch spec.color {
-        case .red: .potRed
-        case .orange: .potOrange
-        case .yellow: .potYellow
-        case .green: .potGreen
-        case .mint: .potMint
-        case .cyan: .potCyan
-        case .blue: .potBlue
-        case .indigo: .potIndigo
-        case .pink: .potPink
-        case .brown: .potBrown
-        case .gray: .potGray
-        case .teal: .potTeal
+        let color: Color
+        switch spec.color {
+        case .red: color = .potRed
+        case .orange: color = .potOrange
+        case .yellow: color = .potYellow
+        case .green: color = .potGreen
+        case .mint: color = .potMint
+        case .cyan: color = .potCyan
+        case .blue: color = .potBlue
+        case .indigo: color = .potIndigo
+        case .pink: color = .potPink
+        case .brown: color = .potBrown
+        case .gray: color = .potGray
+        case .teal: color = .potTeal
         }
         return (spec.key, spec.symbol, color, spec.label)
     }

@@ -52,7 +52,7 @@ Cada cartão tem um pote de pagamento.
 - **Fatura parcelada pelo banco:** tira o valor da fatura atual e cria as parcelas novas, já com juros, nas próximas.
   - No iPhone, o dinheiro que já estava separado para esse valor passa do cartão para o pote "Parcelamento de fatura" e vai pagando as parcelas. Os juros faltam no fim. "Repetir o mês passado" não repete essa passagem.
 - **Dívida sem dinheiro separado:** dívida deste mês e dos anteriores menos a reserva do cartão. Aparece mesmo com a próxima fatura coberta.
-- **Cheque especial (iPhone):** saldo negativo em conta bancária reduz "Em contas" no Patrimônio, destaca "No cheque especial" na lista e na tela da conta, estima encargos em 30 dias pelo teto do Banco Central (8% a.m. + IOF PF, só visual) e oferece atalho para lançar juros.
+- **Cheque especial (iPhone):** saldo negativo em conta bancária reduz "Em contas" no Saldo depois das faturas, destaca "No cheque especial" na lista e na tela da conta, estima encargos em 30 dias pelo teto do Banco Central (8% a.m. + IOF PF, só visual) e oferece atalho para lançar juros.
 - **Renda PJ:** uma porcentagem vai direto para o pote de impostos e conta como distribuída na meta dele. Mudar a porcentagem não altera recebimentos antigos.
 - **Empréstimos:** saldo estimado pela tabela Price com as parcelas que faltam. As pagas são contadas pelo total do mês dividido pela parcela: atrasadas pagas juntas contam todas, multa pequena não conta, estorno desconta. O que passa das parcelas já vencidas é amortização: sai inteiro do saldo, sem juros, e encurta o prazo.
 - **Conta no campo:** vezes e dividir vêm antes de mais e menos; `/2` usa o valor atual.
@@ -87,6 +87,7 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 - **Gasto de um mês comum:** média dos últimos 3 meses com gasto; sem histórico, a soma das metas mensais.
 - **Compra dividida:** cada parte vai para o seu pote e tem as suas parcelas. As partes precisam somar o total.
 - **Agendados:** entram quando a data chega e o app é aberto. Podem se repetir ou entrar uma vez só. O identificador é fixo por data, então dois aparelhos não duplicam. Dia 31 vira o último dia nos meses curtos. Um gasto que ainda vai cair no mês conta no que falta para o pote.
+  - No iPhone, cada agendado pode ficar como **"Lançar sozinho"** (padrão, inclusive para os que já existiam) ou **"Perguntar antes"** (`ask`). No segundo caso, na data ele não mexe no saldo nem na fatura e pergunta **"Já pagou?"** ou **"Já recebeu?"** com **Sim**, **Ainda não** (oculta do Início só naquele dia, `postponed`) e **Mudar data** (em repetição, muda só aquela vez). O saldo só muda depois do **Sim**.
 - **Distribuir:** "O que falta" nunca passa do dinheiro livre. As opções por mês passado, gasto ou média podem passar, e a tela avisa.
 - **Sem pote:** o aviso conta os lançamentos de todos os meses, também estornos e partes de compras divididas.
 - **Adiar meta:** a meta não pede dinheiro naquele mês; estouros e agendados continuam pedindo.
@@ -95,7 +96,7 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 
 - **Importar, transferências:** Pix, TED ou transferência de mesmo valor em duas contas suas, com até 3 dias de diferença, vira uma transferência só.
 - **Importar fatura em JSON (só no iPhone):** a parcela com a data da compra original anda para o mês dela, e a soma é conferida com o total. "Parcelamento de fatura" vem desmarcado se o cartão já tem lançamentos, para a dívida não contar em dobro.
-- **Importar contas, potes e agendados (só no iPhone):** o que tem o mesmo nome é atualizado, não duplicado; saldo de conta e dinheiro guardado de pote existente não mudam. Agendado com data que passou começa na próxima vez, sem lançar as antigas.
+- **Importar contas, potes e agendados (só no iPhone):** o que tem o mesmo nome é atualizado, não duplicado; saldo de conta não muda. Pote existente atualiza só grupo, ícone válido e ordem (sem mudar gastos, distribuição, saldo, meta ou palavras), inclusive o pote de um empréstimo sem perder a ligação. Agendado com data que passou começa na próxima vez, sem lançar as antigas.
 - **Lançar por texto:** o nome do lugar fica como foi escrito. Valor digitado à mão não é trocado pela frase.
 
 ### Começar no meio do mês
@@ -136,17 +137,20 @@ Lidas só em resumos de busca: [Credit Card Refunds and Returns](https://support
 ## Início e Plano (só no iPhone)
 
 - **Faltam** (no Plano, só ao distribuir): soma do que os potes pedem no mês (metas, agendados e o que está no vermelho) mais, no mês atual, o que falta separar para as faturas. Meses passados não mostram.
+- **Potes negativos (separação conta vs. cartão):** tanto no Plano quanto no aviso do Início, o gasto no cartão acima do pote aparece em cor neutra (**"R$ X no cartão, já está na fatura"**) e o gasto que saiu da conta aparece em alerta (**"Faltam R$ X"**). No caso misto, os dois avisos aparecem juntos.
+- **Para distribuir maior que o saldo das contas:** explica **"Parte desse dinheiro já foi gasta. Cubra os potes negativos primeiro"** e oferece um botão para cobrir apenas os gastos que saíram da conta (`overCash`), sem cobrir `overCard`.
 - **Nas contas hoje** (no Início): saldo das contas, sem os cartões.
 - **Para distribuir negativo:** se algum pote tem dinheiro, o Plano oferece corrigir; se nenhum tem, são as contas que estão no vermelho e o app só explica.
 - **A seguir** (no Início): os vencimentos dos próximos 7 dias, a próxima fatura de cada cartão e o dinheiro agendado para entrar em até 31 dias.
-- **Agendados** (em Movimentos): aparecem no mês em que caem, do atual em diante.
+- **Empréstimos — botão "Paguei":** em Contas, na edição do empréstimo e em "A seguir", registra o pagamento da parcela como gasto no pote do empréstimo (somente a partir de conta bancária) e desconta exatamente 1 parcela sem contar duas vezes (o motor já calcula pelo gasto no pote). Bloqueia pagamento repetido no mesmo mês e avança eventual agendado recorrente daquele pote no mês.
+- **Agendados** (em Movimentos): aparecem no mês em que caem, do atual em diante. Os que perguntam antes (`ask`) ficam visíveis no mês atual com **Sim**, **Ainda não** (quando ainda não foram adiados no dia) e **Mudar data**, inclusive após o vencimento.
 - **Faturas no Plano:** só quando ainda falta separar dinheiro ou há atraso.
 - **Pote fixado:** aparece no Início. Vai na cópia como `pinned`; a web não usa esse campo.
 
 ## Contas e dívidas (só no iPhone)
 
-- **Patrimônio:** `contas − faturas atuais − empréstimos`. No topo da tela Contas aparecem `Em contas` e `Empréstimos` (em Análise: `Em contas`, `Faturas atuais` e `Empréstimos`). Parcelas futuras dos cartões e faturas parceladas não entram no patrimônio.
-- **Cartões (Fatura atual e Parcelas futuras):** `Fatura atual` mostra o valor a pagar agora (`toPay`), com o vencimento; `Parcelas futuras` soma tudo o que está em aberto nas faturas depois da fatura atual — inclusive a fatura seguinte que já abriu quando a atual fechou. Assim, `Fatura atual + Parcelas futuras = total devido no cartão`.
-- **Faturas parceladas:** seção informativa abaixo de Empréstimos em Contas, com uma linha por parcelamento de fatura (criado pelo app ou importado), mostrando quantas parcelas faltam depois da fatura atual, o mês final, o saldo restante e a barra de progresso; no título, o peso mensal (`R$ X por mês`). Compras parceladas comuns não entram, e a linha some quando acaba. Não soma no patrimônio.
-- **Ocultar dívidas (botão de olho no topo de Contas):** esconde na tela, com `••••` (e `valor oculto` no VoiceOver), Patrimônio, Empréstimos, Faturas parceladas (incluindo o peso mensal) e Parcelas futuras dos cartões, removendo as barras de progresso. Contas e faturas atuais continuam visíveis. Vale em todas as telas (inclusive Início e Análise), fica salvo no aparelho e não muda cálculos, avisos, exportação nem distribuição.
+- **Saldo depois das faturas:** `contas − faturas atuais` (no lugar de "Patrimônio"). No topo da tela Contas aparecem `Em contas` e `Faturas atuais`. Empréstimos, parcelas futuras dos cartões e faturas parceladas aparecem só como informação e não entram nesse saldo.
+- **Cartões (Fatura atual, Parcelas futuras e atraso):** `Fatura atual` mostra o valor a pagar agora (`toPay`). Quando há fatura vencida e não paga por inteiro, o cartão e a tela da fatura mostram **`venceu em dd/MM`** (igual ao Início e ao Plano) em vez do próximo vencimento. `Parcelas futuras` soma tudo o que está em aberto nas faturas depois da fatura atual — inclusive a fatura seguinte que já abriu quando a atual fechou (`Fatura atual + Parcelas futuras = total devido no cartão`).
+- **Faturas parceladas:** seção informativa abaixo de Empréstimos em Contas, com uma linha por parcelamento de fatura (criado pelo app ou importado), mostrando quantas parcelas faltam depois da fatura atual, quando começou (**"Desde MM/AAAA"**), o mês final, o saldo restante e a barra de progresso; no título, o peso mensal (`R$ X por mês`). Compras parceladas comuns não entram, e a linha some quando acaba. Não soma no saldo depois das faturas.
+- **Ocultar dívidas (botão de olho no topo de Contas):** esconde na tela, com `••••` (e `valor oculto` no VoiceOver), Empréstimos, Faturas parceladas (incluindo o peso mensal) e Parcelas futuras dos cartões, removendo as barras de progresso. **Saldo depois das faturas**, contas e faturas atuais continuam visíveis. Vale em todas as telas (inclusive Início e Análise), fica salvo no aparelho e não muda cálculos, avisos, exportação nem distribuição.
 

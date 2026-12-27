@@ -833,10 +833,13 @@ struct ImportSheet: View {
                     if case .pot(let r) = it.item.what, !it.known { return sum + r.saved }
                     return sum
                 }
+                let headline = potItems.isEmpty
+                    ? (p.groupOrder.count == 1 ? "1 grupo na ordem" : "\(p.groupOrder.count) grupos na ordem")
+                    : "\(activePots.count) de \(potItems.count) potes"
                 Panel(color: .potGreen) {
                     VStack(alignment: .leading, spacing: 4) {
                         Label("Potes e caixinhas", systemImage: "shippingbox.fill").font(.subheadline.weight(.semibold))
-                        Text("\(activePots.count) de \(potItems.count) potes").font(.title2.weight(.bold))
+                        Text(headline).font(.title2.weight(.bold))
                         Text(saved > 0 ? "Total guardado nos potes novos: \(reais(saved))" : "Confira grupos e metas abaixo antes de importar.")
                             .font(.footnote).opacity(0.92)
                     }
