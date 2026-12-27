@@ -96,7 +96,7 @@ struct HomeView: View {
     }
 
     // ---------- precisa de você ----------
-    private struct Warning: Identifiable { var id: String; var title: String; var detail: String; var button: String; var symbol: String; var color: Color; var run: () -> Void }
+    private struct Warning: Identifiable { var id: String; var title: String; var detail: String; var button: String; var symbol: String; var color: Color; var alertDetail = false; var run: () -> Void }
 
     private var alerts: [Warning] {
         var out: [Warning] = []
@@ -121,14 +121,22 @@ struct HomeView: View {
             out.append(.init(id: "atraso-\(c.id)", title: "Fatura \(c.card.name) \(tag)", detail: "\(owe), venceu \(dayShort(c.lateSince!))", button: "Pagar",
                              symbol: "creditcard.fill", color: CardColor.of(c.card.name).0) { sheet = .pay(c.id) })
         }
-        let red = model.budget.catList.filter { model.envelope($0.id).avail < 0 }
-        if !red.isEmpty {
-            let total = red.reduce(0) { $0 - model.envelope($1.id).avail }
+        let neg = Engine.negativePots(model.budget, model.calc, model.month)
+        if !neg.cash.isEmpty {
             let hole = Engine.shortfall(model.calc, model.month)
-            out.append(.init(id: "vermelho", title: red.count == 1 ? "\(red[0].name) no vermelho" : "\(red.count) potes no vermelho",
-                             detail: hole > 0 ? "Vai faltar \(num(hole)) em \(monthName(Dates.add(model.month, 1)))" : "Faltam \(reais(total))",
-                             button: "Cobrir", symbol: "drop.fill", color: .miss) {
-                if red.count == 1 { sheet = .cover(red[0].id) } else { model.planFilter = .need; model.section = .month }
+            out.append(.init(id: "neg-conta",
+                             title: neg.cash.count == 1 ? "\(model.potName(neg.cash[0].id)) negativo" : "\(neg.cash.count) potes negativos",
+                             detail: hole > 0 ? "Faltam \(reais(neg.cashTotal)) · vai faltar \(num(hole)) em \(monthName(Dates.add(model.month, 1)))" : "Faltam \(reais(neg.cashTotal))",
+                             button: "Cobrir", symbol: "exclamationmark.triangle.fill", color: .miss, alertDetail: true) {
+                if neg.cash.count == 1 { sheet = .cover(neg.cash[0].id) } else { model.planFilter = .need; model.section = .month }
+            })
+        }
+        if !neg.card.isEmpty {
+            out.append(.init(id: "neg-cartao",
+                             title: neg.card.count == 1 ? "\(model.potName(neg.card[0].id)) no cartão" : "\(neg.card.count) potes no cartão",
+                             detail: "\(reais(neg.cardTotal)) no cartão, já está na fatura",
+                             button: "Ver", symbol: "creditcard", color: .potGray, alertDetail: false) {
+                if neg.card.count == 1 { sheet = .pot(neg.card[0].id) } else { model.planFilter = .need; model.section = .month }
             })
         }
         let loose = model.budget.tx.values.filter(\.lacksPot).count
@@ -149,7 +157,17 @@ struct HomeView: View {
         Card {
             ForEach(list) { a in
                 HStack(spacing: 8) {
-                    Row(title: a.title, detail: a.detail) { Seal(symbol: a.symbol, color: a.color) }
+                    HStack(spacing: 12) {
+                        Seal(symbol: a.symbol, color: a.color)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(a.title).fontWeight(.medium)
+                            Text(a.detail).font(.subheadline).foregroundStyle(a.alertDetail ? Color.miss : Color.soft)
+                        }
+                        .lineLimit(size.isAccessibilitySize ? nil : 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(.rect)
+                    .accessibilityElement(children: .combine)
                     Button(a.button, action: a.run).buttonStyle(.bordered).accessibilityLabel("\(a.button): \(a.title)")
                 }
                 .cardRow()
@@ -240,7 +258,7 @@ struct HomeView: View {
                         VStack(spacing: 4) {
                             Jar(level: potLevel(p, env), color: model.color(p.id), symbol: model.symbol(p.id), width: 40)
                             Text(p.name).font(.footnote.weight(.medium))
-                            Available(value: env.avail)
+                            Available(value: env.avail, alert: env.overCash > 0)
                         }
                         .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6).padding(.vertical, 12).frame(maxWidth: .infinity)
                         .background(Color.card, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))

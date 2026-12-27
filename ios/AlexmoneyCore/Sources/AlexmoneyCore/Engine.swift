@@ -173,6 +173,22 @@ public struct LeftOut: Equatable, Identifiable, Sendable {
 /// Fim do mês anterior: sobra que passou nos potes, estouro que saiu do livre e estouro que ficou no cartão.
 public struct Turnover: Equatable, Sendable { public var kept: Int, cash: Int, card: Int }
 
+/// Um pote negativo separado entre gasto da conta (`overCash`) e gasto no cartão (`overCard`).
+public struct NegativePot: Equatable, Identifiable, Sendable {
+    public var id: String
+    public var value: Int
+    public init(id: String, value: Int) { self.id = id; self.value = value }
+}
+
+/// Lista de potes negativos separados entre gasto da conta e gasto no cartão.
+public struct NegativePots: Equatable, Sendable {
+    public var cash: [NegativePot]
+    public var card: [NegativePot]
+    public var cashTotal: Int { cash.reduce(0) { $0 + $1.value } }
+    public var cardTotal: Int { card.reduce(0) { $0 + $1.value } }
+    public init(cash: [NegativePot] = [], card: [NegativePot] = []) { self.cash = cash; self.card = card }
+}
+
 public enum AssignMode: String, CaseIterable, Sendable { case need, last, spent, avg, zero }
 
 public struct Report: Sendable {
@@ -385,6 +401,37 @@ public enum Engine {
             k = Dates.add(k, 1)
         }
         return max(0, worst - here.rta) - max(0, -free(calc, m))
+    }
+
+    /// Verdadeiro quando o valor livre para distribuir passa do dinheiro que realmente está nas contas no mês.
+    public static func freeExceedsCash(_ calc: Calc, _ m: String) -> Bool {
+        free(calc, m) > (calc.months[m]?.cash ?? 0)
+    }
+
+    /// Potes negativos no mês, separados entre gastos da conta (`overCash`) e gastos no cartão (`overCard`).
+    public static func negativePots(_ b: Budget, _ calc: Calc, _ m: String) -> NegativePots {
+        var cash: [NegativePot] = [], card: [NegativePot] = []
+        for c in b.catList {
+            let env = calc.envelope(m, c.id)
+            if env.overCash > 0 { cash.append(NegativePot(id: c.id, value: env.overCash)) }
+            if env.overCard > 0 { card.append(NegativePot(id: c.id, value: env.overCard)) }
+        }
+        return NegativePots(cash: cash, card: card)
+    }
+
+    /// Alocações para cobrir apenas o que saiu da conta a mais (`overCash`) nos potes e nos cartões ativos.
+    /// Nunca cobre `overCard` (gastos no cartão que já estão na fatura).
+    public static func coverCashOverspend(_ b: Budget, _ calc: Calc, _ m: String) -> [Allocation] {
+        var out: [Allocation] = []
+        for c in b.catList {
+            let over = calc.envelope(m, c.id).overCash
+            if over > 0 { out.append(Allocation(c.id, over)) }
+        }
+        for a in b.accountList where a.isCard && !a.archived {
+            let key = cardKey(a.id), over = calc.envelope(m, key).overCash
+            if over > 0 { out.append(Allocation(key, over)) }
+        }
+        return out
     }
 
     // ---------- metas ----------

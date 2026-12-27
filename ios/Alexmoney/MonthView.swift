@@ -87,6 +87,7 @@ struct MonthView: View {
 
     // ---------- conteúdo ----------
     @ViewBuilder private var plan: some View {
+        CashOverspendBanner()
         if model.planFilter != .all {
             Button("Mostrando: \(model.planFilter.rawValue). Ver todos") { model.planFilter = .all }.font(.footnote).frame(minHeight: 44).padding(.horizontal, inner)
         }
@@ -191,6 +192,7 @@ struct AssignSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 card
+                CashOverspendBanner(beforeApply: finish)
                 ScrollView { VStack(alignment: .leading, spacing: 0) { ForEach(groups, id: \.name) { group($0) } }.padding(.bottom, 24) }
                     .scrollDismissesKeyboard(.interactively)
             }
@@ -390,10 +392,23 @@ private struct PlanRow: View {
                     Jar(level: potLevel(pot, env), color: model.color(pot.id), symbol: model.symbol(pot.id), width: 30)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(pot.name).fontWeight(.medium)
-                        Text(note(env)).font(.footnote).foregroundStyle(Color.soft)
+                        if env.avail < 0 {
+                            if env.overCash > 0 {
+                                Text("Faltam \(reais(env.overCash))")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(Color.miss)
+                            }
+                            if env.overCard > 0 {
+                                Text("\(reais(env.overCard)) no cartão, já está na fatura")
+                                    .font(.footnote)
+                                    .foregroundStyle(Color.soft)
+                            }
+                        } else {
+                            Text(note(env)).font(.footnote).foregroundStyle(Color.soft)
+                        }
                     }
                     .lineLimit(size.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
-                    if focus == nil { Available(value: env.avail) }
+                    if focus == nil { Available(value: env.avail, alert: env.overCash > 0) }
                 }
                 .contentShape(.rect)
             }
@@ -412,7 +427,6 @@ private struct PlanRow: View {
 
     private func note(_ env: Envelope) -> String {
         let had = env.carry + env.assigned + env.inflow, use = "Gastou \(num(env.spent)) de \(num(had))"
-        if env.avail < 0 { return had > 0 ? use : "Gastou mais que o pote" }
         let n = model.need(pot)
         if n.used > 0 { return (n.need > 0 ? "Falta \(num(n.need))" : "Meta cumprida") + ", já usou \(num(n.used))" }
         if n.need > 0 { return "Falta \(num(n.need))" + (n.due.map { ", para \(monthShort($0))" } ?? "") }
@@ -431,17 +445,52 @@ extension View {
     }
 }
 
-/// O que há num pote. No vermelho, um sinal de aviso em vez de cor.
+/// O que há num pote. Estouro da conta mostra alerta; estouro só no cartão fica em cor neutra.
 struct Available: View {
     var value: Int
+    var alert = false
     var body: some View {
         HStack(spacing: 5) {
-            if value < 0 { Image(systemName: "exclamationmark.triangle").font(.caption2.weight(.bold)).accessibilityHidden(true) }
+            if value < 0 && alert { Image(systemName: "exclamationmark.triangle").font(.caption2.weight(.bold)).accessibilityHidden(true) }
             Text(num(value)).fontWeight(.semibold).monospacedDigit()
         }
         .lineLimit(1).fixedSize()
-        .foregroundStyle(value == 0 ? Color.soft : Color.primary)
-        .accessibilityLabel("Disponível: \(reais(value))")
+        .foregroundStyle(value < 0 ? (alert ? Color.miss : Color.soft) : value == 0 ? Color.soft : Color.primary)
+        .accessibilityLabel(value < 0 ? (alert ? "Faltam \(reais(-value))" : "No cartão: \(reais(-value)), já está na fatura") : "Disponível: \(reais(value))")
+    }
+}
+
+/// Aviso quando o valor para distribuir passa do saldo das contas, com botão para cobrir só o que saiu da conta.
+private struct CashOverspendBanner: View {
+    @Environment(AppModel.self) private var model
+    var beforeApply: (() -> Void)? = nil
+    var body: some View {
+        if Engine.freeExceedsCash(model.calc, model.month) {
+            let plan = Engine.coverCashOverspend(model.budget, model.calc, model.month)
+            let total = plan.reduce(0) { $0 + $1.value }
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Parte desse dinheiro já foi gasta. Cubra os potes negativos primeiro", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.miss)
+                    if !plan.isEmpty {
+                        Button("Cobrir gastos da conta") {
+                            beforeApply?()
+                            model.change("Gastos da conta cobertos", action: "cover_cash", label: "Gastos da conta cobertos") {
+                                $0.add(plan, in: model.month)
+                            }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.miss)
+                        .accessibilityLabel("Cobrir gastos da conta, total de \(reais(total))")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+            }
+            .padding(.top, 12)
+        }
     }
 }
 

@@ -30,6 +30,9 @@ private struct PotEditor: View {
         let goal = card != nil ? status.map { $0.toPay + spent } ?? 0 : pot?.target?.cap ?? pot?.target?.v ?? 0
         let need = card != nil ? status?.missing ?? 0 : pot.map { model.need($0).need } ?? 0
         let lack = max(0, -env.avail), avail = base + assigned - env.spent, free = model.free - (assigned - saved), left = need - (assigned - saved)
+        let cardSpent = env.cardOut.reduce(0) { $0 + max(0, $1.v) }
+        let previewOverCard = card == nil ? min(max(0, -avail), cardSpent) : 0
+        let previewOverCash = card == nil ? max(0, -avail) - previewOverCard : max(0, -avail)
         let pending = assigned != saved                // mover ou adiar agora descartaria o valor digitado
         let hole = card != nil ? need : lack, used = pot.map { model.need($0).used } ?? 0
 
@@ -38,11 +41,24 @@ private struct PotEditor: View {
         } content: {
             Section {
                 HStack(alignment: .bottom, spacing: 24) {
-                    Jar(level: Double(avail) / Double(max(goal, base + assigned, 1)), color: model.color(key), over: avail < 0, symbol: model.symbol(key), width: 112, moving: true)
+                    Jar(level: Double(avail) / Double(max(goal, base + assigned, 1)), color: model.color(key), over: previewOverCash > 0, symbol: model.symbol(key), width: 112, moving: true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(avail < 0 ? "Gastou a mais" : card != nil ? "Separado" : "Disponível").foregroundStyle(Color.soft)
-                        Text(reais(abs(avail))).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
-                            .foregroundStyle(avail < 0 ? Color.miss : Color.primary).contentTransition(.numericText(value: Double(avail)))
+                        if previewOverCash > 0 {
+                            Text("Faltam").foregroundStyle(Color.miss)
+                            Text(reais(previewOverCash)).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
+                                .foregroundStyle(Color.miss).contentTransition(.numericText(value: Double(avail)))
+                            if previewOverCard > 0 {
+                                Text("\(reais(previewOverCard)) no cartão, já está na fatura").font(.footnote).foregroundStyle(Color.soft)
+                            }
+                        } else if previewOverCard > 0 {
+                            Text("No cartão, já está na fatura").foregroundStyle(Color.soft)
+                            Text(reais(previewOverCard)).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
+                                .foregroundStyle(Color.primary).contentTransition(.numericText(value: Double(avail)))
+                        } else {
+                            Text(card != nil ? "Separado" : "Disponível").foregroundStyle(Color.soft)
+                            Text(reais(abs(avail))).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
+                                .foregroundStyle(Color.primary).contentTransition(.numericText(value: Double(avail)))
+                        }
                         Group {
                             Text(goal > 0 ? "\(card != nil ? "Fatura" : "Meta"): \(reais(goal))" : "Sem meta")
                             if card == nil && env.spent > 0 && base + assigned > 0 { Text("Gastou \(num(env.spent)) de \(num(base + assigned))") } else { Text("\(card != nil ? "Pago" : "Gasto no mês"): \(num(env.spent))") }
@@ -69,7 +85,10 @@ private struct PotEditor: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     if free < 0 { Hint("Passa do dinheiro livre em \(reais(-free)).", alert: true) } else { Hint("Continuam livres \(reais(free)) em \(monthName(m)).") }
-                    if avail < 0 && card == nil { Hint(env.overCash > 0 ? "Se não cobrir, sai do dinheiro do mês que vem." : "Se não cobrir, vai faltar para pagar a fatura.", alert: true) }
+                    if card == nil {
+                        if previewOverCash > 0 { Hint("Faltam \(reais(previewOverCash)). Se não cobrir, sai do dinheiro do mês que vem.", alert: true) }
+                        if previewOverCard > 0 { Hint("\(reais(previewOverCard)) no cartão, já está na fatura.", alert: false) }
+                    }
                 }
             }
 
