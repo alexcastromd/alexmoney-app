@@ -19,10 +19,12 @@ final class AppModel {
     private(set) var cards: [CardStatus] = []          // todos, inclusive encerrados
     private(set) var refinancings: [Refinancing] = []
     private(set) var coming: [String: Int] = [:]
+    private(set) var history: [HistoryEvent] = []
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
     /// O arquivo existe mas não pôde ser lido: nada é gravado por cima dele.
     private(set) var unreadable = false
+    private var historyUnreadable = false
     private(set) var saveError: String?
     /// Há um orçamento guardado antes de "Apagar tudo".
     private(set) var hasPrevious = false
@@ -40,6 +42,7 @@ final class AppModel {
     var openAccount: String?
     var month: String { didSet { if month != oldValue { recalc() } } }
     private var previous: Budget?
+    private var previousHistory: [HistoryEvent]?
     /// Respostas do guia do começo, enquanto ele está aberto.
     var guide: Guide?
     private(set) var guidePlan: Guide.Preview?
@@ -91,22 +94,44 @@ final class AppModel {
     func pin(_ id: String, _ on: Bool) { change(on ? "Fixado no Início" : "Tirado do Início") { $0.cats[id]?.pinned = on } }
 
     /// Aplica uma mudança, grava e guarda o estado anterior para "Desfazer".
-    func change(_ message: String? = nil, _ edit: (inout Budget) throws -> Void) rethrows {
+    func change(_ message: String? = nil, action: String? = nil, source: HistorySource = .manual, label: String? = nil, _ edit: (inout Budget) throws -> Void) rethrows {
+        let before = budget
         var b = budget
         try edit(&b)
+        let afterUser = b
         Engine.postDue(&b, today: today)
-        previous = budget; finished = nil
+        let afterDue = b
+        previous = budget; previousHistory = nil; finished = nil
         budget = b
         recalc(); save()
+        if saveError == nil {
+            appendHistory(action: action, source: source, label: label ?? message, before: before, after: afterUser)
+            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue)
+        }
         toast = message.map { Toast(text: $0, canUndo: true) }
     }
 
     func undo() {
         guard let p = previous else { return }
-        budget = p; previous = nil; toast = nil
+        let before = budget
+        let restoredHistory = previousHistory
+        budget = p; previous = nil; previousHistory = nil; toast = nil
         recalc(); save()
-        if let g = finished { saveDraft(g); finished = nil }
-        else if guide != nil && !p.isEmpty { guide = nil; guidePlan = nil; hasDraft = false; try? FileManager.default.removeItem(at: Self.draft); discardPrevious() }   // desfez o "Apagar tudo"
+        if let g = finished {
+            saveDraft(g); finished = nil
+            if saveError == nil { appendHistory(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p) }
+        } else if guide != nil && !p.isEmpty {
+            guide = nil; guidePlan = nil; hasDraft = false
+            try? FileManager.default.removeItem(at: Self.draft)
+            if let restoredHistory {
+                history = restoredHistory
+                historyUnreadable = false
+                try? saveHistory()
+            }
+            discardPrevious()   // desfez o "Apagar tudo"
+        } else if saveError == nil {
+            appendHistory(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p)
+        }
     }
 
     /// O dia virou com o app aberto: as datas andam e os agendados entram.
@@ -117,7 +142,9 @@ final class AppModel {
         today = d
         if followed { month = now }
         if var g = guide { g.resume(today: d); guide = g }
-        if !unreadable && !budget.isEmpty { change { _ in } } else { recalc() }
+        if !unreadable && !budget.isEmpty {
+            change(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado") { _ in }
+        } else { recalc() }
     }
 
     private func recalc() {
@@ -159,8 +186,22 @@ final class AppModel {
     func drainNotices() {
         if unreadable || isDemo || guide != nil || budget.isEmpty { return }
         let waiting = waitingNotices()
-        UserDefaults.standard.removeObject(forKey: Self.queue)
-        for n in waiting { _ = record(n) }
+        if waiting.isEmpty { return }
+        var remaining: [Notice] = []
+        for (idx, n) in waiting.enumerated() {
+            let before = budget
+            _ = record(n)
+            if saveError != nil {
+                if budget != before { budget = before; previous = nil; recalc() }
+                remaining = Array(waiting[idx...])
+                break
+            }
+        }
+        if remaining.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.queue)
+        } else {
+            UserDefaults.standard.set(try? JSONEncoder().encode(remaining), forKey: Self.queue)
+        }
     }
 
     private func waitingNotices() -> [Notice] {
@@ -177,25 +218,37 @@ final class AppModel {
         // A Carteira e o app do banco podem avisar a mesma compra, um logo depois do outro.
         let key = "\(t.kind.rawValue) \(t.v)", seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
         if let before = seen[key], abs(n.at - before) < 120 { return "Essa compra já foi lançada." }
-        do { try change("Lançado pelo atalho") { b in try b.validate(t, today: today); b.put(t) } }
+        do { try change("Lançado pelo atalho", action: "shortcut", source: .shortcut) { b in try b.validate(t, today: today); b.put(t) } }
         catch { return (error as? Invalid)?.message ?? "Não consegui lançar." }
-        UserDefaults.standard.set(seen.filter { abs(n.at - $0.value) < 120 }.merging([key: n.at]) { $1 }, forKey: Self.last)
         if saveError != nil { return "Lançado, mas não consegui salvar. Abra o app." }
+        UserDefaults.standard.set(seen.filter { abs(n.at - $0.value) < 120 }.merging([key: n.at]) { $1 }, forKey: Self.last)
         return "Lançado \(reais(t.v))" + (t.desc.isEmpty ? "" : " em \(t.desc)") + ", \(accountName(t.acc))."
     }
 
-    // ---------- disco ----------
+    // ---------- disco e histórico ----------
     private static let file = URL.applicationSupportDirectory.appending(path: "alexmoney.json")
     private static let old = URL.applicationSupportDirectory.appending(path: "alexmoney-anterior.json")
+    private static let historyFile = URL.applicationSupportDirectory.appending(path: "alexmoney-historico.jsonl")
+    private static let oldHistory = URL.applicationSupportDirectory.appending(path: "alexmoney-historico-anterior.jsonl")
 
     private func load() {
-        isDemo = false; previous = nil; unreadable = false; budget = Budget()
+        isDemo = false; previous = nil; previousHistory = nil; unreadable = false; historyUnreadable = false
+        budget = Budget(); history = []
         if FileManager.default.fileExists(atPath: Self.file.path) {
             do { budget = try Backup.load(Data(contentsOf: Self.file)) } catch { unreadable = true }
         }
+        if FileManager.default.fileExists(atPath: Self.historyFile.path) {
+            do {
+                let parsed = try History.decodeJSONL(Data(contentsOf: Self.historyFile))
+                try History.verify(parsed)
+                history = parsed
+            } catch {
+                historyUnreadable = true
+            }
+        }
         hasDraft = FileManager.default.fileExists(atPath: Self.draft.path)
         hasPrevious = FileManager.default.fileExists(atPath: Self.old.path)
-        if budget.isEmpty { recalc() } else { change { _ in } }
+        if budget.isEmpty { recalc() } else { change(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado") { _ in } }
         previous = nil
     }
 
@@ -208,60 +261,157 @@ final class AppModel {
         } catch { saveError = "Não consegui salvar. Suas últimas mudanças ainda estão só nesta tela." }
     }
 
+    private func appendHistory(action: String?, source: HistorySource, label: String?, before: Budget, after: Budget) {
+        if isDemo || unreadable || historyUnreadable { return }
+        let nextSeq = (history.last?.seq ?? 0) + 1
+        let prevHash = history.last?.hash
+        guard let event = try? History.makeEvent(
+            seq: nextSeq,
+            at: Dates.isoTimestamp(),
+            action: action,
+            source: source,
+            label: label,
+            before: before,
+            after: after,
+            prevHash: prevHash
+        ) else { return }
+        history.append(event)
+        appendHistoryLine(event)
+    }
+
+    private func appendHistoryLine(_ event: HistoryEvent) {
+        guard let line = try? History.encodeLine(event) else { return }
+        do {
+            try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: Self.historyFile.path) {
+                try line.write(to: Self.historyFile, options: [.atomic, .completeFileProtectionUnlessOpen])
+            } else {
+                let handle = try FileHandle(forWritingTo: Self.historyFile)
+                defer { try? handle.close() }
+                try handle.seekToEnd()
+                try handle.write(contentsOf: line)
+                try handle.synchronize()
+            }
+        } catch {
+            try? saveHistory()
+        }
+    }
+
+    private func saveHistory() throws {
+        try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+        if history.isEmpty {
+            if FileManager.default.fileExists(atPath: Self.historyFile.path) {
+                try FileManager.default.removeItem(at: Self.historyFile)
+            }
+        } else {
+            try History.encodeJSONL(history).write(to: Self.historyFile, options: [.atomic, .completeFileProtectionUnlessOpen])
+        }
+    }
+
+    private func saveOldHistory() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+        if historyUnreadable, fm.fileExists(atPath: Self.historyFile.path) {
+            try Data(contentsOf: Self.historyFile).write(to: Self.oldHistory, options: [.atomic, .completeFileProtectionUnlessOpen])
+        } else if !history.isEmpty {
+            try History.encodeJSONL(history).write(to: Self.oldHistory, options: [.atomic, .completeFileProtectionUnlessOpen])
+        } else if fm.fileExists(atPath: Self.oldHistory.path) {
+            try fm.removeItem(at: Self.oldHistory)
+        }
+    }
+
     func retry() { if unreadable { load() } else { save() } }
     func backup() throws -> Data { try Backup.encode(budget, today: today) }
-    /// A cópia que a pessoa leva: o orçamento e o que o iPhone guarda fora dele.
+    var exportFilename: String { "alexmoney-\(Dates.exportStamp())" }
+
+    /// A cópia que a pessoa leva: orçamento, ajustes do iPhone e histórico de ações (sem o orçamento anterior guardado).
     func exportCopy() throws -> Data {
-        let kept = FileManager.default.fileExists(atPath: Self.old.path) ? String(decoding: try Data(contentsOf: Self.old), as: UTF8.self) : nil
         let saved = UserDefaults.standard
-        return try Backup.encode(budget, today: today, phone: Phone(theme: saved.string(forKey: Theme.key), turned: saved.string(forKey: "virada"), previous: kept))
+        let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return try Backup.encode(
+            budget,
+            today: today,
+            phone: Phone(
+                theme: saved.string(forKey: Theme.key),
+                turned: saved.string(forKey: "virada"),
+                hideDebts: hideDebts,
+                dueNotices: saved.bool(forKey: DueNotices.key)
+            ),
+            history: history,
+            exportedAt: Dates.isoTimestamp(),
+            appVersion: appVersion,
+            source: "ios",
+            pretty: true
+        )
     }
     func unreadableFile() -> Data? { try? Data(contentsOf: Self.file) }
 
-    /// Restaurar troca o orçamento inteiro pela cópia. O de agora fica guardado em outro arquivo, como em "Apagar tudo".
-    /// O orçamento guardado que a cópia leva só entra se esse lugar estiver livre.
+    /// Restaurar troca o orçamento inteiro e o histórico pela cópia. Os de agora ficam guardados em outro arquivo, como em "Apagar tudo".
+    /// O orçamento antigo que cópias v1 trazem não é importado.
     /// Também é a saída quando o arquivo está ilegível.
     func restore(_ copy: Backup) throws {
+        let fm = FileManager.default
         let broken = unreadable
         if broken {                                   // o arquivo que não abriu fica guardado, com outro nome
             let stamp = Int(Date.now.timeIntervalSince1970)
-            try FileManager.default.moveItem(at: Self.file, to: .applicationSupportDirectory.appending(path: "alexmoney-ilegivel-\(stamp).json"))
+            try fm.moveItem(at: Self.file, to: .applicationSupportDirectory.appending(path: "alexmoney-ilegivel-\(stamp).json"))
+            if historyUnreadable, fm.fileExists(atPath: Self.historyFile.path) {
+                try? fm.moveItem(at: Self.historyFile, to: .applicationSupportDirectory.appending(path: "alexmoney-historico-ilegivel-\(stamp).jsonl"))
+            }
         } else if !budget.isEmpty {                   // sem conseguir guardar o atual, nada é trocado
             try backup().write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])
+            try saveOldHistory()
             hasPrevious = true
         }
-        unreadable = false
-        if !hasPrevious, let kept = copy.phone.previous.map({ Data($0.utf8) }), (try? Backup(kept)) != nil,
-           (try? kept.write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])) != nil {
-            hasPrevious = true
-        }
+        unreadable = false; historyUnreadable = false
         if let theme = copy.phone.theme { UserDefaults.standard.set(theme, forKey: Theme.key) }
         if let turned = copy.phone.turned { UserDefaults.standard.set(turned, forKey: "virada") }
+        if let hide = copy.phone.hideDebts { hideDebts = hide }
+        if let due = copy.phone.dueNotices { UserDefaults.standard.set(due, forKey: DueNotices.key) }
         guide = nil; guidePlan = nil; logFilter = .all; openAccount = nil
-        change("Cópia restaurada") { $0 = copy.budget() }
-        if broken { previous = nil; toast = Toast(text: "Cópia restaurada") }   // não há orçamento anterior para voltar
+        history = copy.history
+        try saveHistory()
+        let restored = copy.budget()
+        var afterDue = restored
+        Engine.postDue(&afterDue, today: today)
+        previous = broken ? nil : budget; previousHistory = nil; finished = nil
+        budget = afterDue
+        recalc(); save()
+        if saveError == nil {
+            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: restored, after: afterDue)
+        }
+        toast = Toast(text: "Cópia restaurada", canUndo: !broken)
     }
 
     /// Uma cópia ou um arquivo para importar, vindo do botão Compartilhar.
     func receive(_ data: Data) {
         if isDemo { leaveDemo() }
-        do { arrival = Arrival(text: "", copy: try Backup(data)) } catch BackupError.newer {
+        do { arrival = Arrival(text: "", copy: try Backup(data)) }
+        catch BackupError.newer {
             toast = Toast(text: "Esta cópia é de uma versão mais nova do app", failed: true)
+        } catch BackupError.tooLarge {
+            toast = Toast(text: "Este arquivo é grande demais para ser uma cópia do Alexmoney", failed: true)
+        } catch BackupError.corrupted(let detail) {
+            toast = Toast(text: "Cópia inválida: \(detail)", failed: true)
         } catch {
             if unreadable { toast = Toast(text: "Antes, restaure uma cópia para recuperar seus dados", failed: true) }
             else { arrival = Arrival(text: Importer.decode(data)) }
         }
     }
 
-    /// Tira os dados do app e abre o guia. O orçamento fica em outro arquivo, para a pessoa poder recuperar depois.
+    /// Tira os dados do app e abre o guia. O orçamento e o histórico ficam em outro arquivo, para recuperar depois.
     func reset() {
         if isDemo { return }
         do {
             try backup().write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])
+            try saveOldHistory()
             hasPrevious = true
-            for f in [Self.file, Self.draft] where FileManager.default.fileExists(atPath: f.path) { try FileManager.default.removeItem(at: f) }
+            for f in [Self.file, Self.draft, Self.historyFile] where FileManager.default.fileExists(atPath: f.path) {
+                try FileManager.default.removeItem(at: f)
+            }
         } catch { toast = Toast(text: "Não consegui apagar. Tente de novo.", failed: true); return }
-        previous = budget; finished = nil; budget = Budget(); saveError = nil
+        previous = budget; previousHistory = history; history = []; historyUnreadable = false
+        finished = nil; budget = Budget(); saveError = nil
         logFilter = .all; showingSettings = false; section = .home; month = now
         recalc()
         openGuide()
@@ -272,16 +422,41 @@ final class AppModel {
     func recover() {
         do {
             let b = try Backup.load(Data(contentsOf: Self.old))
+            let oldHist: [HistoryEvent]
+            if FileManager.default.fileExists(atPath: Self.oldHistory.path),
+               let parsed = try? History.decodeJSONL(Data(contentsOf: Self.oldHistory)),
+               (try? History.verify(parsed)) != nil {
+                oldHist = parsed
+            } else {
+                oldHist = []
+            }
             let current: Data? = try budget.isEmpty ? nil : backup()
+            let currentHist: Data? = (!budget.isEmpty && !history.isEmpty) ? try? History.encodeJSONL(history) : nil
             guide = nil; guidePlan = nil; showingSettings = false; section = .home; month = now; logFilter = .all
-            change { $0 = b }
-            previous = nil; toast = Toast(text: "Orçamento recuperado")      // a volta é por Configurações
+            history = oldHist; historyUnreadable = false
+            try saveHistory()
+            var afterDue = b
+            Engine.postDue(&afterDue, today: today)
+            budget = afterDue
+            recalc(); save()
+            if saveError == nil {
+                appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: b, after: afterDue)
+            }
+            previous = nil; previousHistory = nil; toast = Toast(text: "Orçamento recuperado")      // a volta é por Configurações
             if saveError != nil { return }
-            if let current { try current.write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen]) } else { discardPrevious() }
+            if let current {
+                try current.write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])
+                if let currentHist {
+                    try currentHist.write(to: Self.oldHistory, options: [.atomic, .completeFileProtectionUnlessOpen])
+                } else if FileManager.default.fileExists(atPath: Self.oldHistory.path) {
+                    try FileManager.default.removeItem(at: Self.oldHistory)
+                }
+            } else { discardPrevious() }
         } catch { toast = Toast(text: "Não consegui recuperar. Tente de novo.", failed: true) }
     }
     func discardPrevious() {
         try? FileManager.default.removeItem(at: Self.old)
+        try? FileManager.default.removeItem(at: Self.oldHistory)
         hasPrevious = FileManager.default.fileExists(atPath: Self.old.path)
     }
 
@@ -318,7 +493,7 @@ final class AppModel {
     func finishGuide() {
         guard let g = guide, !isDemo else { return }
         let base = guideBase
-        change("Orçamento montado") { $0 = g.finish(on: base, today: today) }
+        change("Orçamento montado", action: "guide", source: .guide) { $0 = g.finish(on: base, today: today) }
         finished = g; guide = nil; guidePlan = nil; month = now; section = .home
         if saveError != nil { saveDraft(g); return }          // sem gravar o orçamento, as respostas continuam guardadas
         hasDraft = false
@@ -339,7 +514,7 @@ final class AppModel {
     func photoGuide(_ step: Guide.Step) { guide = .sample(today: today, step: step); go(to: step) }
     #endif
 
-    func begin() { change { $0 = Seed.starter() } }
+    func begin() { change(action: "begin", source: .manual, label: "Orçamento iniciado") { $0 = Seed.starter() } }
     func startDemo() { guide = nil; showingSettings = false; isDemo = true; previous = nil; budget = Seed.demo(today: today); for id in ["mer", "res", "via"] { budget.cats[id]?.pinned = true }; month = now; section = .home; change { _ in } }
     func leaveDemo() { guide = nil; showingSettings = false; toast = nil; month = now; section = .home; load() }
 }

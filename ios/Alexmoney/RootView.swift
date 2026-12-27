@@ -264,8 +264,13 @@ private struct Restoring: ViewModifier {
             .fileImporter(isPresented: $isPresented, allowedContentTypes: [.json]) { result in
                 guard case .success(let url) = result else { return }
                 guard let data = try? readFile(url) else { reason = "Não consegui ler o arquivo. Tente de novo."; failed = true; return }
-                do { copy = try Backup(data) } catch BackupError.newer {
+                do { copy = try Backup(data) }
+                catch BackupError.newer {
                     reason = "Esta cópia é de uma versão mais nova do app. Atualize antes de restaurar."; failed = true
+                } catch BackupError.tooLarge {
+                    reason = "Este arquivo é grande demais para ser uma cópia do Alexmoney."; failed = true
+                } catch BackupError.corrupted(let detail) {
+                    reason = "Esta cópia está danificada: \(detail)"; failed = true
                 } catch {
                     let file = Importer.read(Importer.decode(data))       // não é cópia, mas pode ser um arquivo de importar
                     if file.rows.isEmpty && file.items.isEmpty { reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true } else { model.receive(data) }
@@ -293,12 +298,24 @@ private struct ConfirmRestore: ViewModifier {
     private func summary(_ copy: Backup) -> String {
         let b = copy.budget()
         func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
-        let day = Dates.isDate(copy.date) ? " de " + dayNumeric(copy.date) : ""
+        let day: String
+        if let exportedAt = copy.meta?.exportedAt, exportedAt.count >= 16 {
+            let datePart = String(exportedAt.prefix(10))
+            let timePart = exportedAt.dropFirst(11).prefix(5).replacingOccurrences(of: ":", with: "h")
+            day = Dates.isDate(datePart) ? " de " + dayNumeric(datePart) + " às " + timePart : ""
+        } else {
+            day = Dates.isDate(copy.date) ? " de " + dayNumeric(copy.date) : ""
+        }
         var text = "Cópia\(day): \(count(b.accounts.count, "conta ou cartão", "contas e cartões")), \(count(b.catList.filter { !$0.hidden }.count, "pote", "potes")) e \(count(b.tx.count, "lançamento", "lançamentos"))."
+        if !copy.history.isEmpty {
+            text += " Traz \(count(copy.history.count, "ação no histórico", "ações no histórico"))."
+        }
+        if !copy.warnings.isEmpty {
+            text += "\n\nAviso: \(copy.warnings.joined(separator: " "))"
+        }
         if !model.budget.isEmpty {
             text += "\n\nO app fica igual à cópia. O orçamento de agora fica guardado em Configurações, para recuperar se precisar."
             if model.hasPrevious { text += " Ele toma o lugar do que já estava guardado." }
-            if copy.phone.previous != nil { text += " O orçamento antigo que vem dentro da cópia não é trazido." }
         }
         return text
     }

@@ -26,7 +26,7 @@ struct ImportSheet: View {
             enabled: p.canImport,
             dirty: !state.files.isEmpty
         ) {
-            model.change(summary(onRows.count, p.activeItemCount)) { b in
+            model.change(summary(onRows.count, p.activeItemCount), action: "import", source: .importFile) { b in
                 ImportBatch.commit(p, into: &b)
             }
         } content: {

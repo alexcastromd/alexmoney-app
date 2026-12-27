@@ -233,7 +233,7 @@ struct AssignSheet: View {
         guard let d = draft, all || d.key != focus else { return }
         draft = nil
         if d.value != model.calc.envelope(d.month, d.key).assigned {
-            model.change { $0.assign(d.month, d.key, d.value) }
+            model.change(action: "assign", label: "Distribuição ajustada") { $0.assign(d.month, d.key, d.value) }
         }
     }
     private func finish() { focus = nil; commit(all: true) }
@@ -241,7 +241,7 @@ struct AssignSheet: View {
         finish()
         guard let old = history.popLast() else { return }
         undone = old
-        model.change { $0.assigned = old }
+        model.change(action: "undo", label: "Distribuição desfeita") { $0.assigned = old }
     }
 
     /// Quanto ainda há para distribuir, e o brilho com as sugestões.

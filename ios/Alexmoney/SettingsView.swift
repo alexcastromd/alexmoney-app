@@ -53,7 +53,7 @@ struct SettingsView: View {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } } }
         .sheets($sheet)
         .restoring(isPresented: $restoring, failed: $failed)
-        .fileExporter(isPresented: $exporting, document: copy, contentType: .json, defaultFilename: "alexmoney-\(model.today)") { result in
+        .fileExporter(isPresented: $exporting, document: copy, contentType: .json, defaultFilename: model.exportFilename) { result in
             switch result {
             case .success: model.toast = .init(text: "Cópia salva")
             case .failure: model.toast = .init(text: "A cópia não foi salva", failed: true)
@@ -112,7 +112,7 @@ struct SettingsView: View {
             Button("Salvar cópia", systemImage: "square.and.arrow.up", action: save)
             Button("Restaurar cópia", systemImage: "arrow.counterclockwise") { restoring = true }
         } header: { Text("Seus dados") } footer: {
-            Text("A cópia leva também a aparência e o orçamento guardado, e serve na versão web. Ao restaurar, o app fica igual à cópia, e o orçamento de agora fica guardado para recuperar.")
+            Text("A cópia leva o orçamento, seus ajustes do iPhone e o histórico de ações. O orçamento anterior guardado não vai junto. Ao restaurar, o app fica igual à cópia, e o orçamento de agora fica guardado para recuperar.")
         }
     }
 

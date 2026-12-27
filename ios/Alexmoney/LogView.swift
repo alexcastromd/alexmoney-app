@@ -163,7 +163,9 @@ struct LogView: View {
     private func check(_ t: Tx) -> some View {
         Button(t.clr ? "Tirar conferido" : "Conferido com o banco", systemImage: t.clr ? "circle" : "checkmark.circle") { toggle(t) }
     }
-    private func toggle(_ t: Tx) { model.change { $0.tx[t.id]?.clr.toggle() } }
+    private func toggle(_ t: Tx) {
+        model.change(action: "reconcile", label: t.clr ? "Desmarcado como conferido" : "Marcado como conferido") { $0.tx[t.id]?.clr.toggle() }
+    }
 
     private func balance(_ id: String) -> some View {
         Card {

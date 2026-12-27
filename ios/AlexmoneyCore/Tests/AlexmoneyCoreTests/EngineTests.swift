@@ -711,16 +711,27 @@ func backupReplaces() throws {
     #expect(copy.budget() == demo)
 }
 
-@Test("a cópia leva os ajustes do iPhone e o orçamento guardado")
+@Test("a cópia leva os ajustes do iPhone sem o orçamento guardado, mas ainda lê cópia v1 antiga")
 func backupPhone() throws {
     let demo = Seed.demo(today: "2026-01-20")
     let old = try Backup.encode(Seed.starter(), today: "2026-01-19")
-    let phone = Phone(theme: "dark", turned: "2026-01", previous: String(decoding: old, as: UTF8.self))
-    let copy = try Backup(Backup.encode(demo, today: "2026-01-20", phone: phone))
-    #expect(copy.phone == phone)
+    let oldText = String(decoding: old, as: UTF8.self)
+    let phone = Phone(theme: "dark", turned: "2026-01", hideDebts: true, dueNotices: true, previous: oldText)
+    let encoded = try Backup.encode(demo, today: "2026-01-20", phone: phone)
+    let text = String(decoding: encoded, as: UTF8.self)
+    #expect(!text.contains("\"previous\""))
+    let copy = try Backup(encoded)
+    #expect(copy.phone == Phone(theme: "dark", turned: "2026-01", hideDebts: true, dueNotices: true, previous: nil))
+    #expect(copy.phone.previous == nil)
     #expect(copy.budget() == demo)
-    #expect(try Backup.load(Data(copy.phone.previous!.utf8)) == Seed.starter())
     #expect(try Backup(old).phone == Phone())
+
+    // Cópias v1 antigas que ainda tinham `iphone.previous` continuam abrindo sem erro.
+    let legacy = #"{"app":"alexmoney","date":"2026-01-20","docs":{"base":{"v":1,"cats":{"mer":{"name":"Mercado","group":"Dia a dia"}}}},"iphone":{"theme":"light","turned":"2026-01","previous":"{\"app\":\"alexmoney\",\"docs\":{\"base\":{\"v\":1,\"cats\":{}}}}"}}"#
+    let legacyCopy = try Backup(Data(legacy.utf8))
+    #expect(legacyCopy.phone.theme == "light")
+    #expect(legacyCopy.phone.previous != nil)
+    #expect(try Backup.load(Data(legacyCopy.phone.previous!.utf8)).isEmpty)
 }
 
 @Test("patrimônio usa contas, faturas atuais e empréstimos; parcelas futuras não entram")

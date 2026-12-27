@@ -14,7 +14,7 @@ public struct SplitPart: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey { case cat, v }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(cat, forKey: .cat); try c.encode(v, forKey: .v)
+        try c.encodeIfPresent(cat, forKey: .cat); try c.encode(v, forKey: .v)
     }
 }
 
