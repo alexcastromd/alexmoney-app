@@ -80,7 +80,7 @@ struct LogView: View {
         Card {
             Button { analysing = true } label: {
                 HStack(spacing: 12) {
-                    Row(title: "Análise", detail: "Para onde foi o dinheiro") { Seal(symbol: "chart.bar.fill", color: .brand) }
+                    Row(title: "Estatísticas", detail: "Resumo, potes e próximos meses") { Seal(symbol: "chart.bar.fill", color: .brand) }
                     Chevron()
                 }
                 .cardRow()

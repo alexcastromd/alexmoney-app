@@ -10,7 +10,7 @@ struct HomeView: View {
     @AppStorage("virada") private var turned = ""        // mês cuja virada a pessoa já viu
     @State private var turnedDemo = false
 
-    enum Destination: Hashable { case invoice(String) }
+    enum Destination: Hashable { case invoice(String), analysis }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -27,9 +27,17 @@ struct HomeView: View {
             .navigationDestination(for: Destination.self) { d in
                 switch d {
                 case .invoice(let id): InvoiceView(id: id)
+                case .analysis: AnalysisView()
                 }
             }
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Configurações", systemImage: "gearshape") { model.showingSettings = true } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Estatísticas", systemImage: "chart.bar.fill") { path.append(.analysis) }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Configurações", systemImage: "gearshape") { model.showingSettings = true }
+                }
+            }
         }
         .sheets($sheet)
     }
