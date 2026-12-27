@@ -312,8 +312,10 @@ struct ImportSheet: View {
             kindRow(.scheduledLoans)
         }
 
-        Section("Pacote completo") {
+        Section {
             kindRow(.bundle)
+        } header: {
+            Text("Pacote completo")
         } footer: {
             if let problem { Hint(problem, alert: true) }
             else { Text("Nada é gravado antes da sua conferência.") }
@@ -1228,14 +1230,14 @@ private struct TypedItemRow: View {
     private var icon: (symbol: String, color: Color) {
         switch item.item.what {
         case .account(let r):
-            r.type == .card ? ("creditcard.fill", CardColor.of(r.name).0) : ("building.columns.fill", .potTeal)
+            return r.type == .card ? ("creditcard.fill", CardColor.of(r.name).0) : ("building.columns.fill", Color.potTeal)
         case .pot(let r):
             let found = PotIcon.find(PotIcon.key("", Pot(name: r.name)))
             return (found.symbol, found.color)
         case .loan:
-            ("banknote.fill", .potPink)
+            return ("banknote.fill", Color.potPink)
         case .schedule(let r):
-            r.kind == .income ? ("arrow.down.left", .good) : ("calendar.badge.clock", .potBrown)
+            return r.kind == .income ? ("arrow.down.left", Color.good) : ("calendar.badge.clock", Color.potBrown)
         }
     }
 
