@@ -41,10 +41,17 @@ struct InvoiceView: View {
             VStack(alignment: .leading, spacing: 14) {
                 MonthStrip(selection: inv, lists: [c.list]) { m in withAnimation { selected = m } }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isNext
-                         ? "Fatura atual · \(i.due < model.today ? "venceu" : "vence") \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")
-                         : "\(i.due < model.today ? "Venceu" : "Vence") \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : ""))
+                    let headerText: String = {
+                        if isNext {
+                            if c.isOverdue { return "Fatura atual · venceu em \(dayMonth(c.displayDue))" }
+                            return "Fatura atual · \(i.due < model.today ? "venceu" : "vence") \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")
+                        }
+                        return "\(i.due < model.today ? "Venceu" : "Vence") \(dayShort(i.due))" + (model.today < i.close ? ", fecha \(dayShort(i.close))" : "")
+                    }()
+                    let headerSpoken: String = isNext && c.isOverdue ? "Fatura atual, venceu em \(dayShort(c.displayDue))" : headerText
+                    Text(headerText)
                         .font(.subheadline)
+                        .accessibilityLabel(headerSpoken)
                     Money(value: isNext ? c.toPay : i.status == .late ? i.open : i.total)
                     Text(status(c, i, isNext: isNext)).font(.subheadline).monospacedDigit()
                     if isNext {

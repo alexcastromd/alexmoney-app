@@ -102,14 +102,14 @@ func fullBatch10Files() throws {
     #expect(Engine.accountBalance(budget2, accId("Banco Sol conta")) == 67_463)
     #expect(Engine.invoices(budget2, accId("Banco Sol Black"), today: today).list.first { $0.inv == "2027-01" }?.open == 76_490)
 
-    // Patrimônio = contas (3.859,13) − faturas atuais (2.031,68) − empréstimos (2.400,00) = −572,55.
+    // Saldo depois das faturas = contas (3.859,13) − faturas atuais (2.031,68) = 1.827,45 (empréstimos só como informação).
     let calcFull = Engine.compute(budget, until: "2027-12")
     let cards = budget.accountList.filter { $0.isCard && !$0.archived }.compactMap { Engine.cardStatus(budget, calcFull, $0.id, today: today) }
     let w = Engine.wealth(budget, cards: cards)
     #expect(w.cash == 385_913)
     #expect(w.bills == 203_168)
     #expect(w.loans == 240_000)
-    #expect(w.net == -57_255)
+    #expect(w.net == 182_745)
 
     // Em cada cartão, fatura atual + parcelas futuras = total devido (inclusive quando a atual já fechou).
     for c in cards {
@@ -130,17 +130,17 @@ func fullBatch10Files() throws {
     let byCard = Dictionary(grouping: refs, by: \.cardName)
     let solBlack = try #require(byCard["Banco Sol Black"]).sorted { $0.ends < $1.ends }
     #expect(solBlack.count == 2)
-    #expect(solBlack[0].left == 9 && solBlack[0].parcel == 9_500 && solBlack[0].ends == "2027-10" && solBlack[0].balance == 85_500 && solBlack[0].total == 12)
-    #expect(solBlack[1].left == 11 && solBlack[1].parcel == 5_500 && solBlack[1].ends == "2027-12" && solBlack[1].balance == 60_500 && solBlack[1].total == 12)
+    #expect(solBlack[0].left == 9 && solBlack[0].parcel == 9_500 && solBlack[0].started == "2026-11" && solBlack[0].ends == "2027-10" && solBlack[0].balance == 85_500 && solBlack[0].total == 12)
+    #expect(solBlack[1].left == 11 && solBlack[1].parcel == 5_500 && solBlack[1].started == "2027-01" && solBlack[1].ends == "2027-12" && solBlack[1].balance == 60_500 && solBlack[1].total == 12)
 
     let rioRefs = try #require(byCard["Banco Rio"]).sorted { $0.ends < $1.ends }
     #expect(rioRefs.count == 2)
-    #expect(rioRefs[0].left == 1 && rioRefs[0].parcel == 11_000 && rioRefs[0].ends == "2027-02" && rioRefs[0].balance == 11_000 && rioRefs[0].total == 6)
-    #expect(rioRefs[1].left == 11 && rioRefs[1].parcel == 6_200 && rioRefs[1].ends == "2027-12" && rioRefs[1].balance == 68_200 && rioRefs[1].total == 12)
+    #expect(rioRefs[0].left == 1 && rioRefs[0].parcel == 11_000 && rioRefs[0].started == "2026-09" && rioRefs[0].ends == "2027-02" && rioRefs[0].balance == 11_000 && rioRefs[0].total == 6)
+    #expect(rioRefs[1].left == 11 && rioRefs[1].parcel == 6_200 && rioRefs[1].started == "2027-01" && rioRefs[1].ends == "2027-12" && rioRefs[1].balance == 68_200 && rioRefs[1].total == 12)
 
     let solGold = try #require(byCard["Banco Sol Gold"])
     #expect(solGold.count == 1)
-    #expect(solGold[0].left == 11 && solGold[0].parcel == 3_800 && solGold[0].ends == "2027-12" && solGold[0].balance == 41_800 && solGold[0].total == 12)
+    #expect(solGold[0].left == 11 && solGold[0].parcel == 3_800 && solGold[0].started == "2027-01" && solGold[0].ends == "2027-12" && solGold[0].balance == 41_800 && solGold[0].total == 12)
 }
 
 @Test("só o arquivo 03 em app vazio: cria Banco Lua conta e resolve pagamento do cartão inexistente")

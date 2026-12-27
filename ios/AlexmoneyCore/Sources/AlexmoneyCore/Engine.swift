@@ -96,6 +96,10 @@ public struct CardStatus: Identifiable, Sendable {
     public var id: String { card.id }
     /// Vencimento da fatura mais antiga em atraso; sem atraso, nada.
     public var lateSince: String? { list.first { $0.late }?.due }
+    /// Há fatura vencida e não paga por inteiro (atraso ou rotativo).
+    public var isOverdue: Bool { rolled > 0 && lateSince != nil }
+    /// Data mostrada no cartão: o vencimento da fatura atrasada quando houver, senão o próximo.
+    public var displayDue: String { isOverdue ? lateSince! : next.due }
     /// Quanto do saldo vencido veio de pagamento parcial (rotativo) e quanto veio sem nenhum pagamento (atraso).
     public var revolving: Int { list.filter(\.revolving).reduce(0) { $0 + $1.open } }
     public var unpaid: Int { rolled - revolving }
@@ -117,12 +121,13 @@ public struct CardStatus: Identifiable, Sendable {
     public var totalDue: Int { list.reduce(0) { $0 + $1.open } }
 }
 
-/// Resumo patrimonial: contas, faturas atuais dos cartões e empréstimos.
+/// Resumo do topo de Contas: contas, faturas atuais dos cartões e empréstimos (só informativo).
 public struct Wealth: Equatable, Sendable {
     public var cash: Int
     public var bills: Int
     public var loans: Int
-    public var net: Int { cash - bills - loans }
+    /// Saldo depois das faturas = contas − faturas atuais (empréstimos não entram).
+    public var net: Int { cash - bills }
     public init(cash: Int, bills: Int, loans: Int) { self.cash = cash; self.bills = bills; self.loans = loans }
 }
 
@@ -135,11 +140,13 @@ public struct Refinancing: Identifiable, Equatable, Sendable {
     public var left: Int
     public var total: Int
     public var balance: Int
+    /// Mês da primeira parcela ("YYYY-MM").
+    public var started: String
     public var ends: String
     public var done: Int { max(0, total - left) }
-    public init(id: String, cardId: String, cardName: String, parcel: Int, left: Int, total: Int, balance: Int, ends: String) {
+    public init(id: String, cardId: String, cardName: String, parcel: Int, left: Int, total: Int, balance: Int, started: String = "", ends: String) {
         self.id = id; self.cardId = cardId; self.cardName = cardName; self.parcel = parcel
-        self.left = left; self.total = total; self.balance = balance; self.ends = ends
+        self.left = left; self.total = total; self.balance = balance; self.started = started; self.ends = ends
     }
 }
 
@@ -587,8 +594,8 @@ public enum Engine {
         return l.left
     }
 
-    // ---------- patrimônio e faturas parceladas (iPhone) ----------
-    /// Patrimônio = contas − faturas atuais − empréstimos.
+    // ---------- saldo depois das faturas e faturas parceladas (iPhone) ----------
+    /// Saldo depois das faturas = contas − faturas atuais. Empréstimos vêm juntos só como informação.
     public static func wealth(_ b: Budget, cards: [CardStatus]) -> Wealth {
         let cash = b.accountList.filter { !$0.isCard }.reduce(0) { $0 + accountBalance(b, $1.id) }
         let bills = cards.filter { !$0.card.archived }.reduce(0) { $0 + $1.toPay }
@@ -617,7 +624,8 @@ public enum Engine {
             guard let first = future.first, let last = future.last else { continue }
             let left = future.count, total = max(t.n, left)
             let balance = future.reduce(0) { $0 + $1.value }
-            out.append((c.card.ord, Refinancing(id: t.id, cardId: c.id, cardName: c.card.name, parcel: first.value, left: left, total: total, balance: balance, ends: last.key)))
+            let started = Dates.add(last.key, -(total - 1))
+            out.append((c.card.ord, Refinancing(id: t.id, cardId: c.id, cardName: c.card.name, parcel: first.value, left: left, total: total, balance: balance, started: started, ends: last.key)))
         }
         return out.sorted { ($0.ord, $0.item.ends, $0.item.id) < ($1.ord, $1.item.ends, $1.item.id) }.map(\.item)
     }

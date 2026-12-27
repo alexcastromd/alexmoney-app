@@ -19,7 +19,7 @@ struct AccountsView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { model.hideDebts.toggle() } label: { Image(systemName: model.hideDebts ? "eye.slash" : "eye") }
-                        .accessibilityLabel(model.hideDebts ? "Mostrar dívidas" : "Ocultar dívidas")
+                        .accessibilityLabel(model.hideDebts ? "Mostrar empréstimos e parcelas futuras" : "Ocultar empréstimos e parcelas futuras")
                     Button("Configurações", systemImage: "gearshape") { model.showingSettings = true }
                 }
             }
@@ -34,10 +34,10 @@ struct AccountsView: View {
 
     private var band: some View {
         let w = model.wealth
-        return Band(level: model.hideDebts ? nil : waterLevel(max(0, w.cash), of: max(0, w.cash) + max(0, w.bills + w.loans))) {
+        return Band(level: waterLevel(max(0, w.cash), of: max(0, w.cash) + max(0, w.bills))) {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) { Text("Patrimônio").font(.subheadline); Money(value: w.net, hidden: model.hideDebts) }.accessibilityElement(children: .combine)
-                HStack(spacing: 16) { stat("Em contas", w.cash); stat("Empréstimos", w.loans, hidden: model.hideDebts) }
+                VStack(alignment: .leading, spacing: 2) { Text("Saldo depois das faturas").font(.subheadline); Money(value: w.net) }.accessibilityElement(children: .combine)
+                HStack(spacing: 16) { stat("Em contas", w.cash); stat("Faturas atuais", w.bills) }
             }
         }
     }
@@ -101,9 +101,10 @@ struct AccountsView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 14) {
                     ForEach(model.activeCards) { c in
-                        let dueText = "\(c.next.due < model.today ? "venceu" : "vence") \(dayShort(c.next.due))"
+                        let dueText = c.isOverdue ? "venceu em \(dayMonth(c.displayDue))" : "vence \(dayShort(c.displayDue))"
+                        let dueSpoken = c.isOverdue ? "venceu em \(dayShort(c.displayDue))" : "vence \(dayShort(c.displayDue))"
                         NavigationLink(value: c.id) {
-                            PlasticCard(name: c.card.name, close: c.card.close, due: c.card.due, caption: "Fatura atual", value: c.toPay, dueText: dueText, future: c.upcoming, hideFuture: model.hideDebts)
+                            PlasticCard(name: c.card.name, close: c.card.close, due: c.card.due, caption: "Fatura atual", value: c.toPay, dueText: dueText, dueSpoken: dueSpoken, future: c.upcoming, hideFuture: model.hideDebts)
                         }
                             .buttonStyle(.plain).containerRelativeFrame(.horizontal) { w, _ in min(320, w * 0.8) }
                             .contextMenu { Button("Editar cartão", systemImage: "pencil") { sheet = .account(c.id) } }
@@ -148,7 +149,7 @@ struct AccountsView: View {
             }
             action("Adicionar empréstimo", "plus.circle.fill") { sheet = .loan(nil) }
         }
-        if !list.isEmpty { note("O saldo é uma estimativa.") }
+        if !list.isEmpty { note("Só informação; não entra no saldo acima. O saldo é uma estimativa.") }
     }
 
     @ViewBuilder private var refinancings: some View {
@@ -176,7 +177,7 @@ struct AccountsView: View {
                                     }
                                     Text(detail).font(.subheadline).foregroundStyle(Color.soft).monospacedDigit()
                                         .accessibilityLabel(spokenDetail)
-                                    Text("Até \(monthNum(p.ends))").font(.caption).foregroundStyle(Color.soft)
+                                    Text(p.started.isEmpty ? "Até \(monthNum(p.ends))" : "Desde \(monthNum(p.started)) · até \(monthNum(p.ends))").font(.caption).foregroundStyle(Color.soft)
                                 }
                             }
                             .contentShape(.rect)
@@ -192,7 +193,7 @@ struct AccountsView: View {
                     .contextMenu { Button("Editar lançamento", systemImage: "pencil") { sheet = .tx(p.id) } }
                 }
             }
-            note("Já incluído nas faturas dos cartões. Não entra no patrimônio.")
+            note("Só informação; já incluído nas faturas dos cartões e fora do saldo acima.")
         }
     }
 
@@ -384,8 +385,9 @@ private struct AccountFields: View {
         Section {
             if isCard {
                 if let c = old.flatMap({ model.card($0.id) }) {
-                    let dueText = "\(c.next.due < model.today ? "venceu" : "vence") \(dayShort(c.next.due))"
-                    PlasticCard(name: name, close: close, due: due, caption: "Fatura atual", value: c.toPay, dueText: dueText, future: c.upcoming, hideFuture: model.hideDebts).heroRow()
+                    let dueText = c.isOverdue ? "venceu em \(dayMonth(c.displayDue))" : "vence \(dayShort(c.displayDue))"
+                    let dueSpoken = c.isOverdue ? "venceu em \(dayShort(c.displayDue))" : "vence \(dayShort(c.displayDue))"
+                    PlasticCard(name: name, close: close, due: due, caption: "Fatura atual", value: c.toPay, dueText: dueText, dueSpoken: dueSpoken, future: c.upcoming, hideFuture: model.hideDebts).heroRow()
                 } else {
                     PlasticCard(name: name, close: close, due: due, caption: "Fatura aberta", value: open > 0 ? open : nil).heroRow()
                 }

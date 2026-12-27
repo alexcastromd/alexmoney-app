@@ -37,8 +37,9 @@ struct AnalysisView: View {
         GroupTitle(title: title, total: total, hidden: hidden).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
     }
 
-    private func note(_ text: String, alert: Bool = false) -> some View {
+    private func note(_ text: String, alert: Bool = false, spoken: String? = nil) -> some View {
         Hint(text, alert: alert).font(.footnote).padding(.horizontal, inner).padding(.top, 8)
+            .accessibilityLabel(spoken ?? text)
     }
 
     private var tabPicker: some View {
@@ -325,14 +326,17 @@ struct AnalysisView: View {
 
     @ViewBuilder private var wealth: some View {
         let w = model.wealth
-        header("Patrimônio", reais(w.net), hidden: model.hideDebts)
+        header("Saldo depois das faturas", reais(w.net))
         Card {
             LabeledContent("Em contas", value: num(w.cash)).cardRow()
             LabeledContent("Faturas atuais", value: num(-w.bills)).cardRow()
+        }
+        if w.loans > 0 {
             if model.hideDebts {
-                LabeledContent("Empréstimos") { Text(hiddenText).accessibilityLabel(hiddenSpoken) }.cardRow()
+                note("Empréstimos (só informação, fora do saldo): \(hiddenText).",
+                     spoken: "Empréstimos, só informação, fora do saldo: \(hiddenSpoken).")
             } else {
-                LabeledContent("Empréstimos", value: num(-w.loans)).cardRow()
+                note("Empréstimos (só informação, fora do saldo): \(reais(w.loans)).")
             }
         }
     }

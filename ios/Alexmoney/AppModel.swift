@@ -12,7 +12,7 @@ final class AppModel {
     enum Section: Hashable { case home, month, log, accounts, add }
 
     static let hideDebtsKey = "ocultar-dividas"
-    /// Oculta Patrimônio, Empréstimos, Faturas parceladas e parcelas futuras em todas as telas, lembrando a escolha.
+    /// Oculta empréstimos, faturas parceladas e parcelas futuras em todas as telas, lembrando a escolha.
     var hideDebts: Bool { didSet { UserDefaults.standard.set(hideDebts, forKey: Self.hideDebtsKey) } }
     private(set) var budget = Budget()
     private(set) var calc = Calc()
@@ -76,7 +76,7 @@ final class AppModel {
     var canFix: Bool { (pots.map(\.id) + activeCards.map { cardKey($0.id) }).contains { envelope($0).avail > 0 } }
     /// Dinheiro nas contas hoje, sem cartões.
     var cashToday: Int { cashAccounts.reduce(0) { $0 + Engine.accountBalance(budget, $1.id) } }
-    /// Patrimônio = contas − faturas atuais − empréstimos.
+    /// Saldo depois das faturas = contas − faturas atuais (empréstimos só como informação).
     var wealth: Wealth { Engine.wealth(budget, cards: activeCards) }
 
     func envelope(_ key: String) -> Envelope { calc.envelope(month, key) }

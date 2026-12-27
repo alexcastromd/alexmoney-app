@@ -734,7 +734,7 @@ func backupPhone() throws {
     #expect(try Backup.load(Data(legacyCopy.phone.previous!.utf8)).isEmpty)
 }
 
-@Test("patrimônio usa contas, faturas atuais e empréstimos; parcelas futuras não entram")
+@Test("saldo depois das faturas usa contas menos faturas atuais; empréstimos e parcelas futuras não entram")
 func wealthUsesCurrentBillsAndLoans() throws {
     var b = mk([
         start(200_000),                                            // conta: 2.000,00
@@ -746,7 +746,7 @@ func wealthUsesCurrentBillsAndLoans() throws {
     #expect(w.cash == 200_000)
     #expect(w.bills == 30_000)
     #expect(w.loans == 150_000)
-    #expect(w.net == 20_000)                                       // 2.000 − 300 − 1.500 = 200 (900 futuras não subtraem)
+    #expect(w.net == 170_000)                                      // 2.000 − 300 = 1.700 (empréstimos e parcelas futuras fora)
 }
 
 @Test("fatura fechada: fatura atual + parcelas futuras sempre fecha o total devido")
@@ -765,7 +765,7 @@ func closedInvoiceIncludesNextOpenInUpcoming() throws {
     #expect(s.totalDue == 110_000)
 }
 
-@Test("faturas parceladas: entra ao parcelar no app, ignora compra parcelada comum e some quando acaba")
+@Test("faturas parceladas: entra ao parcelar no app, informa início, ignora compra parcelada comum e some quando acaba")
 func refinancingsLifecycle() throws {
     var b = mk([
         start(500_000),
@@ -781,14 +781,56 @@ func refinancingsLifecycle() throws {
     #expect(r1.count == 1)
     #expect(r1[0].cardName == "Nubank")
     #expect(r1[0].left == 3 && r1[0].total == 3 && r1[0].done == 0)
-    #expect(r1[0].parcel == 30_000 && r1[0].balance == 90_000 && r1[0].ends == "2026-04")
+    #expect(r1[0].parcel == 30_000 && r1[0].balance == 90_000 && r1[0].started == "2026-02" && r1[0].ends == "2026-04")
 
     // Em 08/02, a fatura atual é 2026-02 (com a 1ª parcela): faltam 2 depois dela.
     let r2 = Engine.refinancings(b, at1(b), today: "2026-02-08")
-    #expect(r2.count == 1 && r2[0].left == 2 && r2[0].done == 1 && r2[0].balance == 60_000 && r2[0].ends == "2026-04")
+    #expect(r2.count == 1 && r2[0].left == 2 && r2[0].done == 1 && r2[0].balance == 60_000 && r2[0].started == "2026-02" && r2[0].ends == "2026-04")
 
     // Em 08/04, a última parcela já está na fatura atual: a linha some.
     let r3 = Engine.refinancings(b, at1(b), today: "2026-04-08")
     #expect(r3.isEmpty)
+}
+
+@Test("cartão: fatura vencida sem pagamento ou paga parcialmente mostra o vencimento em atraso")
+func overdueCardShowsOverdueDate() throws {
+    // Cartão nu fecha dia 3, vence dia 10 (2026-12-10 é quinta-feira -> dia útil 2026-12-10).
+    let unpaid = mk([
+        start(200_000),
+        buy("nu", "mer", 100_000, "2026-12-01"),
+    ])
+    let sUnpaid = try #require(Engine.cardStatus(unpaid, Engine.compute(unpaid, until: "2027-02"), "nu", today: "2026-12-20"))
+    #expect(sUnpaid.isOverdue)
+    #expect(sUnpaid.displayDue == sUnpaid.lateSince)
+    #expect(sUnpaid.displayDue == "2026-12-10")
+    #expect(sUnpaid.displayDue != sUnpaid.next.due)
+
+    // Pago parcialmente abaixo do mínimo (atraso).
+    let belowMin = mk([
+        start(200_000),
+        buy("nu", "mer", 100_000, "2026-12-01"),
+        pay("nu", 10_000, "2026-12-10"),
+    ])
+    let sBelow = try #require(Engine.cardStatus(belowMin, Engine.compute(belowMin, until: "2027-02"), "nu", today: "2026-12-20"))
+    #expect(sBelow.isOverdue && sBelow.displayDue == "2026-12-10" && sBelow.unpaid > 0)
+
+    // Pago parcialmente no mínimo (rotativo).
+    let revolving = mk([
+        start(200_000),
+        buy("nu", "mer", 100_000, "2026-12-01"),
+        pay("nu", 20_000, "2026-12-10"),
+    ])
+    let sRev = try #require(Engine.cardStatus(revolving, Engine.compute(revolving, until: "2027-02"), "nu", today: "2026-12-20"))
+    #expect(sRev.isOverdue && sRev.displayDue == "2026-12-10" && sRev.revolving == 80_000)
+
+    // Paga por inteiro: volta a mostrar o próximo vencimento.
+    let paidFull = mk([
+        start(200_000),
+        buy("nu", "mer", 100_000, "2026-12-01"),
+        pay("nu", 100_000, "2026-12-10"),
+    ])
+    let sPaid = try #require(Engine.cardStatus(paidFull, Engine.compute(paidFull, until: "2027-02"), "nu", today: "2026-12-20"))
+    #expect(!sPaid.isOverdue)
+    #expect(sPaid.displayDue == sPaid.next.due)
 }
 

@@ -378,7 +378,7 @@ public struct Phone: Codable, Equatable, Sendable {
     public var theme: String?
     /// Mês cuja virada a pessoa já viu.
     public var turned: String?
-    /// Botão de olho em Contas (ocultar Patrimônio, empréstimos e parcelas futuras).
+    /// Botão de olho em Contas (ocultar empréstimos, faturas parceladas e parcelas futuras).
     public var hideDebts: Bool?
     /// Avisos locais de vencimento.
     public var dueNotices: Bool?

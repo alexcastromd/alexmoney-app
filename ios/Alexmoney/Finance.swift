@@ -126,6 +126,7 @@ struct PlasticCard: View {
     var caption = ""
     var value: Int?
     var dueText: String?
+    var dueSpoken: String? = nil
     var future: Int?
     var hideFuture = false
     var body: some View {
@@ -144,6 +145,7 @@ struct PlasticCard: View {
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(.white.opacity(0.88))
                         .lineLimit(1).minimumScaleFactor(0.75)
+                        .accessibilityLabel(dueSpoken.map { "\(caption), \($0)" } ?? dueText.map { "\(caption), \($0)" } ?? caption)
                     Text(reais(value))
                         .font(.title2.weight(.bold)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.6)
