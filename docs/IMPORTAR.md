@@ -29,7 +29,12 @@ Item sem data ou valor válido é contado na tela e fica de fora. O arquivo de "
 
 ## Fatura, extrato e empréstimo (iPhone)
 
-Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o app escolhe a conta e confere se a soma bate com o total. Um arquivo por documento.
+Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o app escolhe a conta e confere se a soma bate com o total.
+
+- **App vazio e vários arquivos:** dá para importar direto da tela de boas-vindas ou de Contas, mesmo sem nenhuma conta cadastrada, e escolher vários arquivos de uma vez. Tudo passa por uma única tela de conferência antes de gravar, nesta ordem: potes, contas e cartões, extratos, faturas (da mais antiga para a mais nova), agendados e empréstimos.
+- **Conta ou cartão que ainda não existe:** se um extrato, fatura ou transferência citar uma conta ou cartão que não está no app nem nos outros arquivos, a própria tela de importação oferece criar (ou escolher um existente) antes de gravar — sempre só depois da sua confirmação. Para conta, sugere `saldo_inicial` na data do primeiro lançamento; para cartão, sugere o dia de vencimento a partir de `vencimento` e pede o dia de fechamento, sem inventar. Em pagamento de fatura cujo cartão não existe no app, também dá para lançar como gasto.
+- **Mesmo nome entre conta e cartão:** não bloqueia a importação; a tela permite renomear ou escolher uma conta/cartão existente.
+- **Sem duplicar:** importar o mesmo arquivo de novo não duplica lançamentos, contas, cartões, potes, agendados nem empréstimos.
 
 ### Fatura de cartão
 
@@ -47,7 +52,10 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 
 - Compra e encargo são positivos; estorno e crédito, negativos.
 - `total` menos `saldo_anterior` (o que ficou sem pagar da fatura passada) tem que dar a soma dos itens.
+- `saldo_anterior` positivo é lançado como dívida na fatura anterior quando ela ainda não está no app (e não duplica se o saldo já vier como um lançamento do arquivo).
 - A data da parcela pode ser a da compra original: o app calcula o mês pela parcela.
+- O campo `fatura` em um item (ex.: `"fatura": "2026-12"`) direciona aquele lançamento ou crédito para a fatura indicada.
+- "Parcelamento de fatura" novo entra marcado quando o mesmo arquivo traz o crédito correspondente; parcelas já previstas por uma fatura anterior aparecem como "já lançado".
 - O pagamento da fatura passada não entra.
 
 ### Extrato de conta
@@ -62,7 +70,9 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 }
 ```
 
-- Entrada é positiva; saída, negativa. Sem `tipo`: é o app que reconhece pagamento de fatura e transferência entre contas suas.
+- Entrada é positiva; saída, negativa.
+- Com `"tipo": "transferencia"` e `"para"`, o pagamento abate a fatura do cartão indicado. Com `"tipo": "gasto"`, entra como gasto comum (útil quando a fatura paga não está no app).
+- Sem `tipo`: o app reconhece pagamento de fatura por qualquer palavra que diferencie o cartão (e pergunta quando mais de um cartão do mesmo banco empata), e junta transferências/Pix de mesmo valor entre contas suas em uma transferência só.
 - `saldo_inicial` mais os itens tem que dar `saldo_final`.
 
 ### Empréstimos
@@ -127,4 +137,4 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 | `pj` | `true` em renda da PJ: separa o imposto pela porcentagem de Configurações. |
 | `imposto` | Com `pj`, o valor do imposto em reais, se for outro. |
 
-Todas as listas podem vir no mesmo arquivo. Contas e potes entram primeiro, então os lançamentos podem citar os novos.
+Todas as listas podem vir no mesmo arquivo ou em arquivos separados escolhidos de uma vez. Contas e potes entram primeiro, então os lançamentos podem citar os novos.

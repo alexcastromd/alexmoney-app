@@ -147,7 +147,11 @@ extension Budget {
     /// O empréstimo de mesmo nome, se já existe: importar atualiza em vez de criar outro.
     public func loan(named name: String) -> Loan? { loanList.first { same($0.name, name) } }
     /// `cash`: renda e transferência saem de conta. "Nubank" acha "Nubank conta" se o outro for cartão.
-    func account(named name: String, cash: Bool) -> Account? {
+    func account(named name: String, cash: Bool, aliases: [String: String] = [:]) -> Account? {
+        let p = Importer.plain(name)
+        if !cash, let id = aliases["card:\(p)"], let a = accounts[id], !a.archived { return a }
+        if let id = aliases["cash:\(p)"], let a = accounts[id], !a.archived { return a }
+        if let id = aliases[p], let a = accounts[id], !a.archived, (!cash || !a.isCard) { return a }
         let open = accountList.filter { !$0.archived && (!cash || !$0.isCard) }
         return open.first { same($0.name, name) } ?? open.first { same($0.name, Importer.cashName(name)) }
     }
@@ -165,15 +169,20 @@ extension Budget {
         }
     }
 
+    /// Verdadeiro se já existe conta ou cartão do OUTRO tipo com o mesmo nome.
+    public func collidesOtherType(_ r: AccountRow) -> Bool {
+        accounts.values.contains { $0.type != r.type && same($0.name, r.name) }
+    }
+
     /// `usual`: conta escolhida na tela, para o agendado que não diz a dele.
-    public mutating func apply(_ item: ImportItem, usual: String? = nil, today: String) throws {
+    public mutating func apply(_ item: ImportItem, usual: String? = nil, today: String, aliases: [String: String] = [:]) throws {
         switch item.what {
         case .account(let r): try add(r, today: today)
         case .pot(let r): try add(r, today: today)
         case .loan(let r):
             let old = loan(named: r.name)
             try saveLoan(id: old?.id, name: old?.name ?? r.name, parcel: r.parcel, left: r.left, rate: r.rate ?? old?.rate ?? 0, day: r.day ?? old?.day ?? 1, today: today)
-        case .schedule(let r): try add(r, usual: usual, today: today)
+        case .schedule(let r): try add(r, usual: usual, today: today, aliases: aliases)
         }
     }
 
@@ -214,12 +223,12 @@ extension Budget {
         if old == nil && r.saved > 0 { assign(month, c.id, r.saved) }
     }
 
-    private mutating func add(_ r: ScheduleRow, usual: String?, today: String) throws {
+    private mutating func add(_ r: ScheduleRow, usual: String?, today: String, aliases: [String: String] = [:]) throws {
         let cash = r.kind != .expense
-        guard let acc = r.acc == nil ? usual.flatMap({ accounts[$0] }) : account(named: r.acc ?? "", cash: cash) else { throw Invalid(r.acc.map { "Não achei a conta \"\($0)\"." } ?? "Escolha a conta.") }
+        guard let acc = r.acc == nil ? usual.flatMap({ accounts[$0] }) : account(named: r.acc ?? "", cash: cash, aliases: aliases) else { throw Invalid(r.acc.map { "Não achei a conta \"\($0)\"." } ?? "Escolha a conta.") }
         var t = Tx(kind: r.kind, acc: acc.id, v: r.v, date: r.next, desc: r.desc, n: acc.isCard ? r.n : 1, note: r.note)
         if r.kind == .transfer {
-            guard let to = r.to.flatMap({ account(named: $0, cash: false) }) else { throw Invalid("Não achei a conta de destino.") }
+            guard let to = r.to.flatMap({ account(named: $0, cash: false, aliases: aliases) }) else { throw Invalid("Não achei a conta de destino.") }
             t.to = to.id
         }
         if r.kind == .expense { t.cat = r.cat.flatMap { pot(named: $0)?.id } ?? Importer.guessCat(self, r.desc) }

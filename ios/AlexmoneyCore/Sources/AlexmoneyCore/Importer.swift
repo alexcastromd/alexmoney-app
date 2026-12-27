@@ -62,6 +62,14 @@ public struct ImportFile: Equatable, Sendable {
     public var account: String?
     /// Total do documento menos a soma dos itens. Zero: nada faltou na conversão. Nulo: o arquivo não trouxe o total.
     public var gap: Int?
+    /// Extrato: saldo inicial informado. Fatura: saldo anterior informado.
+    public var startBalance: Int?
+    public var prevBalance: Int?
+    /// Fatura: mês de vencimento (YYYY-MM) e data completa, quando informada.
+    public var invoiceMonth: String?
+    public var invoiceDue: String?
+    /// Nome do arquivo, quando carregado de disco.
+    public var fileName: String?
     public init(rows: [StatementRow] = []) { self.rows = rows }
 }
 
@@ -74,6 +82,12 @@ public struct ImportRow: Identifiable, Sendable {
     public var on: Bool
     /// Não pode entrar nem se a pessoa marcar.
     public var blocked: Bool
+    /// Cartões candidatos quando um pagamento de fatura sem "tipo" pode ser de mais de um cartão.
+    public var choices: [String] = []
+    /// Nome da conta/cartão de destino que faltou em uma transferência.
+    public var missingTarget: String? = nil
+    /// Índice do arquivo no lote.
+    public var fileIndex: Int = 0
 }
 
 public enum Importer {
@@ -242,6 +256,13 @@ public enum Importer {
         f.source = invoice == nil ? .statement : .invoice
         f.account = head.text("cartao", "conta")
         let due = head.text("vencimento", "mes"), inv = due.flatMap { invoiceMonth.test($0) ? $0 : toDate($0).map(Dates.month) }
+        if invoice != nil {
+            f.invoiceMonth = inv
+            f.invoiceDue = due.flatMap(toDate)
+            f.prevBalance = head.cents("saldo anterior")
+        } else {
+            f.startBalance = head.cents("saldo inicial")
+        }
         for i in f.rows.indices {
             if f.rows[i].acc.map(plain) == f.account.map(plain) { f.rows[i].acc = nil }     // vale a conta escolhida na tela
             if invoice != nil && f.rows[i].inv == nil { f.rows[i].inv = inv; f.rows[i].invDue = due.flatMap(toDate) }
@@ -256,8 +277,8 @@ public enum Importer {
             if r.kind == .transfer && r.acc != nil && r.to.map(plain) == own { return sum + abs(r.v) }
             return r.acc != nil ? sum : sum + r.v
         }
-        if invoice != nil { f.gap = head.cents("total").map { $0 - (head.cents("saldo anterior") ?? 0) - sum } }
-        else if let from = head.cents("saldo inicial"), let to = head.cents("saldo final") { f.gap = to - from - sum }
+        if invoice != nil { f.gap = head.cents("total").map { $0 - (f.prevBalance ?? 0) - sum } }
+        else if let from = f.startBalance, let to = head.cents("saldo final") { f.gap = to - from - sum }
         return f
     }
 
@@ -345,15 +366,24 @@ public enum Importer {
     public static func guessCat(_ b: Budget, _ desc: String) -> String? { Guesser(b).guess(desc) }
 
     private static let refinanced = Rx("parcelamento.*(fatura|rotativo)|fatura parcelada")
+    private static let refinancedCredit = Rx("(credito|estorno|abatimento).*parcelamento|parcelamento.*(credito|estorno)|fatura parcelada")
+    private static let prevBalanceDesc = Rx("saldo.*(fatura anterior|anterior|financiado)")
     private static let payment = Rx("pagamento|pagto|pgto"), cardPayment = Rx("fatura|cartao de credito|pagto cartao|pgto cartao")
     private static let billWords = Rx("\\b(pagamento|pagto|pgto|pag|fatura|credito|debito|automatico|aut|conta|pix|de|da|do|em)\\b"), moved = Rx("\\b(pix|transf\\w*|ted|doc|tev)\\b")
+    private static let cardNoise = Rx("^(banco|bank|cartao|credito|debito|conta|de|da|do|dos|das)$")
+
+    /// Escolha da pessoa quando um pagamento de fatura sem "tipo" pode ser de mais de um cartão.
+    public enum PaymentChoice: Equatable, Sendable { case card(String), expense }
 
     /// O que já se sabe de uma conta: identificadores, lançamentos e onde o saldo inicial começa a valer.
     private struct Side {
         var refs = Set<String>(), known: [(day: Int, v: Int, n: Int)] = [], from = "", inv = ""
+        /// Cartão já tem compras ou dívida lançada (não apenas pagamento vindo do extrato).
+        var hasCharges = false
         init(_ b: Budget, _ a: Account) {
             for t in b.txList where t.acc == a.id || t.to == a.id {
                 if let r = t.ref { refs.insert(r) }
+                if a.isCard && t.acc == a.id && (t.kind == .expense || ((t.kind == .start || t.kind == .adjust) && t.v > 0)) { hasCharges = true }
                 if t.kind == .refund { known.append((Dates.number(t.date), t.v, 1)) }      // o banco credita de uma vez
                 else if t.isPurchase {
                     for l in Engine.expand(t, b.accounts) { known.append((Dates.number(l.date), -l.out, l.n)) }
@@ -366,9 +396,69 @@ public enum Importer {
         }
     }
 
+    private enum CardMatch { case none, one(String), many([String]) }
+
+    /// Reconhece qual cartão está sendo pago por qualquer palavra que o diferencie.
+    /// Com dois ou mais cartões empatados, pergunta em vez de escolher o primeiro.
+    private static func matchCard(_ cards: [Account], name: String, desc: String) -> CardMatch {
+        guard !cards.isEmpty else { return .none }
+        let fullHits = cards.filter { inside(name, plain($0.name)) }
+        if fullHits.count == 1 { return .one(fullHits[0].id) }
+        if fullHits.count > 1 { return .many(fullHits.map(\.id)) }
+        let wordsByCard: [(card: Account, words: [String])] = cards.map { c in
+            let all = plain(c.name).split(separator: " ").map(String.init).filter { $0.count > 1 }
+            let core = all.filter { !cardNoise.test($0) }
+            return (c, core.isEmpty ? all : core)
+        }
+        // Palavras que aparecem em mais de um cartão valem menos que a palavra que diferencia (ex.: Black vs Gold).
+        var freq: [String: Int] = [:]
+        for item in wordsByCard { for w in Set(item.words) { freq[w, default: 0] += 1 } }
+        var best = 0, winners: [Account] = []
+        for item in wordsByCard {
+            let hits = item.words.filter { inside(name, $0) }
+            if hits.isEmpty { continue }
+            let score = hits.reduce(0) { $0 + (freq[$1] == 1 ? 10 : 1) }
+            if score > best { best = score; winners = [item.card] }
+            else if score == best { winners.append(item.card) }
+        }
+        if winners.count == 1 { return .one(winners[0].id) }
+        if winners.count > 1 { return .many(winners.map(\.id)) }
+        // "PGTO FATURA VIVO" é uma conta de consumo: sem o nome do cartão, só vale se a frase não falar de mais ninguém.
+        let alone = name.contains("cartao") || billWords.replace(cleanName(desc), "").trimmingCharacters(in: .whitespaces).isEmpty
+        guard alone else { return .none }
+        return cards.count == 1 ? .one(cards[0].id) : .many(cards.map(\.id))
+    }
+
+    /// Verdadeiro se o arquivo já traz um lançamento de saldo da fatura anterior (para não duplicar com `saldo_anterior`).
+    public static func hasPrevBalanceItem(_ rows: [StatementRow]) -> Bool {
+        rows.contains { prevBalanceDesc.test(plain($0.desc)) }
+    }
+
+    /// Mês efetivo da fatura considerando vencimento deslocado por fim de semana/feriado.
+    public static func effectiveInvoice(_ card: Account, inv: String?, due: String?) -> String? {
+        guard var inv else { return nil }
+        if let due, Engine.dueDate(card, Dates.add(inv, -1)) == due { inv = Dates.add(inv, -1) }
+        return inv
+    }
+
+    /// Gera um lançamento de dívida para `saldo_anterior` positivo quando a fatura anterior ainda não está no app.
+    public static func previousBalanceRow(_ b: Budget, cardId: String, file: ImportFile, today: String) -> StatementRow? {
+        guard file.source == .invoice, let prev = file.prevBalance, prev > 0, let card = b.accounts[cardId], card.isCard else { return nil }
+        guard !hasPrevBalanceItem(file.rows), let inv = effectiveInvoice(card, inv: file.invoiceMonth, due: file.invoiceDue) else { return nil }
+        let existing = Engine.invoices(b, cardId, today: today).list
+        if existing.contains(where: { $0.inv < inv && !$0.items.isEmpty }) { return nil }
+        let prevInv = Dates.add(inv, -1)
+        var row = StatementRow(date: min(today, Engine.closeDate(card, prevInv)), v: prev, desc: "Saldo da fatura anterior", ref: "saldo_anterior:\(prevInv)")
+        row.json = true; row.kind = .adjust; row.inv = prevInv
+        return row
+    }
+
     /// Transforma linhas do arquivo em lançamentos propostos, marcando os que já existem.
     /// flip: gastos vêm como valores positivos (CSV do Nubank). Não vale para linhas de JSON com "tipo".
-    public static func propose(_ b: Budget, _ accId: String, _ rows: [StatementRow], flip: Bool, today: String = "9999-12-31") -> [ImportRow] {
+    public static func propose(
+        _ b: Budget, _ accId: String, _ rows: [StatementRow], flip: Bool, today: String = "9999-12-31",
+        aliases: [String: String] = [:], expenseTargets: Set<String> = [], paymentChoices: [Int: PaymentChoice] = [:]
+    ) -> [ImportRow] {
         let guesser = Guesser(b), open = b.accountList.filter { !$0.archived }, cards = open.filter(\.isCard)
         var sides: [String: Side] = [:]
         func side(_ a: Account) -> Side {
@@ -377,7 +467,19 @@ public enum Importer {
             sides[a.id] = s
             return s
         }
-        func named(_ name: String) -> Account? { open.first { $0.id == name || plain($0.name) == plain(name) } }
+        func named(_ name: String, preferCard: Bool? = nil) -> Account? {
+            let p = plain(name)
+            if let preferCard, let id = aliases["\(preferCard ? "card" : "cash"):\(p)"], let a = b.accounts[id], !a.archived { return a }
+            if let id = aliases[p], let a = b.accounts[id], !a.archived { return a }
+            if let preferCard, let a = open.first(where: { $0.isCard == preferCard && ($0.id == name || plain($0.name) == p) }) { return a }
+            return open.first { $0.id == name || plain($0.name) == p }
+        }
+        // Crédito de parcelamento no mesmo arquivo: o parcelamento novo entra marcado (parcela já projetada continua "já lançado").
+        let hasRefinanceCredit = rows.contains { r in
+            let rv = flip && r.kind == nil ? -r.v : r.v
+            let isCredit = r.kind == .refund || (r.kind == nil && rv > 0)
+            return isCredit && refinancedCredit.test(plain(r.desc))
+        }
         var out: [ImportRow] = [], used = Set<String>(), owed = Engine.receivables(b)
         for (i, line) in rows.enumerated() {
             var r = line
@@ -392,22 +494,38 @@ public enum Importer {
             }
             let card = a.isCard, s = side(a), v = flip && r.kind == nil ? -r.v : r.v, name = plain(r.desc)
             let cat = r.cat.flatMap { c in b.catList.first { !$0.hidden && ($0.id == c || plain($0.name) == plain(c)) }?.id }
-            var tx = Tx(kind: r.kind ?? (v < 0 ? .expense : card ? .refund : .income), acc: a.id, v: abs(v), date: r.date, desc: r.desc, ref: r.ref, clr: !r.json)
-            var skip: String?, warn: String?, blocked = false
+            var tx = Tx(kind: r.kind ?? (v < 0 ? .expense : card ? .refund : .income), acc: a.id, v: r.kind == .adjust ? r.v : abs(v), date: r.date, desc: r.desc, ref: r.ref, clr: !r.json)
+            var skip: String?, warn: String?, blocked = false, choices: [String] = [], missingTarget: String? = nil
             if card && tx.kind == .expense {                // "3/10" na descrição: o valor é o da parcela
                 if let n = r.n { tx.n = n; tx.first = r.first; if r.each { tx.v *= n } } else if let p = parcelOf(r.desc, date: r.date) { tx.n = p.n; tx.first = p.k; tx.v *= p.n }
             }
             if card { tx.inv = r.inv }
             if card && r.kind == nil && v > 0 && payment.test(name) { blocked = true; skip = "pagamento: lance pela conta" }
-            if !card && tx.kind == .expense && cat == nil && cardPayment.test(name) {
-                // "PGTO FATURA VIVO" é uma conta de consumo: sem o nome do cartão, só vale se a frase não falar de mais ninguém.
-                let said = cards.first { name.contains(plain($0.name).split(separator: " ").first ?? "\u{0}") }
-                let alone = name.contains("cartao") || billWords.replace(cleanName(r.desc), "").trimmingCharacters(in: .whitespaces).isEmpty
-                if let to = said ?? (alone ? cards.first : nil) { tx.kind = .transfer; tx.to = to.id }
+            if !card && r.kind == nil && tx.kind == .expense && cat == nil && cardPayment.test(name) {
+                switch matchCard(cards, name: name, desc: r.desc) {
+                case .one(let id): tx.kind = .transfer; tx.to = id
+                case .many(let ids):
+                    if let choice = paymentChoices[i] {
+                        if case .card(let id) = choice { tx.kind = .transfer; tx.to = id }
+                    } else {
+                        choices = ids; skip = "escolha qual cartão esta fatura paga"
+                    }
+                case .none: break
+                }
             }
-            if r.kind == .transfer { tx.to = r.to.flatMap { named($0)?.id } }
+            if r.kind == .transfer {
+                if let toName = r.to {
+                    if let found = named(toName, preferCard: cardPayment.test(name) ? true : nil) {
+                        tx.to = found.id
+                    } else if expenseTargets.contains(plain(toName)) {
+                        tx.kind = .expense; tx.to = nil; warn = "lançado como gasto (sem \"\(toName)\" no app)"
+                    } else {
+                        missingTarget = toName
+                    }
+                }
+            }
             // Começo no meio do mês: a dívida do cartão e o saldo da conta já incluem o que veio antes.
-            if !s.from.isEmpty && r.date < s.from {
+            if !s.from.isEmpty && r.date < s.from && tx.kind != .adjust {
                 if !card { skip = "antes do saldo inicial" } else {
                     let gone = Dates.diff(tx.inv ?? Engine.invoiceOf(a, r.date), s.inv) + 1
                     if gone > 0 && tx.n > 1 && tx.first + gone <= tx.n {      // só as parcelas que ainda vão cair
@@ -417,19 +535,19 @@ public enum Importer {
                         warn = "as anteriores já estão no valor inicial do cartão"
                     } else if gone > 0 { skip = skip ?? "já está no valor inicial do cartão" }
                 }
-            } else if r.date == s.from { warn = "mesmo dia do saldo inicial" }
+            } else if r.date == s.from && tx.kind != .adjust { warn = "mesmo dia do saldo inicial" }
             if tx.kind == .transfer, let to = tx.to.flatMap({ b.accounts[$0] }), to.isCard, r.date < side(to).from {
                 tx.kind = .expense; tx.to = nil; warn = "fatura de antes do começo no app"   // não abate a dívida informada depois
             }
             let many = tx.n > 1, one = many ? Engine.parcels(tx.v, tx.n)[tx.first - 1] : tx.v
-            let sum = v < 0 || tx.kind == .expense || tx.kind == .transfer ? -one : one, day = Dates.number(tx.date)
+            let sum = tx.kind == .adjust ? tx.v : (v < 0 || tx.kind == .expense || tx.kind == .transfer ? -one : one), day = Dates.number(tx.date)
             let hit = s.known.indices.filter { i in           // entre os que combinam, o de data mais próxima
                 let k = s.known[i], loose = many && k.n > 1
                 return abs(k.v - sum) <= (loose ? 2 : 0) && abs(k.day - day) <= (loose ? 35 : 3)
             }.min { (abs(s.known[$0].day - day), $0) < (abs(s.known[$1].day - day), $1) }
             if let hit { sides[a.id]?.known.remove(at: hit) }       // cada lançamento existente só "consome" uma linha
-            if hit != nil || r.ref.map({ s.refs.contains($0) }) == true { skip = "já lançado" }
-            else if card && tx.kind == .expense && skip == nil && !s.known.isEmpty && refinanced.test(name) { skip = "se a dívida já está no app, use Parcelei a fatura no cartão" }
+            if hit != nil || r.ref.map({ s.refs.contains($0) }) == true { skip = "já lançado"; choices = [] }
+            else if card && tx.kind == .expense && skip == nil && s.hasCharges && !hasRefinanceCredit && refinanced.test(name) { skip = "se a dívida já está no app, use Parcelei a fatura no cartão" }
             // Dinheiro que saiu de uma conta sua e entrou em outra: junta os dois lançamentos em uma transferência.
             if !card && own != nil && r.kind == nil && skip == nil && (tx.kind == .income || tx.kind == .expense) && moved.test(name) {
                 let other: TxKind = tx.kind == .income ? .expense : .income, day = Dates.number(r.date)
@@ -465,7 +583,7 @@ public enum Importer {
             }
             if tx.isPurchase, let split = r.split { tx.split = split.map { p in SplitPart(cat: p.cat.flatMap { b.pot(named: $0)?.id }, v: p.v) } }
             else if tx.isPurchase { tx.cat = cat ?? guesser.guess(r.desc) }
-            out.append(ImportRow(id: i, tx: tx, skip: skip, warn: skip == nil ? warn : nil, on: skip == nil, blocked: blocked))
+            out.append(ImportRow(id: i, tx: tx, skip: skip, warn: skip == nil ? warn : nil, on: skip == nil, blocked: blocked, choices: choices, missingTarget: missingTarget))
         }
         return out
     }

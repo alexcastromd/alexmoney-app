@@ -1,0 +1,63 @@
+{
+  "fatura": {
+    "cartao": "Banco Sol Black",
+    "vencimento": "2027-01-11",
+    "total": 764.9,
+    "saldo_anterior": 450.0
+  },
+  "lancamentos": [
+    {
+      "data": "2026-12-22",
+      "valor": 96.4,
+      "descricao": "Mercado Flor"
+    },
+    {
+      "data": "2026-12-20",
+      "valor": 41.0,
+      "descricao": "Entrega Já"
+    },
+    {
+      "data": "2026-12-17",
+      "valor": 190.0,
+      "descricao": "Seguros Porto Feliz",
+      "parcela": "8/10",
+      "observacao": "Cartão adicional Marina"
+    },
+    {
+      "data": "2026-12-11",
+      "valor": 55.0,
+      "descricao": "Parcelamento de fatura",
+      "parcela": "1/12"
+    },
+    {
+      "data": "2026-12-11",
+      "valor": -450.0,
+      "descricao": "Crédito de parcelamento da fatura",
+      "fatura": "2026-12"
+    },
+    {
+      "data": "2026-12-09",
+      "valor": 17.5,
+      "descricao": "Café Esquina"
+    },
+    {
+      "data": "2026-11-18",
+      "valor": 120.0,
+      "descricao": "Tênis Veloz",
+      "parcela": "2/3",
+      "observacao": "Cartão adicional Marina"
+    },
+    {
+      "data": "2026-10-13",
+      "valor": 95.0,
+      "descricao": "Parcelamento de fatura",
+      "parcela": "3/12"
+    },
+    {
+      "data": "2026-10-10",
+      "valor": 150.0,
+      "descricao": "Loja Horizonte",
+      "parcela": "3/6"
+    }
+  ]
+}
