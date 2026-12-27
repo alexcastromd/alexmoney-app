@@ -132,16 +132,22 @@ extension Budget {
     }
 
     /// Cria ou altera um empréstimo e o pote dele. `left` vale a partir de agora.
+    /// Quando é empréstimo novo e já existe pote com o mesmo nome sem outro empréstimo ligado, reaproveita esse pote.
     public mutating func saveLoan(id: String?, name: String, parcel: Int, left: Int, rate: Double, day: Int, today: String) throws {
         if name.isEmpty || parcel <= 0 || !(1...1200).contains(left) { throw Invalid("Preencha nome, valor da parcela e quantas faltam.") }
         if rate < 0 || rate > 30 { throw Invalid("Confira os juros: use a taxa ao mês.") }
-        let old = id.flatMap { loans[$0] }, key = id ?? Self.newId(), cat = old?.cat ?? Self.newId(), group = "Dívidas", month = Dates.month(today)
+        let old = id.flatMap { loans[$0] }, key = id ?? Self.newId(), group = "Dívidas", month = Dates.month(today)
+        let linked = Set(loans.values.map(\.cat))
+        let existingPot = old == nil ? pot(named: name).flatMap { linked.contains($0.id) ? nil : $0 } : nil
+        let cat = old?.cat ?? existingPot?.id ?? Self.newId()
         // `left` vale a partir de agora: pagamentos já lançados não descontam de novo.
         var loan = Loan(id: key, name: name, cat: cat, parcel: parcel, left: old?.left ?? left, rate: rate, day: day, since: old?.since ?? today)
         loan.left = Engine.loanTotal(self, loan, left: left)
         loans[key] = loan
         var c = cats[cat] ?? Pot(id: cat, name: name, group: group, words: Importer.plain(name), ord: 60)
         c.name = name
+        c.hidden = false
+        if c.words.isEmpty { c.words = Importer.plain(name) }
         c.target = Goal(t: .month, v: parcel, since: c.target?.since ?? month)
         cats[cat] = c
         if !groups.contains(c.group) { groups.append(c.group) }

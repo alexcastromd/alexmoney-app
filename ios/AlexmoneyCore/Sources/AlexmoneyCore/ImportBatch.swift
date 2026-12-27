@@ -121,6 +121,7 @@ public struct BatchItem: Equatable, Identifiable, Sendable {
     public var known: Bool
     public var collision: Bool
     public var problem: String?
+    public var warning: String? = nil
     public var on: Bool
 }
 
@@ -210,6 +211,8 @@ public struct ImportBatchPlan: Sendable {
     public var missing: [MissingAccount]
     public var files: [BatchFilePlan]
     public var distributionMonths: [DistributionMonthPlan]
+    public var groupOrder: [String] = []
+    public var warnings: [String] = []
     public var fileErrors: [FileError]
     public var rejected: [RejectedItem]
     public var bad: Int
@@ -224,7 +227,7 @@ public struct ImportBatchPlan: Sendable {
     public var unresolvedDistributionDuplicates: Int {
         distributionMonths.flatMap(\.duplicates).filter { $0.choice == nil }.count
     }
-    public var canImport: Bool { activeItemCount > 0 || activeRowCount > 0 || activeDistributionCount > 0 }
+    public var canImport: Bool { activeItemCount > 0 || activeRowCount > 0 || activeDistributionCount > 0 || !groupOrder.isEmpty }
 }
 
 public enum ImportBatch {
@@ -279,18 +282,48 @@ public enum ImportBatch {
         var plannedItems: [BatchItem] = []
         var aliases: [String: String] = [:]
 
+        // Coleta ordem dos grupos de todos os arquivos, mantendo a primeira grafia.
+        var mergedGroupOrder: [String] = []
+        var seenGroups: Set<String> = []
+        for f in files {
+            for g in f.groupOrder {
+                let key = Importer.plain(g)
+                if !key.isEmpty && seenGroups.insert(key).inserted { mergedGroupOrder.append(g) }
+            }
+        }
+        var potOrders: [(potId: String, order: Int)] = []
+        var batchWarnings: [String] = []
+
         // 1. Potes
         for raw in potRaw {
             let on = !state.disabledItems.contains(raw.id)
             let known = base.has(raw.item)
             var next = working
             var problem: String?
+            var warning: String?
             do {
                 try next.apply(raw.item, today: today)
-                if on { working = next }
+                if on {
+                    working = next
+                    if case .pot(let r) = raw.item.what, let order = r.order, let potId = working.pot(named: r.name)?.id {
+                        potOrders.append((potId: potId, order: order))
+                    }
+                }
             } catch { problem = (error as? Invalid)?.message ?? "Não consegui ler." }
-            let origName: String = if case .pot(let r) = raw.item.what { r.name } else { "" }
-            plannedItems.append(BatchItem(id: raw.id, fileIndex: raw.fileIndex, item: raw.item, originalName: origName, known: known, collision: false, problem: problem, on: on && problem == nil))
+            let origName: String
+            if case .pot(let r) = raw.item.what {
+                origName = r.name
+                if let bad = r.unknownIcon, problem == nil {
+                    let msg = known
+                        ? "Ícone \"\(bad)\" não existe; mantive o atual."
+                        : "Ícone \"\(bad)\" não existe; usei o sugerido pelo nome."
+                    warning = msg
+                    if on { batchWarnings.append("\(r.name): \(msg)") }
+                }
+            } else {
+                origName = ""
+            }
+            plannedItems.append(BatchItem(id: raw.id, fileIndex: raw.fileIndex, item: raw.item, originalName: origName, known: known, collision: false, problem: problem, warning: warning, on: on && problem == nil))
         }
 
         // 2. Contas e cartões vindos dos arquivos
@@ -555,6 +588,12 @@ public enum ImportBatch {
             plannedItems.append(BatchItem(id: raw.id, fileIndex: raw.fileIndex, item: raw.item, originalName: origName, known: known, collision: false, problem: problem, on: on && problem == nil))
         }
 
+        // 6b. Ordem dos grupos, ordem dos potes dentro do grupo e remoção de grupos vazios.
+        let hasActivePot = potRaw.contains { !state.disabledItems.contains($0.id) }
+        if !mergedGroupOrder.isEmpty { working.applyGroupOrder(mergedGroupOrder) }
+        if !potOrders.isEmpty { working.applyPotOrders(potOrders) }
+        if !mergedGroupOrder.isEmpty || hasActivePot { working.pruneEmptyGroups() }
+
         // 7. Distribuição nos potes e cartões (sempre por último, depois de contas, cartões, potes, lançamentos, agendados e empréstimos)
         struct RawDist { let id: String; let fileIndex: Int; let row: DistributionRow }
         var rawDist: [RawDist] = []
@@ -748,6 +787,8 @@ public enum ImportBatch {
             missing: detectedMissing,
             files: filePlans,
             distributionMonths: distributionMonths,
+            groupOrder: mergedGroupOrder,
+            warnings: batchWarnings,
             fileErrors: fileErrors,
             rejected: allRejected,
             bad: bad,

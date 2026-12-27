@@ -68,6 +68,8 @@ public struct ImportFile: Equatable, Sendable {
     public var items: [ImportItem] = []
     /// Distribuição de dinheiro nos potes e reservas de cartões por mês.
     public var distributions: [DistributionRow] = []
+    /// Ordem dos grupos informada no bloco `"grupos"`.
+    public var groupOrder: [String] = []
     /// Itens que não deu para ler (com título e motivo).
     public var rejected: [RejectedItem] = []
     /// Itens que não deu para ler.
@@ -286,13 +288,15 @@ public enum Importer {
         let head = invoice ?? statement
         let extra = Importer.items(o)
         let dist = Importer.distributions(o)
-        let list = o.all.keys.sorted().lazy.filter { !itemKeys.contains($0) && !distributionKeys.contains($0) }.compactMap { k -> [JSONValue]? in if case .list(let l)? = o.all[k] { l } else { nil } }.first
-        items = list ?? (head == nil && extra.items.isEmpty && extra.rejected.isEmpty && !dist.found ? [root] : [])
+        let grp = Importer.groups(o)
+        let list = o.all.keys.sorted().lazy.filter { !itemKeys.contains($0) && !distributionKeys.contains($0) && !groupKeys.contains($0) }.compactMap { k -> [JSONValue]? in if case .list(let l)? = o.all[k] { l } else { nil } }.first
+        items = list ?? (head == nil && extra.items.isEmpty && extra.rejected.isEmpty && !dist.found && !grp.found ? [root] : [])
         let r = readRows(items)
         f.rows = r.rows
         f.items = extra.items
         f.distributions = dist.rows
-        var allRejected = r.rejected + extra.rejected + dist.rejected
+        f.groupOrder = grp.groups
+        var allRejected = r.rejected + extra.rejected + dist.rejected + grp.rejected
         for i in allRejected.indices { allRejected[i].id = i }
         f.rejected = allRejected
         f.bad = allRejected.count

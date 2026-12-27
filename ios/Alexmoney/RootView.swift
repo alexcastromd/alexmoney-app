@@ -273,7 +273,7 @@ private struct Restoring: ViewModifier {
                     reason = "Esta cópia está danificada: \(detail)"; failed = true
                 } catch {
                     let file = Importer.read(Importer.decode(data))       // não é cópia, mas pode ser um arquivo de importar
-                    if file.rows.isEmpty && file.items.isEmpty { reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true } else { model.receive(data) }
+                    if file.rows.isEmpty && file.items.isEmpty && file.distributions.isEmpty && file.groupOrder.isEmpty { reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true } else { model.receive(data) }
                 }
             }
             .modifier(ConfirmRestore(copy: $copy))

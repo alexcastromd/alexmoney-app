@@ -17,6 +17,11 @@ public struct PotRow: Equatable, Sendable {
     public var key = Budget.newId()
     public var name: String
     public var group: String?
+    public var icon: String? = nil
+    /// Preenchido quando o JSON trouxe uma chave de ícone desconhecida, para avisar sem recusar o pote.
+    public var unknownIcon: String? = nil
+    /// Posição desejada dentro do grupo (opcional).
+    public var order: Int? = nil
     public var words: [String] = []
     public var goal: Goal?
     /// Dinheiro que já está separado para este pote. Só vale para pote novo.
@@ -74,6 +79,26 @@ extension Importer {
     ]
     static let itemKeys = Set(readers.flatMap(\.keys))
     static let distributionKeys: Set<String> = ["distribuicao", "distribuicoes"]
+    static let groupKeys: Set<String> = ["grupos"]
+
+    static func groups(_ o: Fields) -> (groups: [String], rejected: [RejectedItem], found: Bool) {
+        guard let raw = o.all["grupos"] else { return ([], [], false) }
+        guard case .list(let list) = raw else {
+            return ([], [RejectedItem(id: 0, title: "Grupos", reason: "O campo \"grupos\" precisa ser uma lista.")], true)
+        }
+        var out: [String] = [], seen: Set<String> = [], rejected: [RejectedItem] = []
+        for (idx, item) in list.enumerated() {
+            guard case .text(let rawName) = item else {
+                rejected.append(RejectedItem(id: rejected.count, title: "Grupo #\(idx + 1)", reason: "Nome de grupo inválido."))
+                continue
+            }
+            let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty { continue }
+            let key = plain(name)
+            if seen.insert(key).inserted { out.append(name) }
+        }
+        return (out, rejected, true)
+    }
 
     static func items(_ o: Fields) -> (items: [ImportItem], rejected: [RejectedItem]) {
         var out: [ImportItem] = [], rejected: [RejectedItem] = []
@@ -199,6 +224,31 @@ extension Importer {
     private static func jsonPot(_ item: JSONValue) -> Result<PotRow, Invalid> {
         guard let o = Fields(item), let name = o.text("nome") else { return .failure(Invalid("Falta o nome do pote.")) }
         var r = PotRow(name: name, group: o.text("grupo"))
+        if let rawIcon = o.text("icone", "icon") {
+            let norm = plain(rawIcon)
+            if PotIcons.isValid(norm) { r.icon = norm } else { r.unknownIcon = rawIcon }
+        }
+        if let rawOrder = o.all["ordem"] ?? o.all["order"] {
+            switch rawOrder {
+            case .number(let d):
+                guard d.isFinite, d == d.rounded(), d >= 0, d <= 100_000 else {
+                    return .failure(Invalid("Ordem inválida no pote."))
+                }
+                r.order = Int(d)
+            case .text(let s):
+                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    guard let v = Int(trimmed), v >= 0, v <= 100_000 else {
+                        return .failure(Invalid("Ordem inválida no pote."))
+                    }
+                    r.order = v
+                }
+            case .other:
+                break
+            default:
+                return .failure(Invalid("Ordem inválida no pote."))
+            }
+        }
         r.words = (o.text("palavras") ?? "").split(separator: ",").map { plain(String($0)) }.filter { !$0.isEmpty }
         r.saved = max(0, o.cents("guardado") ?? 0)
         if let m = Fields(o.all["meta"]) {
@@ -332,21 +382,91 @@ extension Budget {
 
     private mutating func add(_ r: PotRow, today: String) throws {
         let old = pot(named: r.name), month = Dates.month(today)
-        var c = old ?? Pot(id: r.key, name: r.name, group: r.group ?? "Geral", ord: (catList.last?.ord ?? 0) + 1)
-        c.hidden = false
-        // Grupo que já existe com outra grafia continua um só.
-        if let g = r.group { c.group = groupList.first { same($0, g) } ?? g }
-        var words = c.words.split(separator: ",").map(String.init)
-        for w in r.words where !words.contains(w) { words.append(w) }
-        c.words = words.joined(separator: ",")
+        if var c = old {
+            // Regra 8: pote existente muda só grupo, ícone válido e ordem (e volta a aparecer se estava oculto).
+            // Nunca altera palavras, meta, distribuição, saldo, gastos, anotação, fixado ou essencial.
+            c.hidden = false
+            if let g = r.group { c.group = groupList.first { same($0, g) } ?? g }
+            if let icon = r.icon { c.icon = icon }
+            cats[c.id] = c
+            if !groups.contains(c.group) { groups.append(c.group) }
+            return
+        }
+        let resolvedGroup = r.group.map { g in groupList.first { same($0, g) } ?? g } ?? "Geral"
+        var c = Pot(id: r.key, name: r.name, group: resolvedGroup, words: r.words.joined(separator: ","), ord: (catList.last?.ord ?? 0) + 1, icon: r.icon)
         if var g = r.goal {
             if g.t == .by && g.rep == nil && (g.by ?? "") < month { throw Invalid("A data da meta já passou.") }
-            g.since = old?.target?.t == g.t ? old?.target?.since ?? month : month
+            g.since = month
             c.target = g
         }
         cats[c.id] = c
         if !groups.contains(c.group) { groups.append(c.group) }
-        if old == nil && r.saved > 0 { assign(month, c.id, r.saved) }
+        if r.saved > 0 { assign(month, c.id, r.saved) }
+    }
+
+    /// Reordena os grupos colocando `incoming` na frente (casando grafia existente) e os demais no fim.
+    public mutating func applyGroupOrder(_ incoming: [String]) {
+        guard !incoming.isEmpty else { return }
+        let existing = groupList
+        var next: [String] = []
+        var seen: Set<String> = []
+        for raw in incoming {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = Importer.plain(trimmed)
+            guard seen.insert(key).inserted else { continue }
+            let spelling = existing.first { Importer.plain($0) == key } ?? trimmed
+            next.append(spelling)
+        }
+        for g in existing {
+            let key = Importer.plain(g)
+            if seen.insert(key).inserted { next.append(g) }
+        }
+        groups = next
+    }
+
+    /// Aplica a posição (`ordem`) de cada pote dentro do seu grupo e renumera `ord` na ordem final dos grupos.
+    public mutating func applyPotOrders(_ orders: [(potId: String, order: Int)]) {
+        guard !orders.isEmpty else { return }
+        var requested: [String: (order: Int, seq: Int)] = [:]
+        for (seq, entry) in orders.enumerated() where cats[entry.potId] != nil {
+            requested[entry.potId] = (entry.order, seq)
+        }
+        let allGroups = groupList
+        var globalIndex = 0
+        for g in allGroups {
+            let inGroup = catList.filter { $0.group == g }
+            let explicit = inGroup.compactMap { pot -> (pot: Pot, order: Int, seq: Int)? in
+                guard let req = requested[pot.id] else { return nil }
+                return (pot, req.order, req.seq)
+            }.sorted { ($0.order, $0.seq) < ($1.order, $1.seq) }
+            if explicit.isEmpty {
+                for pot in inGroup {
+                    cats[pot.id]?.ord = Double(globalIndex)
+                    globalIndex += 1
+                }
+                continue
+            }
+            let explicitIds = Set(explicit.map(\.pot.id))
+            var merged = inGroup.filter { !explicitIds.contains($0.id) }
+            let base = explicit.map(\.order).min() == 0 ? 0 : 1
+            var minSlot = 0
+            for item in explicit {
+                let slot = min(max(item.order - base, minSlot), merged.count)
+                merged.insert(item.pot, at: slot)
+                minSlot = slot + 1
+            }
+            for pot in merged {
+                cats[pot.id]?.ord = Double(globalIndex)
+                globalIndex += 1
+            }
+        }
+    }
+
+    /// Remove da lista `groups` qualquer grupo que ficou sem potes visíveis.
+    public mutating func pruneEmptyGroups() {
+        let nonEmpty = Set(cats.values.filter { !$0.hidden }.map(\.group))
+        groups = groups.filter { nonEmpty.contains($0) }
     }
 
     private mutating func add(_ r: ScheduleRow, usual: String?, today: String, aliases: [String: String] = [:]) throws {

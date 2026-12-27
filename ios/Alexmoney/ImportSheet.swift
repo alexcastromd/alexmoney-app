@@ -59,7 +59,7 @@ private enum ImportKind: String, CaseIterable, Identifiable, Hashable {
         case .statement: "Aceita extrato em OFX, CSV ou JSON com saldo inicial e final."
         case .expenses: "Aceita OFX, CSV ou lista JSON. Você escolhe a conta, o sinal e os potes antes de gravar."
         case .accounts: "Aceita JSON com \"contas\" e \"cartoes\" (saldos, fechamento, vencimento, mínimo e juros)."
-        case .pots: "Aceita JSON com \"potes\" (grupos, palavras-chave, metas e valor guardado)."
+        case .pots: "Aceita JSON com \"grupos\" e \"potes\" (grupo, ícone, ordem, palavras-chave, metas e valor guardado)."
         case .distribution: "Aceita JSON com \"distribuicao\". Substitui o valor do mês sem criar lançamentos."
         case .scheduledLoans: "Aceita JSON com \"agendados\" e \"emprestimos\"."
         case .bundle: "Escolha vários arquivos de uma vez. O app separa cada coisa com suas próprias opções."
@@ -211,7 +211,7 @@ struct ImportSheet: View {
         let invoiceFiles = p.files.filter { $0.source == .invoice && (!$0.rows.isEmpty || $0.gap != nil) }
         let looseFiles = p.files.filter { $0.source == nil && !$0.rows.isEmpty }
         let present = presentSections(
-            cash: cashItems, cards: cardItems, pots: potItems,
+            cash: cashItems, cards: cardItems, pots: potItems, groupOrderCount: p.groupOrder.count,
             statements: statementFiles, invoices: invoiceFiles, loose: looseFiles,
             schedules: schedItems, loans: loanItems, dist: p.distributionMonths
         )
@@ -503,6 +503,8 @@ struct ImportSheet: View {
                 Hint("Escolha acima a conta ou o cartão que recebe os lançamentos sem cabeçalho.", alert: true)
             } else if p.bad > 0 {
                 Hint("\(p.bad) \(p.bad == 1 ? "item recusado" : "itens recusados"). Veja o motivo abaixo.", alert: true)
+            } else if !p.warnings.isEmpty {
+                Hint("\(p.warnings.count) \(p.warnings.count == 1 ? "aviso" : "avisos") para conferir abaixo.", alert: true)
             }
         }
 
@@ -561,12 +563,24 @@ struct ImportSheet: View {
                 }
             }
 
+            if !p.groupOrder.isEmpty && (filter == nil || filter == .pots) {
+                Section {
+                    Text(p.groupOrder.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: " · "))
+                        .font(.subheadline)
+                } header: {
+                    Text("Ordem dos grupos")
+                } footer: {
+                    Text("Grupos fora da lista ficam no fim; grupos vazios somem do Plano.")
+                }
+            }
+
             if !potItems.isEmpty && (filter == nil || filter == .pots) {
                 Section {
                     ForEach(potItems) { item in
                         TypedItemRow(
                             item: item,
                             existingSameType: [],
+                            staged: p.staged,
                             resolution: .constant(nil),
                             on: itemToggleBinding(item)
                         )
@@ -977,6 +991,7 @@ struct ImportSheet: View {
         cash: [BatchItem],
         cards: [BatchItem],
         pots: [BatchItem],
+        groupOrderCount: Int,
         statements: [BatchFilePlan],
         invoices: [BatchFilePlan],
         loose: [BatchFilePlan],
@@ -987,7 +1002,7 @@ struct ImportSheet: View {
         var out: [SectionCount] = []
         if !cash.isEmpty { out.append(SectionCount(section: .accounts, count: cash.count)) }
         if !cards.isEmpty { out.append(SectionCount(section: .cards, count: cards.count)) }
-        if !pots.isEmpty { out.append(SectionCount(section: .pots, count: pots.count)) }
+        if !pots.isEmpty || groupOrderCount > 0 { out.append(SectionCount(section: .pots, count: pots.isEmpty ? groupOrderCount : pots.count)) }
         if !statements.isEmpty { out.append(SectionCount(section: .statements, count: statements.flatMap(\.rows).count)) }
         if !invoices.isEmpty { out.append(SectionCount(section: .invoices, count: invoices.flatMap(\.rows).count)) }
         if !loose.isEmpty { out.append(SectionCount(section: .expenses, count: loose.flatMap(\.rows).count)) }
@@ -1017,7 +1032,7 @@ struct ImportSheet: View {
         for (name, raw) in inputs {
             var f = Importer.read(raw)
             f.fileName = name
-            if f.error != nil || !f.rows.isEmpty || !f.items.isEmpty || !f.distributions.isEmpty || !f.rejected.isEmpty {
+            if f.error != nil || !f.rows.isEmpty || !f.items.isEmpty || !f.distributions.isEmpty || !f.groupOrder.isEmpty || !f.rejected.isEmpty {
                 state.files.append(f)
                 added += 1
             } else if f.bad > 0 {
@@ -1097,6 +1112,7 @@ struct ImportSheet: View {
         if rows > 0 { done.append(rows == 1 ? "1 lançamento" : "\(rows) lançamentos") }
         if items > 0 { done.append(items == 1 ? "1 item" : "\(items) itens") }
         if dists > 0 { done.append(dists == 1 ? "1 distribuição" : "\(dists) distribuições") }
+        if done.isEmpty && !p.groupOrder.isEmpty { done.append("ordem dos grupos") }
         return "Importado: " + done.joined(separator: ", ")
     }
 }
@@ -1171,6 +1187,7 @@ private struct MissingAccountRow: View {
 private struct TypedItemRow: View {
     var item: BatchItem
     var existingSameType: [Account]
+    var staged: Budget? = nil
     @Binding var resolution: ItemResolution?
     @Binding var on: Bool
     @State private var customName = ""
@@ -1196,6 +1213,11 @@ private struct TypedItemRow: View {
                             .font(.footnote)
                             .foregroundStyle(item.problem == nil ? Color.soft : Color.miss)
                             .monospacedDigit()
+                        if item.problem == nil, let w = item.warning {
+                            Label(w, systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(Color.potOrange)
+                        }
                     }
                 }
             }
@@ -1232,7 +1254,8 @@ private struct TypedItemRow: View {
         case .account(let r):
             return r.type == .card ? ("creditcard.fill", CardColor.of(r.name).0) : ("building.columns.fill", Color.potTeal)
         case .pot(let r):
-            let found = PotIcon.find(PotIcon.key("", Pot(name: r.name)))
+            let resolvedPot = staged?.pot(named: r.name) ?? Pot(name: r.name, icon: r.icon)
+            let found = PotIcon.find(PotIcon.key(resolvedPot.id, resolvedPot))
             return (found.symbol, found.color)
         case .loan:
             return ("banknote.fill", Color.potPink)
@@ -1274,6 +1297,7 @@ private struct TypedItemRow: View {
     private func potDetail(_ r: PotRow) -> String {
         var out: [String] = []
         if let g = r.group { out.append(g) }
+        if let ord = r.order { out.append("posição \(ord)") }
         if let g = r.goal {
             switch g.t {
             case .month: out.append("meta \(reais(g.v))/mês")
