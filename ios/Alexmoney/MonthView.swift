@@ -445,20 +445,27 @@ struct Available: View {
     }
 }
 
+private struct MonthPickerSeed: Identifiable {
+    let id = UUID()
+    let year: Int
+}
+
 /// O nome do mês no topo; tocar abre a grade para pular a qualquer mês.
 struct MonthButton: View {
     @Environment(AppModel.self) private var model
     var month: String
     var note: String? = nil
     var pick: (String) -> Void
-    @State private var open = false
-    @State private var year = 0
+    @State private var picker: MonthPickerSeed?
 
     var body: some View {
-        Button { year = Int(month.prefix(4)) ?? 0; open = true } label: {
+        let safeMonth = Dates.isReasonableMonth(month) ? month : model.now
+        let shownYear = Dates.yearNumber(safeMonth)
+        let currentYear = Dates.yearNumber(model.now)
+        Button { picker = MonthPickerSeed(year: shownYear) } label: {
             VStack(spacing: 0) {
                 HStack(spacing: 5) {
-                    Text(monthName(month).capitalizedFirst + (month.hasPrefix(String(model.now.prefix(4))) ? "" : " \(month.prefix(4))")).font(.headline)
+                    Text(monthName(safeMonth).capitalizedFirst + (shownYear == currentYear ? "" : " \(shownYear)")).font(.headline)
                     Image(systemName: "chevron.down").font(.caption2.weight(.bold))
                 }
                 if let note { Text(note).font(.caption2).monospacedDigit() }
@@ -466,27 +473,58 @@ struct MonthButton: View {
             .lineLimit(1).foregroundStyle(.white).frame(minWidth: 130, minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Mês: \(monthLong(month))")
-        .popover(isPresented: $open) { grid.presentationCompactAdaptation(.popover) }
-        .sensoryFeedback(.selection, trigger: month)
+        .accessibilityLabel("Mês: \(monthLong(safeMonth))")
+        .popover(item: $picker) { seed in
+            MonthPickerPopover(initialYear: seed.year, selectedMonth: safeMonth, currentMonth: model.now) { m in
+                picker = nil
+                pick(m)
+            }
+            .presentationCompactAdaptation(.popover)
+        }
+        .sensoryFeedback(.selection, trigger: safeMonth)
+    }
+}
+
+private struct MonthPickerPopover: View {
+    private static let minYear = 1990
+    private static let maxYear = 2150
+
+    var selectedMonth: String
+    var currentMonth: String
+    var pick: (String) -> Void
+    @State private var year: Int
+
+    init(initialYear: Int, selectedMonth: String, currentMonth: String, pick: @escaping (String) -> Void) {
+        self.selectedMonth = selectedMonth
+        self.currentMonth = currentMonth
+        self.pick = pick
+        _year = State(initialValue: min(Self.maxYear, max(Self.minYear, initialYear)))
     }
 
-    private var grid: some View {
+    var body: some View {
         VStack(spacing: 10) {
             HStack {
-                Button("Ano anterior", systemImage: "chevron.left") { year -= 1 }.frame(width: 44, height: 44)
+                Button("Ano anterior", systemImage: "chevron.left") {
+                    if year > Self.minYear { year -= 1 }
+                }
+                .disabled(year <= Self.minYear)
+                .frame(width: 44, height: 44)
                 Text(String(year)).font(.headline).monospacedDigit().frame(maxWidth: .infinity)
-                Button("Próximo ano", systemImage: "chevron.right") { year += 1 }.frame(width: 44, height: 44)
+                Button("Próximo ano", systemImage: "chevron.right") {
+                    if year < Self.maxYear { year += 1 }
+                }
+                .disabled(year >= Self.maxYear)
+                .frame(width: 44, height: 44)
             }
             .labelStyle(.iconOnly)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(1...12, id: \.self) { n in
-                    let m = "\(year)-\(n < 10 ? "0" : "")\(n)", on = m == month
-                    Button { open = false; pick(m) } label: {
+                    let m = Dates.makeMonth(year: year, month: n), on = m == selectedMonth
+                    Button { pick(m) } label: {
                         Text(monthAbbr(m).capitalizedFirst).fontWeight(on ? .bold : .medium)
                             .foregroundStyle(on ? Color.onAct : Color.primary)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background { if on { Capsule().fill(Color.act) } else if m == model.now { Capsule().strokeBorder(Color.brand.opacity(0.5)) } }
+                            .background { if on { Capsule().fill(Color.act) } else if m == currentMonth { Capsule().strokeBorder(Color.brand.opacity(0.5)) } }
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)

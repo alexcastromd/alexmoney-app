@@ -21,6 +21,12 @@ public enum Dates {
     /// 1 a 12.
     public static func monthNumber(_ m: String) -> Int { parts(m).m }
     public static func yearNumber(_ m: String) -> Int { parts(m).y }
+    /// Monta "YYYY-MM" garantindo ano em 1990...2150 e mês em 1...12.
+    public static func makeMonth(year: Int, month: Int) -> String {
+        let y = min(2150, max(1990, year))
+        let m = min(12, max(1, month))
+        return "\(Self.year(y))-\(pad(m))"
+    }
 
     public static func add(_ m: String, _ n: Int) -> String {
         let p = parts(m), t = p.y * 12 + p.m - 1 + n

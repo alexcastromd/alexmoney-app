@@ -29,7 +29,12 @@ struct LogView: View {
             .bandBar()
             .toolbar {
                 if overview && !all.isEmpty {
-                    ToolbarItem(placement: .principal) { MonthButton(month: month) { m in withAnimation { picked = m == model.now ? nil : m } } }
+                    ToolbarItem(placement: .principal) {
+                        MonthButton(month: month) { m in
+                            guard Dates.isReasonableMonth(m) else { return }
+                            withAnimation { picked = m == model.now ? nil : m }
+                        }
+                    }
                 }
                 if overview && month != model.now {
                     ToolbarItem(placement: .topBarLeading) { Button("Hoje") { withAnimation { picked = nil } } }

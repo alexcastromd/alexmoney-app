@@ -26,6 +26,13 @@ func datesHelpers() {
     #expect(!Dates.isReasonableDate("1969-12-31"))
     #expect(Dates.isReasonableMonth("2026-12"))
     #expect(!Dates.isReasonableMonth("2151-01"))
+    #expect(Dates.makeMonth(year: 2026, month: 12) == "2026-12")
+    #expect(Dates.makeMonth(year: 2026, month: 1) == "2026-01")
+    #expect(Dates.makeMonth(year: 0, month: 12) == "1990-12")
+    #expect(Dates.makeMonth(year: -1, month: 12) == "1990-12")
+    #expect(Dates.makeMonth(year: 950, month: 3) == "1990-03")
+    #expect(Dates.makeMonth(year: 2500, month: 15) == "2150-12")
+    #expect(Dates.makeMonth(year: 2026, month: 0) == "2026-01")
 }
 
 @Test("JSONValue canônico: ordem de chaves, tipos, barra sem escape e controle")

@@ -40,7 +40,15 @@ final class AppModel {
     var logFilter = LogFilter.all
     /// Conta ou cartão aberto em Contas: um gasto novo já começa nele.
     var openAccount: String?
-    var month: String { didSet { if month != oldValue { recalc() } } }
+    var month: String {
+        didSet {
+            if !Dates.isReasonableMonth(month) {
+                month = Dates.isReasonableMonth(oldValue) ? oldValue : now
+                return
+            }
+            if month != oldValue { recalc() }
+        }
+    }
     private var previous: Budget?
     private var previousHistory: [HistoryEvent]?
     /// Respostas do guia do começo, enquanto ele está aberto.
