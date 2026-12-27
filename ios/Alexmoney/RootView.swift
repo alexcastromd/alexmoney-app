@@ -338,11 +338,11 @@ enum Sheet: Identifiable, Hashable {
     case say, distribute, fix, importFile, taxes
     case importInto(String), transfer(String)
     case cover(String)
-    case tx(String), recurring(String), refund(String)
+    case tx(String), recurring(String), reschedule(String), refund(String)
     case pay(String), interest(String), receive(String)
     case pot(String), editPot(String?)
     case account(String), newAccount(AccountType)
-    case loan(String?)
+    case loan(String?), payLoan(String)
     case reconcile(String), checkInvoice(String), refinance(String)
 
     var id: Self { self }
@@ -362,6 +362,7 @@ struct SheetContent: View {
         case .taxes: TaxSheet()
         case .tx(let id): TxForm(mode: .edit(id))
         case .recurring(let id): TxForm(mode: .recurring(id))
+        case .reschedule(let id): RescheduleSheet(id: id)
         case .refund(let id): TxForm(mode: .refund(id))
         case .pay(let c): TxForm(mode: .pay(c))
         case .receive(let id): TxForm(mode: .receive(id))
@@ -371,6 +372,7 @@ struct SheetContent: View {
         case .account(let id): AccountForm(id: id, type: .cash)
         case .newAccount(let t): AccountForm(id: nil, type: t)
         case .loan(let id): LoanForm(id: id)
+        case .payLoan(let id): PayLoanSheet(id: id)
         case .reconcile(let id): ReconcileSheet(id: id)
         case .checkInvoice(let c): CheckInvoiceSheet(card: c)
         case .refinance(let c): RefinanceSheet(card: c)

@@ -132,20 +132,35 @@ struct AccountsView: View {
         Fields {
             ForEach(list) { l in
                 let s = Engine.loanStatus(model.budget, l)
+                let paidThisMonth = Engine.loanPaidThisMonth(model.budget, l, month: model.now)
                 let unit = s.left == 1 ? "parcela" : "parcelas"
                 let detail = model.hideDebts ? "\(s.left) \(unit) de \(hiddenText)" : "\(s.left) \(unit) de \(num(l.parcel))"
                 let detailSpoken = model.hideDebts ? "\(s.left) \(unit) de \(hiddenSpoken)" : nil
-                Button { sheet = .loan(l.id) } label: {
-                    VStack(spacing: 8) {
-                        Row(title: l.name, detail: detail, value: model.hideDebts ? hiddenText : num(-s.balance),
-                            detailSpoken: detailSpoken, valueSpoken: model.hideDebts ? hiddenSpoken : nil) { Seal(symbol: model.symbol(l.cat), color: model.color(l.cat)) }
-                        if !model.hideDebts {
-                            ProgressView(value: Double(max(0, l.left - s.left)), total: Double(max(1, l.left))).tint(model.color(l.cat)).accessibilityLabel("Parcelas pagas")
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button { sheet = .loan(l.id) } label: {
+                            Row(title: l.name, detail: detail, value: model.hideDebts ? hiddenText : num(-s.balance),
+                                detailSpoken: detailSpoken, valueSpoken: model.hideDebts ? hiddenSpoken : nil) { Seal(symbol: model.symbol(l.cat), color: model.color(l.cat)) }
+                        }
+                        .buttonStyle(.plain)
+                        if s.left > 0 {
+                            if paidThisMonth {
+                                Text("Pago neste mês")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.good)
+                                    .fixedSize()
+                            } else if !model.cashAccounts.isEmpty {
+                                Button("Paguei") { sheet = .payLoan(l.id) }
+                                    .buttonStyle(.bordered)
+                                    .accessibilityLabel("Paguei parcela de \(l.name)")
+                            }
                         }
                     }
-                    .cardRow(minHeight: 68)
+                    if !model.hideDebts {
+                        ProgressView(value: Double(max(0, l.left - s.left)), total: Double(max(1, l.left))).tint(model.color(l.cat)).accessibilityLabel("Parcelas pagas")
+                    }
                 }
-                .buttonStyle(.plain)
+                .cardRow(minHeight: 68)
             }
             action("Adicionar empréstimo", "plus.circle.fill") { sheet = .loan(nil) }
         }
@@ -486,6 +501,7 @@ private struct LoanFields: View {
     @State private var left: Int?
     @State private var day: Int?
     @State private var rate: Double?
+    @State private var paying = false
     private let start: Int?
 
     init(old: Loan?, left: Int?) {
@@ -499,6 +515,7 @@ private struct LoanFields: View {
     }
 
     var body: some View {
+        let paidThisMonth = old.map { Engine.loanPaidThisMonth(model.budget, $0, month: model.now) } ?? false
         FormSheet(title: old?.name ?? "Novo empréstimo", dirty: name != (old?.name ?? "") || parcel != (old?.parcel ?? 0) || left != start || day != old?.day || rate != old?.rate) {
             try model.change("Empréstimo salvo") {
                 try $0.saveLoan(id: old?.id, name: name.trimmingCharacters(in: .whitespaces), parcel: parcel, left: left ?? 0, rate: rate ?? 0, day: min(31, max(1, day ?? 1)), today: model.today)
@@ -514,6 +531,12 @@ private struct LoanFields: View {
                 TotalPanel(title: name.isEmpty ? "Falta pagar" : "Falta pagar de \(name)", value: owed, note: noteText, noteSpoken: noteSpoken, hidden: hide,
                            level: waterLevel(total - n, of: total))
             }
+            if let old, (start ?? 0) > 0, !paidThisMonth, !model.cashAccounts.isEmpty {
+                Section {
+                    Button("Paguei a parcela deste mês", systemImage: "checkmark.circle.fill") { paying = true }
+                        .foregroundStyle(Color.brand)
+                }
+            }
             Section {
                 TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: "FIES")
                 AmountField(title: "Valor da parcela", symbol: "banknote", value: $parcel)
@@ -524,6 +547,57 @@ private struct LoanFields: View {
                 Text((old != nil ? "O app conta as parcelas pelo total gasto neste pote em cada mês. " : "Vou criar um pote com a parcela como meta mensal. ") + "O saldo é estimado pela tabela Price; o valor do contrato pode variar.")
             }
             if let old { Button("Remover", role: .destructive) { model.change("Removido; o pote continua") { $0.removeLoan(old.id) }; dismiss() } }
+        }
+        .sheet(isPresented: $paying) {
+            if let old { PayLoanSheet(id: old.id) }
+        }
+    }
+}
+
+/// Registra o pagamento de uma parcela de empréstimo no pote certo e desconta uma parcela sem contar em dobro.
+struct PayLoanSheet: View {
+    @Environment(AppModel.self) private var model
+    var id: String
+    @State private var acc = ""
+    @State private var amount = 0
+    @State private var date = ""
+    @State private var loaded = false
+
+    var body: some View {
+        let loan = model.budget.loans[id]
+        let status = loan.map { Engine.loanStatus(model.budget, $0) }
+        let chosenDate = date.isEmpty ? model.today : date
+        FormSheet(title: loan.map { "Pagar \($0.name)" } ?? "Pagar parcela", confirm: "Confirmar pagamento", enabled: loan != nil && !acc.isEmpty && amount > 0) {
+            guard let loan else { throw Invalid("Empréstimo não encontrado.") }
+            try model.change("Parcela paga: \(loan.name)") {
+                try $0.payLoan(id, acc: acc, value: amount, date: chosenDate, today: model.today)
+            }
+        } content: {
+            if let loan, let s = status {
+                Section {
+                    TotalPanel(
+                        title: loan.name,
+                        value: amount,
+                        note: "Pote: \(model.potName(loan.cat)) · vão faltar \(max(0, s.left - 1)) \(max(0, s.left - 1) == 1 ? "parcela" : "parcelas")"
+                    )
+                }
+                Section {
+                    AccountPicker(title: "Saiu de", symbol: "building.columns", accounts: model.cashAccounts, selection: $acc)
+                    AmountField(title: "Valor pago", symbol: "banknote", value: $amount)
+                    DateRow(title: "Data", symbol: "calendar", date: Binding { chosenDate } set: { date = $0 })
+                } footer: {
+                    Text("O app lança o gasto no pote do empréstimo e desconta uma parcela sozinho, sem contar em dobro.")
+                }
+            } else {
+                Text("Empréstimo não encontrado.").foregroundStyle(Color.soft)
+            }
+        }
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            acc = model.cashAccounts.first?.id ?? ""
+            amount = loan?.parcel ?? 0
+            date = model.today
         }
     }
 }

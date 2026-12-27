@@ -237,14 +237,19 @@ extension Loan: Codable {
 }
 
 extension Recurring: Codable {
-    enum CodingKeys: String, CodingKey { case freq, day, next }
+    enum CodingKeys: String, CodingKey { case freq, day, next, ask, postponed }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let next = try c.decode(String.self, forKey: .next)
         try check(Dates.isReasonableDate(next), "Próxima data inválida em um agendamento.")
         let day = try c.opt(.day) as Int?
         if let day { try check((1...31).contains(day), "Dia inválido em um agendamento.") }
-        self.init(tx: try Tx(from: decoder), freq: try c.decode(Frequency.self, forKey: .freq), day: day, next: next)
+        let ask = try c.get(.ask, false)
+        let postponed = try c.opt(.postponed) as String?
+        if let postponed, !postponed.isEmpty {
+            try check(Dates.isReasonableDate(postponed), "Data de adiamento inválida em um agendamento.")
+        }
+        self.init(tx: try Tx(from: decoder), freq: try c.decode(Frequency.self, forKey: .freq), day: day, next: next, ask: ask, postponed: postponed)
     }
     public func encode(to encoder: Encoder) throws {
         try tx.encode(to: encoder)
@@ -252,6 +257,8 @@ extension Recurring: Codable {
         try c.encode(freq, forKey: .freq)
         try c.encode(day, forKey: .day)
         try c.encode(next, forKey: .next)
+        if ask { try c.encode(ask, forKey: .ask) }
+        try c.encodeIfPresent(postponed, forKey: .postponed)
     }
 }
 

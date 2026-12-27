@@ -93,6 +93,7 @@ private struct TxEditor: View {
     @State private var amount: Int
     @State private var text: String
     @State private var freq: Frequency?
+    @State private var ask: Bool
     @State private var pj: Bool
     @State private var negative: Bool
     @State private var error: String?
@@ -124,6 +125,7 @@ private struct TxEditor: View {
         self.amount = abs(initial.v)
         self.text = initial.desc
         self.freq = rec?.freq
+        self.ask = rec?.ask ?? false
         self.pj = initial.tax > 0
         self.negative = initial.v < 0
         self.pickedPot = initial.cat != nil
@@ -138,6 +140,8 @@ private struct TxEditor: View {
     private var once: Bool { rec == nil || rec?.freq == .once }
     /// Data que ainda não chegou: o lançamento fica agendado e entra no dia.
     private var later: Bool { !fixed && t.date > model.today }
+    /// Mostra a opção "Lançar sozinho" / "Perguntar antes" quando o lançamento será agendado.
+    private var scheduling: Bool { !fixed && (rec != nil || later || (freq != nil && freq != .once)) }
     private var card: Account? { model.budget.accounts[t.acc].flatMap { $0.isCard ? $0 : nil } }
     private var accounts: [Account] { model.budget.accountList.filter { !$0.archived || $0.id == initial.acc || $0.id == initial.to } }
     private var cash: [Account] { accounts.filter { !$0.isCard } }
@@ -244,7 +248,7 @@ private struct TxEditor: View {
         .onChange(of: naming) { _, on in if !on { tidy() } }
     }
 
-    private var dirty: Bool { result != initial || freq != rec?.freq }
+    private var dirty: Bool { result != initial || freq != rec?.freq || ask != (rec?.ask ?? false) }
     private var title: String { rec != nil ? "Agendado" : fixed ? TxRow.title(initial.kind) : isNew ? "Registrar" : "Editar" }
 
     private var hero: some View {
@@ -283,7 +287,7 @@ private struct TxEditor: View {
     /// O efeito no pote enquanto se digita: a água da faixa é o que ainda sobra nele.
     private var impact: (note: String, level: Double?, over: Bool) {
         if fixed || rec != nil { return ("", nil, false) }
-        if later { return ("Fica agendado e entra em \(dayShort(t.date))", nil, false) }
+        if later { return (ask ? "Fica agendado; pergunto em \(dayShort(t.date))" : "Fica agendado e entra em \(dayShort(t.date))", nil, false) }
         switch move {
         case .income: return (t.payback == nil ? "Entra no dinheiro livre" : "Volta para o dinheiro livre", nil, false)
         case .transfer: return ("Não muda os potes", nil, false)
@@ -356,8 +360,20 @@ private struct TxEditor: View {
                 accountLine(t.kind == .income ? "Entrou em" : "Conta", t.acc, t.kind == .income ? cash : accounts) { t.acc = $0; pickedAccount = true; cardBefore = nil }
             }
             dateLine
+            if scheduling { askLine }
         }
         .sensoryFeedback(.selection, trigger: t.cat)
+    }
+
+    private var askLine: some View {
+        let label = ask ? "Perguntar antes" : "Lançar sozinho"
+        return Menu {
+            Picker("Na data", selection: $ask) {
+                Text("Lançar sozinho").tag(false)
+                Text("Perguntar antes").tag(true)
+            }
+        } label: { line("Na data", label) { FieldIcon(symbol: ask ? "questionmark.circle" : "bolt.circle") } }
+        .menuOrder(.fixed).buttonStyle(.plain).accessibilityLabel("Na data: \(label)")
     }
     /// Ícone, nome à esquerda, o que foi escolhido à direita.
     private func line<Icon: View>(_ title: String, _ value: String, alert: Bool = false, @ViewBuilder icon: () -> Icon) -> some View {
@@ -735,7 +751,7 @@ private struct TxEditor: View {
         if isNew && move == .payment && x.desc.isEmpty { x.desc = "Pagamento da fatura" }
         if let f = freq ?? (later || rec != nil ? Frequency.once : nil) {
             try model.change(f != .once ? "Agendado" : later ? "Agendado para \(dayShort(x.date))" : "\(move.title): \(reais(x.v))") {
-                try $0.schedule(x, f, id: rec?.id, today: model.today)
+                try $0.schedule(x, f, id: rec?.id, ask: ask, today: model.today)
                 if !isNew && rec == nil { $0.tx[initial.id] = nil }      // o lançamento virou agendado
             }
             return
@@ -746,6 +762,47 @@ private struct TxEditor: View {
     private func delete() {
         if let rec { model.change(rec.freq == .once ? "Agendamento apagado" : "Não repete mais") { $0.recs[rec.id] = nil } } else { model.change("Apagado") { $0.tx[initial.id] = nil } }
         dismiss()
+    }
+}
+
+/// Janela para mudar a data de um agendado sem mexer no saldo.
+struct RescheduleSheet: View {
+    @Environment(AppModel.self) private var model
+    var id: String
+    @State private var newDate = ""
+
+    var body: some View {
+        let rec = model.budget.recs[id]
+        let title = rec.map { $0.tx.desc.isEmpty ? ($0.tx.cat.map(model.potName) ?? TxRow.title($0.tx.kind)) : $0.tx.desc } ?? "Agendado"
+        let chosen = newDate.isEmpty ? (rec?.next ?? model.today) : newDate
+        FormSheet(title: "Mudar data", confirm: "Salvar data", enabled: rec != nil, dirty: rec != nil && chosen != rec?.next) {
+            guard rec != nil else { throw Invalid("Agendamento não encontrado.") }
+            try model.change("Data alterada para \(dayShort(chosen))") {
+                try $0.rescheduleScheduled(id, to: chosen)
+            }
+        } content: {
+            if let r = rec {
+                Section {
+                    Row(title: title, detail: "Estava em \(dayShort(r.next))", value: reais(r.tx.v)) {
+                        Seal(symbol: r.tx.kind == .income ? "arrow.down.left" : "calendar", color: r.tx.kind == .income ? .potGreen : .brand)
+                    }
+                }
+                Section {
+                    DatePicker("Nova data", selection: Binding { Dates.date(chosen) } set: { newDate = Dates.from($0) },
+                               in: Dates.date("2000-01-01")...Dates.date("2100-12-31"), displayedComponents: .date)
+                        .datePickerStyle(.graphical)
+                        .labelsHidden()
+                        .padding(.horizontal, 12)
+                } footer: {
+                    Text(r.freq == .once
+                         ? "Só muda o dia previsto; o saldo só muda depois que você confirmar."
+                         : "Muda só esta vez; as próximas continuam no dia combinado.")
+                }
+            } else {
+                Text("Agendamento não encontrado.").foregroundStyle(Color.soft)
+            }
+        }
+        .onAppear { if newDate.isEmpty { newDate = rec?.next ?? model.today } }
     }
 }
 

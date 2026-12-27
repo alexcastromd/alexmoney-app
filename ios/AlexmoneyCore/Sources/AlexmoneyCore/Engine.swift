@@ -840,11 +840,12 @@ public enum Engine {
         if freq == .week { return Dates.add(days: 7, to: date) }
         return Dates.dayIn(Dates.add(Dates.month(date), freq == .year ? 12 : 1), day ?? Dates.day(date))
     }
-    /// Lança as ocorrências que já venceram. O id é fixo por data, igual ao da versão web, para nunca duplicar.
+    /// Lança as ocorrências que já venceram. Agendados com `ask` esperam confirmação e nunca entram sozinhos.
+    /// O id é fixo por data, igual ao da versão web, para nunca duplicar.
     @discardableResult
     public static func postDue(_ b: inout Budget, today: String) -> Int {
         var count = 0
-        for r in b.recList where r.next <= today {
+        for r in b.recList where !r.ask && r.next <= today {
             var date: String? = r.next, k = 0
             while let d = date, d <= today, k < 60 {
                 var t = r.tx
@@ -857,6 +858,18 @@ public enum Engine {
         }
         return count
     }
+    /// Agendados marcados como "Perguntar antes" cuja data chegou e ainda não foram confirmados.
+    public static func pendingConfirmations(_ b: Budget, today: String, includePostponed: Bool = false) -> [Recurring] {
+        b.recList.filter { $0.ask && $0.next <= today && (includePostponed || $0.postponed != today) }
+    }
+    /// Diz se a parcela do empréstimo já tem pagamento suficiente registrado naquele mês.
+    public static func loanPaidThisMonth(_ b: Budget, _ loan: Loan, month: String) -> Bool {
+        let paid = b.tx.values.reduce(0) { sum, t in
+            guard t.isPurchase, Dates.month(t.date) == month, loan.since.isEmpty || t.date >= loan.since else { return sum }
+            return sum + t.parts.filter { $0.cat == loan.cat }.reduce(0) { $0 + (t.kind == .refund ? -$1.v : $1.v) }
+        }
+        return paid * 2 >= max(1, loan.parcel)
+    }
     /// Gastos agendados que ainda vão cair no mês, por data.
     private static func comingList(_ b: Budget, _ m: String, today: String) -> [(cat: String, date: String, v: Int)] {
         var out: [(cat: String, date: String, v: Int)] = []
@@ -865,7 +878,7 @@ public enum Engine {
             while let d = date, Dates.month(d) <= m, i < 400 {
                 var t = r.tx
                 t.date = d
-                if d > today { for l in expand(t, b.accounts) where l.month == m && l.cat != noCategory { out.append((l.cat, l.date, l.own)) } }
+                if d > today || r.ask { for l in expand(t, b.accounts) where l.month == m && l.cat != noCategory { out.append((l.cat, l.date, l.own)) } }
                 date = nextDate(r.freq, day: r.day, after: d); i += 1
             }
         }

@@ -139,8 +139,12 @@ public struct Recurring: Equatable, Identifiable, Sendable {
     public var freq: Frequency
     public var day: Int
     public var next: String
-    public init(id: String = "", tx: Tx, freq: Frequency, day: Int? = nil, next: String) {
-        self.id = id; self.tx = tx; self.freq = freq; self.day = day ?? Dates.day(next); self.next = next
+    /// Quando verdadeiro, pergunta antes de lançar na data em vez de lançar sozinho.
+    public var ask = false
+    /// Data (AAAA-MM-DD) em que a pessoa tocou "Ainda não" para ocultar o aviso só naquele dia.
+    public var postponed: String?
+    public init(id: String = "", tx: Tx, freq: Frequency, day: Int? = nil, next: String, ask: Bool = false, postponed: String? = nil) {
+        self.id = id; self.tx = tx; self.freq = freq; self.day = day ?? Dates.day(next); self.next = next; self.ask = ask; self.postponed = postponed
     }
 }
 

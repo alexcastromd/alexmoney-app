@@ -60,9 +60,10 @@ struct LogView: View {
     }
 
     @ViewBuilder private func content(_ days: [(key: String, value: [Tx])], empty: Bool) -> some View {
+        let pending = pendingToConfirm
         if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
         if overview && !empty { summary; analysis }
-        if overview && !empty && days.isEmpty && (month < model.now || upcoming.isEmpty) {
+        if overview && !empty && days.isEmpty && (month < model.now || (upcoming.isEmpty && pending.isEmpty)) {
             Text("Nenhum lançamento em \(monthName(month))").foregroundStyle(Color.soft).frame(maxWidth: .infinity).padding(.top, 32).listPiece()
         }
         ForEach(days, id: \.key) { day, txs in
@@ -70,11 +71,16 @@ struct LogView: View {
             SmallTitle(title: dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))"), total: sum == 0 ? "" : (sum > 0 ? "+" : "") + num(sum)).listPiece()
             ForEach(txs) { t in row(t, first: t.id == txs.first?.id, last: t.id == txs.last?.id) }
         }
-        // O que ainda vem aparece só no próprio mês.
-        if overview && month >= model.now && !upcoming.isEmpty { scheduled }
+        // O que ainda vem aparece só no próprio mês; pendentes de confirmação ficam sempre visíveis no mês atual.
+        if overview && month >= model.now && (!upcoming.isEmpty || !pending.isEmpty) { scheduled(pending: pending) }
     }
 
-    private var upcoming: [Scheduled] { Engine.scheduled(model.budget, in: month) }
+    private var pendingToConfirm: [Recurring] {
+        overview && month == model.now ? Engine.pendingConfirmations(model.budget, today: model.today, includePostponed: true) : []
+    }
+    private var upcoming: [Scheduled] {
+        Engine.scheduled(model.budget, in: month).filter { !($0.rec.ask && $0.date <= model.today) }
+    }
 
     private var analysis: some View {
         Card {
@@ -190,12 +196,44 @@ struct LogView: View {
         }
     }
 
-    @ViewBuilder private var scheduled: some View {
+    @ViewBuilder private func scheduled(pending: [Recurring]) -> some View {
         SmallTitle(title: month == model.now ? "Ainda em \(monthName(month))" : "Agendados").listPiece()
         Card {
+            ForEach(pending) { r in
+                let isIncome = r.tx.kind == .income
+                let name = r.tx.desc.isEmpty ? (r.tx.cat.map(model.potName) ?? TxRow.title(r.tx.kind)) : r.tx.desc
+                let question = isIncome ? "Já recebeu?" : "Já pagou?"
+                VStack(alignment: .leading, spacing: 10) {
+                    Button { sheet = .recurring(r.id) } label: {
+                        TxRow(tx: r.tx, detail: "\(dayShort(r.next)), \(question)").cardRow()
+                    }
+                    .buttonStyle(.plain)
+                    HStack(spacing: 8) {
+                        Button("Sim") {
+                            try? model.change(isIncome ? "Recebimento lançado" : "Pagamento lançado") {
+                                try $0.confirmScheduled(r.id, today: model.today)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityLabel("Sim: \(name)")
+                        if r.postponed != model.today {
+                            Button("Ainda não") {
+                                model.change("Pergunto de novo amanhã") { $0.postponeScheduled(r.id, today: model.today) }
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Ainda não: \(name)")
+                        }
+                        Button("Mudar data") { sheet = .reschedule(r.id) }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Mudar data: \(name)")
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 16).padding(.bottom, 12)
+                }
+            }
             ForEach(upcoming) { s in
                 Button { sheet = .recurring(s.rec.id) } label: {
-                    TxRow(tx: s.rec.tx, detail: "\(dayShort(s.date)), " + repeats(s.rec.freq)).cardRow()
+                    TxRow(tx: s.rec.tx, detail: "\(dayShort(s.date)), " + repeats(s.rec.freq) + (s.rec.ask ? ", pergunta antes" : "")).cardRow()
                 }
                 .buttonStyle(.plain)
             }

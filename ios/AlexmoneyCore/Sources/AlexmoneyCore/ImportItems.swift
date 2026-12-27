@@ -38,6 +38,7 @@ public struct ScheduleRow: Equatable, Sendable {
     public var n = 1, note = "", pj = false
     public var freq = Frequency.once
     public var next: String
+    public var ask: Bool? = nil
 }
 
 public struct ImportItem: Equatable, Identifiable, Sendable {
@@ -261,6 +262,7 @@ extension Importer {
         }
         r.acc = o.text("conta", "cartao"); r.to = o.text("para"); r.cat = o.text("pote")
         r.note = o.text("observacao") ?? ""; r.pj = o.flag("pj")
+        if o.all["perguntar"] != nil { r.ask = o.flag("perguntar") }
         return .success(r)
     }
 }
@@ -364,8 +366,11 @@ extension Budget {
             t.date = next
         }
         try validate(t, today: t.date)
-        let key = recurring(like: r)?.id ?? r.key, next = t.date
+        let existing = recurring(like: r)
+        let key = existing?.id ?? r.key, next = t.date
+        let ask = r.ask ?? existing?.ask ?? false
+        let postponed = ask && existing?.next == next ? existing?.postponed : nil
         t.date = ""
-        recs[key] = Recurring(id: key, tx: t, freq: r.freq, day: day, next: next)
+        recs[key] = Recurring(id: key, tx: t, freq: r.freq, day: day, next: next, ask: ask, postponed: postponed)
     }
 }

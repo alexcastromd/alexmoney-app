@@ -152,9 +152,13 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var needs: some View {
+        let pending = Engine.pendingConfirmations(model.budget, today: model.today, includePostponed: false)
         let list = alerts
         header("O que fazer agora")
         Card {
+            ForEach(pending) { r in
+                pendingRow(r)
+            }
             ForEach(list) { a in
                 HStack(spacing: 8) {
                     HStack(spacing: 12) {
@@ -172,12 +176,51 @@ struct HomeView: View {
                 }
                 .cardRow()
             }
-            if list.isEmpty { Text("Nada pendente.").foregroundStyle(Color.soft).cardRow() }
+            if list.isEmpty && pending.isEmpty { Text("Nada pendente.").foregroundStyle(Color.soft).cardRow() }
         }
     }
 
+    private func pendingRow(_ r: Recurring) -> some View {
+        let name = r.tx.desc.isEmpty ? (r.tx.cat.map(model.potName) ?? TxRow.title(r.tx.kind)) : r.tx.desc
+        let isIncome = r.tx.kind == .income
+        let question = isIncome ? "Já recebeu?" : "Já pagou?"
+        let pot = r.tx.cat ?? noCategory
+        return VStack(alignment: .leading, spacing: 10) {
+            Button { sheet = .recurring(r.id) } label: {
+                Row(
+                    title: name,
+                    detail: "\(question) · \(dayShort(r.next))",
+                    value: (isIncome ? "+" : "") + num(r.tx.v),
+                    valueColor: isIncome ? .good : .primary
+                ) {
+                    Seal(symbol: isIncome ? "arrow.down.left" : model.symbol(pot), color: isIncome ? .potGreen : model.color(pot))
+                }
+            }
+            .buttonStyle(.plain)
+            HStack(spacing: 8) {
+                Button("Sim") {
+                    try? model.change(isIncome ? "Recebimento lançado" : "Pagamento lançado") {
+                        try $0.confirmScheduled(r.id, today: model.today)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityLabel("Sim: \(name)")
+                Button("Ainda não") {
+                    model.change("Pergunto de novo amanhã") { $0.postponeScheduled(r.id, today: model.today) }
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Ainda não: \(name)")
+                Button("Mudar data") { sheet = .reschedule(r.id) }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Mudar data: \(name)")
+            }
+            .font(.subheadline)
+        }
+        .cardRow(minHeight: 84)
+    }
+
     // ---------- vencimentos ----------
-    private struct Due: Identifiable { var id: String; var date: String; var name: String; var detail: String; var value: Int; var symbol: String; var color: Color; var income = false; var isLoan = false; var run: () -> Void }
+    private struct Due: Identifiable { var id: String; var date: String; var name: String; var detail: String; var value: Int; var symbol: String; var color: Color; var income = false; var loanId: String? = nil; var run: () -> Void }
 
     /// Contas, empréstimos e faturas dos próximos 7 dias, e a próxima fatura de cada cartão mesmo que venha depois.
     private var dues: [Due] {
@@ -187,15 +230,17 @@ struct HomeView: View {
             case .invoice(let c):
                 if cards.insert(c).inserted, let st = model.card(c) { out.append(invoice(st, date: r.due, value: r.amount)) }
             case .scheduled(let id):
+                if let rec = model.budget.recs[id], rec.ask && rec.next <= model.today { continue }
                 let pot = model.budget.recs[id]?.tx.cat ?? noCategory
                 out.append(.init(id: r.id, date: r.due, name: r.name, detail: dayShort(r.due), value: r.amount, symbol: model.symbol(pot), color: model.color(pot)) { sheet = .recurring(id) })
             case .loan(let id):
                 let pot = model.budget.loans[id]?.cat ?? noCategory
-                out.append(.init(id: r.id, date: r.due, name: r.name, detail: dayShort(r.due), value: r.amount, symbol: model.symbol(pot), color: model.color(pot), isLoan: true) { sheet = .loan(id) })
+                out.append(.init(id: r.id, date: r.due, name: r.name, detail: dayShort(r.due), value: r.amount, symbol: model.symbol(pot), color: model.color(pot), loanId: id) { sheet = .loan(id) })
             }
         }
         for st in model.activeCards where !cards.contains(st.id) && st.rolled == 0 && st.toPay > 0 { out.append(invoice(st, date: st.next.due, value: st.toPay)) }
         for r in model.budget.recList where r.tx.kind == .income && r.next <= Dates.add(days: 31, to: model.today) {
+            if r.ask && r.next <= model.today { continue }
             let name = r.tx.desc.isEmpty ? "Dinheiro a entrar" : r.tx.desc
             out.append(.init(id: "entra-\(r.id)", date: r.next, name: name, detail: dayShort(r.next), value: r.tx.v, symbol: "arrow.down.left", color: .potGreen, income: true) { sheet = .recurring(r.id) })
         }
@@ -212,12 +257,23 @@ struct HomeView: View {
             header("A seguir")
             Card {
                 ForEach(list) { d in
-                    let hide = d.isLoan && model.hideDebts
-                    Button(action: d.run) {
-                        Row(title: d.name, detail: d.detail, value: hide ? hiddenText : (d.income ? "+" : "") + num(d.value),
-                            valueSpoken: hide ? hiddenSpoken : nil) { Seal(symbol: d.symbol, color: d.color) }.cardRow()
+                    let hide = d.loanId != nil && model.hideDebts
+                    let canPayLoan = d.loanId.flatMap { id in
+                        model.budget.loans[id].map { !Engine.loanPaidThisMonth(model.budget, $0, month: model.now) && !model.cashAccounts.isEmpty }
+                    } ?? false
+                    HStack(spacing: 8) {
+                        Button(action: d.run) {
+                            Row(title: d.name, detail: d.detail, value: hide ? hiddenText : (d.income ? "+" : "") + num(d.value),
+                                valueSpoken: hide ? hiddenSpoken : nil) { Seal(symbol: d.symbol, color: d.color) }
+                        }
+                        .buttonStyle(.plain)
+                        if canPayLoan, let lid = d.loanId {
+                            Button("Paguei") { sheet = .payLoan(lid) }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel("Paguei \(d.name)")
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .cardRow()
                 }
             }
         }
