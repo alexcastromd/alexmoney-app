@@ -25,16 +25,17 @@ A lista também pode vir dentro de um objeto, como `{ "gastos": [...] }`.
 | `para` | Destino da transferência. Pagar fatura é transferência da conta para o cartão. |
 | `id` | Identificador do banco, para não duplicar. Não invente: um `id` repetido é tratado como já lançado. |
 
-Item sem data ou valor válido é contado na tela e fica de fora. O arquivo de "Exportar tudo" não entra aqui; use "Importar cópia".
+Item sem data ou valor válido, ou com campo fora das regras, aparece na lista de recusados com o motivo e fica de fora. Um JSON cortado/inválido ou que mistura `fatura` e `extrato` na mesma lista é recusado inteiro com aviso. O arquivo de "Exportar tudo" não entra aqui; use "Importar cópia".
 
 ## Fatura, extrato e empréstimo (iPhone)
 
 Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o app escolhe a conta e confere se a soma bate com o total.
 
 - **App vazio e vários arquivos:** dá para importar direto da tela de boas-vindas ou de Contas, mesmo sem nenhuma conta cadastrada, e escolher vários arquivos de uma vez. Tudo passa por uma única tela de conferência antes de gravar, nesta ordem: potes, contas e cartões, extratos, faturas (da mais antiga para a mais nova), agendados e empréstimos.
+- **Arquivos sem cabeçalho (CSV e OFX):** quando há mais de uma conta ou cartão no app, a tela pede para você escolher qual conta recebe o arquivo em vez de adivinhar. Em OFX, se o banco repetir o mesmo `FITID` em lançamentos diferentes, o app avisa sem descartar a compra real.
 - **Conta ou cartão que ainda não existe:** se um extrato, fatura ou transferência citar uma conta ou cartão que não está no app nem nos outros arquivos, a própria tela de importação oferece criar (ou escolher um existente) antes de gravar — sempre só depois da sua confirmação. Para conta, sugere `saldo_inicial` na data do primeiro lançamento; para cartão, sugere o dia de vencimento a partir de `vencimento` e pede o dia de fechamento, sem inventar. Em pagamento de fatura cujo cartão não existe no app, também dá para lançar como gasto.
 - **Mesmo nome entre conta e cartão:** não bloqueia a importação; a tela permite renomear ou escolher uma conta/cartão existente.
-- **Sem duplicar:** importar o mesmo arquivo de novo não duplica lançamentos, contas, cartões, potes, agendados nem empréstimos.
+- **Sem duplicar:** importar o mesmo arquivo de novo não duplica lançamentos, contas, cartões, potes, agendados nem empréstimos; compras de mesmo valor casam primeiro pela data exata.
 
 ### Fatura de cartão
 
@@ -53,7 +54,8 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 - Compra e encargo são positivos; estorno e crédito, negativos.
 - `total` menos `saldo_anterior` (o que ficou sem pagar da fatura passada) tem que dar a soma dos itens.
 - `saldo_anterior` positivo é lançado como dívida na fatura anterior quando ela ainda não está no app (e não duplica se o saldo já vier como um lançamento do arquivo).
-- A data da parcela pode ser a da compra original: o app calcula o mês pela parcela.
+- A data da parcela pode ser a da compra original: o app calcula o mês pela parcela. Expressões de medida ou duração na descrição (como `3/4 polegada` ou `2 de 3 noites`) sem a palavra `parcela` não viram compras parceladas.
+- Estorno no valor total de uma compra parcelada do mesmo cartão anula as parcelas mês a mês no orçamento mantendo o crédito inteiro na fatura.
 - O campo `fatura` em um item (ex.: `"fatura": "2026-12"`) direciona aquele lançamento ou crédito para a fatura indicada.
 - "Parcelamento de fatura" novo entra marcado quando o mesmo arquivo traz o crédito correspondente; parcelas já previstas por uma fatura anterior aparecem como "já lançado".
 - O pagamento da fatura passada não entra.
@@ -72,7 +74,7 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 
 - Entrada é positiva; saída, negativa.
 - Com `"tipo": "transferencia"` e `"para"`, o pagamento abate a fatura do cartão indicado. Com `"tipo": "gasto"`, entra como gasto comum (útil quando a fatura paga não está no app).
-- Sem `tipo`: o app reconhece pagamento de fatura por qualquer palavra que diferencie o cartão (e pergunta quando mais de um cartão do mesmo banco empata), e junta transferências/Pix de mesmo valor entre contas suas em uma transferência só.
+- Sem `tipo`: o app reconhece pagamento de fatura por qualquer palavra que diferencie o cartão (sem confundir contas de consumo como telefonia ou energia, e perguntando quando mais de um cartão do mesmo banco empata), e junta transferências/Pix de mesmo valor entre contas suas em uma transferência só quando os nomes das partes não conflitam.
 - `saldo_inicial` mais os itens tem que dar `saldo_final`.
 
 ### Empréstimos

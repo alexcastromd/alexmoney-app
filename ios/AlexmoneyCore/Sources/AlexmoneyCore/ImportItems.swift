@@ -51,22 +51,32 @@ public struct ImportItem: Equatable, Identifiable, Sendable {
 
 extension Importer {
     /// As listas que não são de lançamentos, na ordem em que entram.
-    private static let readers: [(keys: [String], read: (JSONValue) -> ImportItem.What?)] = [
-        (["contas"], { jsonAccount($0, .cash).map { .account($0) } }), (["cartoes"], { jsonAccount($0, .card).map { .account($0) } }),
-        (["potes"], { jsonPot($0).map { .pot($0) } }), (["emprestimos", "emprestimo"], { jsonLoan($0).map { .loan($0) } }), (["agendados"], { jsonSchedule($0).map { .schedule($0) } }),
+    private static let readers: [(keys: [String], label: String, read: (JSONValue) -> Result<ImportItem.What, Invalid>)] = [
+        (["contas"], "Conta", { jsonAccount($0, .cash).map { .account($0) } }),
+        (["cartoes"], "Cartão", { jsonAccount($0, .card).map { .account($0) } }),
+        (["potes"], "Pote", { jsonPot($0).map { .pot($0) } }),
+        (["emprestimos", "emprestimo"], "Empréstimo", { jsonLoan($0).map { .loan($0) } }),
+        (["agendados"], "Agendado", { jsonSchedule($0).map { .schedule($0) } }),
     ]
     static let itemKeys = Set(readers.flatMap(\.keys))
 
-    static func items(_ o: Fields) -> (items: [ImportItem], bad: Int) {
-        var out: [ImportItem] = [], bad = 0
+    static func items(_ o: Fields) -> (items: [ImportItem], rejected: [RejectedItem]) {
+        var out: [ImportItem] = [], rejected: [RejectedItem] = []
         for r in readers {
             for k in r.keys {
                 var list: [JSONValue] = []
                 if case .list(let l)? = o.all[k] { list = l } else if case .object? = o.all[k] { list = [o.all[k]!] }
-                for x in list { if let w = r.read(x) { out.append(ImportItem(id: out.count, what: w)) } else { bad += 1 } }
+                for x in list {
+                    switch r.read(x) {
+                    case .success(let w): out.append(ImportItem(id: out.count, what: w))
+                    case .failure(let e):
+                        let title = Fields(x)?.text("descricao", "nome", "name") ?? r.label
+                        rejected.append(RejectedItem(id: rejected.count, title: title, reason: e.message))
+                    }
+                }
             }
         }
-        return (out, bad)
+        return (out, rejected)
     }
 
     /// O nome da conta diz que é conta, para não se confundir com o cartão do mesmo banco.
@@ -77,67 +87,100 @@ extension Importer {
 
     private static func dayOf(_ s: String?) -> Int? { s.flatMap { Int($0) }.flatMap { (1...31).contains($0) ? $0 : nil } }
 
-    private static func jsonAccount(_ item: JSONValue, _ type: AccountType) -> AccountRow? {
-        guard let o = Fields(item), let name = o.text("nome") else { return nil }
+    private static func jsonAccount(_ item: JSONValue, _ type: AccountType) -> Result<AccountRow, Invalid> {
+        guard let o = Fields(item), let name = o.text("nome") else { return .failure(Invalid("Falta o nome.")) }
         if type == .cash {
             var r = AccountRow(name: cashName(name), type: .cash)
-            if o.text("saldo") != nil { guard let v = o.cents("saldo") else { return nil }; r.balance = v }
-            if let d = o.text("data") { guard let d = toDate(d) else { return nil }; r.date = d }
-            return r
+            if o.text("saldo") != nil {
+                guard let v = o.cents("saldo") else { return .failure(Invalid("Saldo inválido.")) }
+                r.balance = v
+            }
+            if let d = o.text("data") {
+                guard let parsed = toDate(d) else { return .failure(Invalid("Data inválida (\(d)).")) }
+                r.date = parsed
+            }
+            return .success(r)
         }
-        guard let close = dayOf(o.text("fechamento")), let due = dayOf(o.text("vencimento")), close != due else { return nil }
+        guard let close = dayOf(o.text("fechamento")), let due = dayOf(o.text("vencimento")) else {
+            return .failure(Invalid("Informe os dias de fechamento e vencimento (1 a 31)."))
+        }
+        if close == due { return .failure(Invalid("Fechamento e vencimento não podem ser no mesmo dia.")) }
         var r = AccountRow(name: name, type: .card, close: close, due: due)
         r.closed = max(0, o.cents("fatura fechada") ?? 0); r.open = max(0, o.cents("fatura aberta") ?? 0)
         func percent(_ s: String?) -> Double? { s.flatMap { Double($0.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) } }
         r.minPct = percent(o.text("minimo")).flatMap { (1...100).contains($0) ? $0 : nil }
         r.rate = percent(o.text("juros")).flatMap { (0...30).contains($0) ? $0 : nil }
-        return r
+        return .success(r)
     }
 
     private static let goals: [String: GoalKind] = ["mensal": .month, "completar": .refill, "data": .by]
-    private static func jsonPot(_ item: JSONValue) -> PotRow? {
-        guard let o = Fields(item), let name = o.text("nome") else { return nil }
+    private static func jsonPot(_ item: JSONValue) -> Result<PotRow, Invalid> {
+        guard let o = Fields(item), let name = o.text("nome") else { return .failure(Invalid("Falta o nome do pote.")) }
         var r = PotRow(name: name, group: o.text("grupo"))
         r.words = (o.text("palavras") ?? "").split(separator: ",").map { plain(String($0)) }.filter { !$0.isEmpty }
         r.saved = max(0, o.cents("guardado") ?? 0)
         if let m = Fields(o.all["meta"]) {
-            guard let t = m.text("tipo").flatMap({ goals[plain($0)] }), let v = m.cents("valor"), v > 0 else { return nil }
+            guard let t = m.text("tipo").flatMap({ goals[plain($0)] }), let v = m.cents("valor"), v > 0 else {
+                return .failure(Invalid("Meta inválida."))
+            }
             var g = Goal(t: t, v: v)
             if t == .by {
-                guard let by = m.text("ate").flatMap({ Dates.isMonth($0) ? $0 : toDate($0).map(Dates.month) }) else { return nil }
+                guard let by = m.text("ate").flatMap({ Dates.isMonth($0) ? $0 : toDate($0).map(Dates.month) }) else {
+                    return .failure(Invalid("Data da meta inválida."))
+                }
                 g.by = by; g.rep = m.text("repete").map(plain) == "ano" ? 12 : nil
             }
             if t == .month, let cap = m.cents("total"), cap > 0 { g.cap = cap }
             r.goal = g
         }
-        return r
+        return .success(r)
     }
 
-    private static func jsonLoan(_ item: JSONValue) -> LoanRow? {
-        guard let o = Fields(item), let name = o.text("nome", "name"), let parcel = o.cents("parcela", "valor da parcela"), parcel > 0,
-              let left = o.text("faltam", "parcelas restantes").flatMap({ Int($0) }), (1...1200).contains(left) else { return nil }
+    private static func jsonLoan(_ item: JSONValue) -> Result<LoanRow, Invalid> {
+        guard let o = Fields(item), let name = o.text("nome", "name") else { return .failure(Invalid("Falta o nome do empréstimo.")) }
+        guard let parcel = o.cents("parcela", "valor da parcela"), parcel > 0 else { return .failure(Invalid("Valor da parcela inválido.")) }
+        guard let left = o.text("faltam", "parcelas restantes").flatMap({ Int($0) }), (1...1200).contains(left) else {
+            return .failure(Invalid("Faltam precisa ser de 1 a 1200 parcelas."))
+        }
         var row = LoanRow(name: name, parcel: parcel, left: left)
         if let s = o.text("juros", "juros ao mes") {
-            guard let r = Double(s.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)), r >= 0, r <= 30 else { return nil }
+            guard let r = Double(s.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)), r >= 0, r <= 30 else {
+                return .failure(Invalid("Juros precisam estar entre 0 e 30% ao mês."))
+            }
             row.rate = r
         }
         if let s = o.text("dia") {
-            guard let d = dayOf(s) else { return nil }
+            guard let d = dayOf(s) else { return .failure(Invalid("Dia de vencimento inválido (\(s)).")) }
             row.day = d
         }
-        return row
+        return .success(row)
     }
 
     private static let repeats: [String: Frequency] = ["nao": .once, "semana": .week, "mes": .month, "ano": .year]
-    private static func jsonSchedule(_ item: JSONValue) -> ScheduleRow? {
-        guard let o = Fields(item), let next = toDate(o.text("proxima", "data")), let v = o.cents("valor"), v != 0 else { return nil }
+    private static func jsonSchedule(_ item: JSONValue) -> Result<ScheduleRow, Invalid> {
+        guard let o = Fields(item) else { return .failure(Invalid("Agendado inválido.")) }
+        guard let rawDate = o.text("proxima", "data"), let next = toDate(rawDate) else {
+            return .failure(Invalid("Data inválida\(o.text("proxima", "data").map { " (\($0))" } ?? "")."))
+        }
+        guard let v = o.cents("valor"), v != 0 else { return .failure(Invalid("Valor precisa ser diferente de zero.")) }
         var r = ScheduleRow(v: abs(v), desc: o.text("descricao", "nome") ?? "", next: next)
-        if let s = o.text("tipo") { guard let k = kinds[plain(s)], k != .refund else { return nil }; r.kind = k }
-        if let s = o.text("repete") { guard let f = repeats[plain(s)] else { return nil }; r.freq = f }
-        if let s = o.text("parcelas") { guard let n = Int(s), (1...48).contains(n), n == 1 || r.freq == .once else { return nil }; r.n = n }
+        if let s = o.text("tipo") {
+            guard let k = kinds[plain(s)], k != .refund else { return .failure(Invalid("Tipo \"\(s)\" não aceito em agendado.")) }
+            r.kind = k
+        }
+        if let s = o.text("repete") {
+            guard let f = repeats[plain(s)] else { return .failure(Invalid("Repetição \"\(s)\" não aceita (use nao, semana, mes ou ano).")) }
+            r.freq = f
+        }
+        if let s = o.text("parcelas") {
+            guard let n = Int(s), (1...48).contains(n), n == 1 || r.freq == .once else {
+                return .failure(Invalid("Parcelas só valem de 1 a 48 quando não se repete."))
+            }
+            r.n = n
+        }
         r.acc = o.text("conta", "cartao"); r.to = o.text("para"); r.cat = o.text("pote")
         r.note = o.text("observacao") ?? ""; r.pj = o.flag("pj")
-        return r
+        return .success(r)
     }
 }
 

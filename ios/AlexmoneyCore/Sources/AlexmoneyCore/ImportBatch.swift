@@ -102,6 +102,14 @@ public struct BatchItem: Equatable, Identifiable, Sendable {
     public var on: Bool
 }
 
+/// Erro estrutural de um arquivo inteiro (ex.: JSON truncado ou mistura de fatura e extrato).
+public struct FileError: Equatable, Identifiable, Sendable {
+    public var id: Int
+    public var fileName: String?
+    public var message: String
+    public init(id: Int, fileName: String?, message: String) { self.id = id; self.fileName = fileName; self.message = message }
+}
+
 /// Resultado planejado de um arquivo de lançamentos (extrato ou fatura).
 public struct BatchFilePlan: Identifiable, Sendable {
     public var id: Int { fileIndex }
@@ -114,6 +122,8 @@ public struct BatchFilePlan: Identifiable, Sendable {
     public var flip: Bool
     public var resolvedAccountId: String?
     public var missingAccountId: String?
+    /// Arquivo sem cabeçalho de conta (CSV/OFX) com mais de uma conta no app: precisa perguntar qual conta usar.
+    public var needsAccountChoice: Bool
     public var rows: [ImportRow]
 }
 
@@ -124,6 +134,8 @@ public struct ImportBatchPlan: Sendable {
     public var items: [BatchItem]
     public var missing: [MissingAccount]
     public var files: [BatchFilePlan]
+    public var fileErrors: [FileError]
+    public var rejected: [RejectedItem]
     public var bad: Int
     public var defaultAccount: String
     /// Quantos itens e lançamentos serão efetivamente gravados.
@@ -153,6 +165,14 @@ public enum ImportBatch {
     /// 1. potes  2. contas e cartões  3. extratos  4. faturas (mais antiga -> mais nova)  5. agendados  6. empréstimos.
     public static func plan(on budget: Budget, state: ImportBatchState, today: String) -> ImportBatchPlan {
         let files = state.files
+        var fileErrors: [FileError] = []
+        var allRejected: [RejectedItem] = []
+        for (fi, f) in files.enumerated() {
+            if let err = f.error { fileErrors.append(FileError(id: fi, fileName: f.fileName, message: err)) }
+            for r in f.rejected {
+                allRejected.append(RejectedItem(id: allRejected.count, title: r.title, reason: r.reason, fileName: f.fileName))
+            }
+        }
         let bad = files.reduce(0) { $0 + $1.bad }
 
         // Coleta todos os itens com chave estável por (arquivo, índice no arquivo).
@@ -172,7 +192,7 @@ public enum ImportBatch {
 
         // Base: em app vazio, se vier algum pote ativo, substitui os potes iniciais.
         let hasActivePots = potRaw.contains { !state.disabledItems.contains($0.id) }
-        let base: Budget = !budget.isEmpty ? budget : (hasActivePots ? Budget() : Seed.starter())
+        let base: Budget = !(budget.isEmpty && budget.accounts.isEmpty) ? budget : (hasActivePots ? Budget() : Seed.starter())
         var working = base
         var plannedItems: [BatchItem] = []
         var aliases: [String: String] = [:]
@@ -355,18 +375,28 @@ public enum ImportBatch {
         }()
 
         // 3 e 4. Extratos primeiro, depois faturas da mais antiga para a mais nova
+        let openAccounts = working.accountList.filter { !$0.archived }
         var filePlans: [BatchFilePlan] = []
         for fi in ordered {
             let f = files[fi]
             if f.rows.isEmpty && f.gap == nil { continue }
             let resolvedAcc: String?
             var missingId: String? = nil
+            var needsAccountChoice = false
             if let source = f.source, let rawName = f.account, !rawName.isEmpty {
                 let type: AccountType = source == .invoice ? .card : .cash
                 resolvedAcc = findAccount(rawName, type: type)
                 if resolvedAcc == nil { missingId = "\(type == .card ? "card" : "cash"):\(Importer.plain(rawName))" }
-            } else {
+            } else if !state.usualAccount.isEmpty, working.accounts[state.usualAccount] != nil {
+                resolvedAcc = state.usualAccount
+            } else if !f.rows.contains(where: { $0.acc == nil }) {
                 resolvedAcc = defaultAcc.isEmpty ? nil : defaultAcc
+            } else if openAccounts.count == 1 {
+                resolvedAcc = openAccounts[0].id
+            } else {
+                // CSV/OFX ou lista sem conta com 2+ contas no app: pergunta em vez de adivinhar a primeira.
+                resolvedAcc = nil
+                needsAccountChoice = true
             }
 
             let loose = f.rows.filter { $0.kind == nil }
@@ -410,7 +440,8 @@ public enum ImportBatch {
             filePlans.append(BatchFilePlan(
                 fileIndex: fi, fileName: f.fileName, source: f.source, accountName: f.account,
                 invoiceMonth: f.invoiceMonth, gap: f.gap, flip: flip,
-                resolvedAccountId: resolvedAcc, missingAccountId: missingId, rows: proposed
+                resolvedAccountId: resolvedAcc, missingAccountId: missingId,
+                needsAccountChoice: needsAccountChoice, rows: proposed
             ))
         }
 
@@ -448,6 +479,8 @@ public enum ImportBatch {
             items: plannedItems,
             missing: detectedMissing,
             files: filePlans,
+            fileErrors: fileErrors,
+            rejected: allRejected,
             bad: bad,
             defaultAccount: defaultAcc
         )

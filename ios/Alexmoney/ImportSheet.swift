@@ -49,7 +49,7 @@ struct ImportSheet: View {
             }
             Section {
                 if !open.isEmpty && needsUsualAccount(p) {
-                    AccountPicker(title: "Conta ou cartão padrão", symbol: "building.columns", accounts: open, selection: Binding { state.usualAccount.isEmpty ? p.defaultAccount : state.usualAccount } set: { state.usualAccount = $0 })
+                    AccountPicker(title: "Conta ou cartão", symbol: "building.columns", accounts: open, selection: $state.usualAccount)
                 }
                 Button(state.files.isEmpty ? "Escolher arquivos OFX, CSV ou JSON" : "Adicionar mais arquivos", systemImage: "doc.badge.plus") { picking = true }
                 if !state.files.isEmpty {
@@ -71,8 +71,20 @@ struct ImportSheet: View {
                 }
             } footer: {
                 if let problem { Hint(problem, alert: true) }
+                else if p.files.contains(where: \.needsAccountChoice) { Hint("Escolha acima a conta ou o cartão que recebe estes lançamentos.", alert: true) }
                 else if !p.allRows.isEmpty { Text(tally(p, on: onRows.count)) }
-                else if p.bad > 0 { Hint("\(p.bad) que não consegui ler.", alert: true) }
+                else if p.bad > 0 { Hint("\(p.bad) \(p.bad == 1 ? "item recusado" : "itens recusados"). Veja o motivo abaixo.", alert: true) }
+            }
+
+            if !p.fileErrors.isEmpty {
+                Section("Arquivos com erro") {
+                    ForEach(p.fileErrors) { err in
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let name = err.fileName { Text(name).font(.headline) }
+                            Hint(err.message, alert: true).font(.footnote)
+                        }
+                    }
+                }
             }
 
             if !p.missing.isEmpty {
@@ -90,6 +102,17 @@ struct ImportSheet: View {
             if !checked.isEmpty {
                 Section("Conferência dos totais") {
                     ForEach(checked) { f in checkLine(f, many: checked.count > 1) }
+                }
+            }
+
+            if !p.rejected.isEmpty {
+                Section("Itens recusados (\(p.rejected.count))") {
+                    ForEach(p.rejected) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                            Text(item.reason).font(.footnote).foregroundStyle(Color.miss)
+                        }
+                    }
                 }
             }
 
@@ -132,7 +155,8 @@ struct ImportSheet: View {
         }
         .onAppear {
             if state.usualAccount.isEmpty {
-                state.usualAccount = account.isEmpty ? model.activeAccounts.first?.id ?? "" : account
+                if !account.isEmpty { state.usualAccount = account }
+                else if model.activeAccounts.count == 1 { state.usualAccount = model.activeAccounts[0].id }
             }
             if !text.isEmpty && state.files.isEmpty { appendTexts([(nil, text)]) }
         }
@@ -149,11 +173,11 @@ struct ImportSheet: View {
         for (name, raw) in inputs {
             var f = Importer.read(raw)
             f.fileName = name
-            if f.rows.isEmpty && f.items.isEmpty {
-                if f.bad > 0 { badOnly += f.bad }
-            } else {
+            if f.error != nil || !f.rows.isEmpty || !f.items.isEmpty || !f.rejected.isEmpty {
                 state.files.append(f)
                 added += 1
+            } else if f.bad > 0 {
+                badOnly += f.bad
             }
         }
         if added > 0 {
@@ -169,7 +193,7 @@ struct ImportSheet: View {
     private func needsUsualAccount(_ p: ImportBatchPlan) -> Bool {
         let unnamedFile = state.files.contains { !$0.rows.isEmpty && $0.source == nil }
         let unnamedSchedule = state.files.contains { f in f.items.contains { if case .schedule(let s) = $0.what { s.acc == nil } else { false } } }
-        return unnamedFile || unnamedSchedule || p.files.isEmpty
+        return unnamedFile || unnamedSchedule || p.files.contains(where: \.needsAccountChoice) || p.files.isEmpty
     }
 
     private func canFlip(_ p: ImportBatchPlan) -> Bool {
