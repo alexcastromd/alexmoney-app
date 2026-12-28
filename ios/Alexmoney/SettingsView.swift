@@ -36,7 +36,7 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    band; budget; look
+                    budget; look
                     if !model.isDemo { automation } else { demo }
                 }
                 .padding(.bottom, 24)
@@ -60,10 +60,6 @@ struct SettingsView: View {
         .overlay(alignment: .bottom) { ToastView(inset: 24) }
         .presentationDragIndicator(.visible)
         .preferredColorScheme(theme.scheme ?? behind)
-    }
-
-    private var band: some View {
-        Band { Color.clear.frame(height: 0) }          // só a curva da faixa: sem água, porque aqui não há dinheiro
     }
 
     private func header(_ title: String) -> some View { GroupTitle(title: title).padding(.horizontal, side).padding(.top, 22).padding(.bottom, 10) }
