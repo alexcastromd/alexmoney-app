@@ -58,7 +58,7 @@ public struct Tx: Equatable, Identifiable, Sendable {
     public var isPurchase: Bool { kind == .expense || kind == .refund }
     public var isSplit: Bool { !(split ?? []).isEmpty }
     /// As partes de uma compra; sem divisão, uma só.
-    public var parts: [SplitPart] { if let split, !split.isEmpty { split } else { [SplitPart(cat: cat, v: v)] } }
+    public var parts: [SplitPart] { if let split, !split.isEmpty { return split } else { return [SplitPart(cat: cat, v: v)] } }
     /// Gasto ou estorno com alguma parte ainda sem pote.
     public var lacksPot: Bool { isPurchase && parts.contains { $0.cat == nil || $0.cat == noCategory } }
 }

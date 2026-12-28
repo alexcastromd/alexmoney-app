@@ -52,7 +52,7 @@ public struct ImportItem: Equatable, Identifiable, Sendable {
     public var what: What
     public var on = true
     /// Contas e potes entram antes dos lançamentos, que podem citar os dois.
-    public var first: Bool { switch what { case .account, .pot: true; case .loan, .schedule: false } }
+    public var first: Bool { switch what { case .account, .pot: return true; case .loan, .schedule: return false } }
 }
 
 /// Uma linha do bloco "distribuicao" no JSON: substitui o valor distribuído no pote ou reserva do cartão naquele mês.
@@ -338,10 +338,10 @@ extension Budget {
     /// Já existe um item com esse nome: importar muda o que está lá.
     public func has(_ item: ImportItem) -> Bool {
         switch item.what {
-        case .account(let r): accounts.values.contains { $0.type == r.type && same($0.name, r.name) }
-        case .pot(let r): pot(named: r.name) != nil
-        case .loan(let r): loan(named: r.name) != nil
-        case .schedule(let r): recurring(like: r) != nil
+        case .account(let r): return accounts.values.contains { $0.type == r.type && same($0.name, r.name) }
+        case .pot(let r): return pot(named: r.name) != nil
+        case .loan(let r): return loan(named: r.name) != nil
+        case .schedule(let r): return recurring(like: r) != nil
         }
     }
 

@@ -239,10 +239,11 @@ extension Engine {
             guard let mr = calc.months[m.month] else { return false }
             return mr.cats.contains { cardId($0.key) == nil && $0.value.spent > 0 }
         }
-        let avg: Int = if !activeSix.isEmpty {
-            Int((Double(activeSix.reduce(0) { $0 + $1.value }) / Double(activeSix.count)).rounded())
+        let avg: Int
+        if !activeSix.isEmpty {
+ avg =             Int((Double(activeSix.reduce(0) { $0 + $1.value }) / Double(activeSix.count)).rounded())
         } else {
-            Int((Double(periodTotal) / Double(max(1, months.count))).rounded())
+ avg =             Int((Double(periodTotal) / Double(max(1, months.count))).rounded())
         }
         let highest = monthly.filter { $0.value > 0 }.max { ($0.value, $0.month) < ($1.value, $1.month) }
 

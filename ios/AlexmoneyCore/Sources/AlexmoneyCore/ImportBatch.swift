@@ -570,7 +570,7 @@ public enum ImportBatch {
                 try next.apply(raw.item, usual: defaultAcc.isEmpty ? nil : defaultAcc, today: today, aliases: aliases)
                 if on { working = next }
             } catch { problem = (error as? Invalid)?.message ?? "Não consegui ler." }
-            let origName: String = if case .schedule(let r) = raw.item.what { r.desc } else { "" }
+            var origName = ""; if case .schedule(let r) = raw.item.what { origName = r.desc }
             plannedItems.append(BatchItem(id: raw.id, fileIndex: raw.fileIndex, item: raw.item, originalName: origName, known: known, collision: false, problem: problem, on: on && problem == nil))
         }
 
@@ -584,7 +584,7 @@ public enum ImportBatch {
                 try next.apply(raw.item, today: today, aliases: aliases)
                 if on { working = next }
             } catch { problem = (error as? Invalid)?.message ?? "Não consegui ler." }
-            let origName: String = if case .loan(let r) = raw.item.what { r.name } else { "" }
+            var origName = ""; if case .loan(let r) = raw.item.what { origName = r.name }
             plannedItems.append(BatchItem(id: raw.id, fileIndex: raw.fileIndex, item: raw.item, originalName: origName, known: known, collision: false, problem: problem, on: on && problem == nil))
         }
 

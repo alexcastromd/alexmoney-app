@@ -244,7 +244,7 @@ public enum Importer {
             all = Dictionary(raw.map { (plain($0.key).replacingOccurrences(of: "_", with: " "), $0.value) }, uniquingKeysWith: { $1 })
         }
         func text(_ keys: String...) -> String? { keys.lazy.compactMap { all[$0]?.string }.first }
-        func flag(_ key: String) -> Bool { if case .flag(let b)? = all[key] { b } else { ["sim", "true"].contains(plain(all[key]?.string ?? "")) } }
+        func flag(_ key: String) -> Bool { if case .flag(let b)? = all[key] { return b } else { return ["sim", "true"].contains(plain(all[key]?.string ?? "")) } }
         /// Reais em centavos.
         func cents(_ keys: String...) -> Int? {
             guard let x = keys.lazy.compactMap({ all[$0] }).first(where: { $0.string != nil }) else { return nil }
@@ -289,7 +289,7 @@ public enum Importer {
         let extra = Importer.items(o)
         let dist = Importer.distributions(o)
         let grp = Importer.groups(o)
-        let list = o.all.keys.sorted().lazy.filter { !itemKeys.contains($0) && !distributionKeys.contains($0) && !groupKeys.contains($0) }.compactMap { k -> [JSONValue]? in if case .list(let l)? = o.all[k] { l } else { nil } }.first
+        let list = o.all.keys.sorted().lazy.filter { !itemKeys.contains($0) && !distributionKeys.contains($0) && !groupKeys.contains($0) }.compactMap { k -> [JSONValue]? in if case .list(let l)? = o.all[k] { return l } else { return nil } }.first
         items = list ?? (head == nil && extra.items.isEmpty && extra.rejected.isEmpty && !dist.found && !grp.found ? [root] : [])
         let r = readRows(items)
         f.rows = r.rows
