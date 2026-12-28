@@ -100,8 +100,9 @@ struct SettingsView: View {
 
     private var automatic: some View {
         Section {
-            Text("No app Atalhos, crie uma automação de Notificação para o app do banco, para rodar imediatamente, com a ação Lançar no Alexmoney. No texto, coloque o título e a mensagem da notificação.")
-            Text("Para o Apple Pay, use a automação da Carteira e preencha Valor, Estabelecimento e Cartão ou banco.")
+            Text("No app Atalhos, crie uma automação de Notificação para o app do banco, para rodar imediatamente, com a ação Lançar por texto de notificação. No texto, coloque o título e a mensagem da notificação.")
+            Text("Para o Apple Pay, use a automação da Carteira com a ação Lançar compra da Carteira: preencha Valor, Estabelecimento e escolha o Cartão.")
+            Text("Também há ações para lançar um gasto pela Siri, ver saldos e abrir a tela de registrar.")
         } header: { Text("Lançar sozinho") } footer: {
             Text("Confira os primeiros lançamentos em Movimentos. Cada banco escreve o aviso de um jeito.")
         }

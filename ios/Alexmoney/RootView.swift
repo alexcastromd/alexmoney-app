@@ -49,6 +49,11 @@ struct RootView: View {
         .sheet(isPresented: $model.showingSettings) { SettingsView(behind: scheme) }
         .sheet(isPresented: $model.planEditing) { AssignSheet() }
         .preferredColorScheme(theme.scheme)
+        .onChange(of: model.quickEntry, initial: true) { _, on in
+            if !on { return }
+            model.quickEntry = false
+            if !model.unreadable && model.guide == nil && !model.activeAccounts.isEmpty { sheet = .say }
+        }
         .sheet(item: $arrived) { ImportSheet(text: $0.text) }
         .modifier(ConfirmRestore(copy: $copy))
         .onOpenURL { url in

@@ -37,6 +37,8 @@ final class AppModel {
     /// A folha de distribuir está aberta.
     var planEditing = false
     var showingSettings = false
+    /// Um atalho pediu a tela de registrar.
+    var quickEntry = false
     var logFilter = LogFilter.all
     /// Conta ou cartão aberto em Contas: um gasto novo já começa nele.
     var openAccount: String?
@@ -174,6 +176,11 @@ final class AppModel {
         var text = "", value = "", place = "", from = ""
         var date = Dates.from(.now)
         var at = Date.now.timeIntervalSince1970
+        /// Conta e pote escolhidos na lista do atalho.
+        var account: String?
+        var pot: String?
+        /// Digitado pela pessoa: duas compras iguais seguidas são mesmo duas.
+        var manual: Bool?
     }
     private static let queue = "atalhos", last = "atalho-ultimo"
 
@@ -219,18 +226,35 @@ final class AppModel {
     private func record(_ n: Notice) -> String {
         let read: BankNotice?
         if let v = Importer.money(n.value), v > 0 {
-            read = BankNotice(kind: .expense, v: v, place: n.place, card: !Importer.plain(n.from).contains("debito"))
+            read = BankNotice(kind: .expense, v: v, place: n.place, card: n.account.flatMap { budget.accounts[$0]?.isCard } ?? !Importer.plain(n.from).contains("debito"))
         } else { read = Importer.readNotice(n.text) }
         guard let read else { return "Não reconheci uma compra nesse texto. Nada foi lançado." }
-        guard let t = Importer.entry(budget, read, text: n.text, from: n.from, today: n.date) else { return "Cadastre a conta ou o cartão no app antes." }
+        guard var t = Importer.entry(budget, read, text: n.text, from: n.from, today: n.date) else { return "Cadastre a conta ou o cartão no app antes." }
+        if let a = n.account, budget.accounts[a] != nil { t.acc = a; if !budget.isCard(a) { t.n = 1 } }
+        if t.kind == .expense, let p = n.pot, budget.cats[p] != nil { t.cat = p }
         // A Carteira e o app do banco podem avisar a mesma compra, um logo depois do outro.
         let key = "\(t.kind.rawValue) \(t.v)", seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
-        if let before = seen[key], abs(n.at - before) < 120 { return "Essa compra já foi lançada." }
+        if n.manual != true, let before = seen[key], abs(n.at - before) < 120 { return "Essa compra já foi lançada." }
         do { try change("Lançado pelo atalho", action: "shortcut", source: .shortcut) { b in try b.validate(t, today: today); b.put(t) } }
         catch { return (error as? Invalid)?.message ?? "Não consegui lançar." }
         if saveError != nil { return "Lançado, mas não consegui salvar. Abra o app." }
         UserDefaults.standard.set(seen.filter { abs(n.at - $0.value) < 120 }.merging([key: n.at]) { $1 }, forKey: Self.last)
         return "Lançado \(reais(t.v))" + (t.desc.isEmpty ? "" : " em \(t.desc)") + ", \(accountName(t.acc))."
+    }
+
+    /// Respostas dos atalhos de saldo, sempre do mês atual.
+    func spokenFree() -> String {
+        refreshDay()
+        if unreadable { load() }
+        if unreadable || budget.isEmpty { return "Abra o Alexmoney primeiro." }
+        let v = Engine.free(calc, now)
+        return v < 0 ? "Faltam \(reais(-v))." : "Para distribuir: \(reais(v))."
+    }
+    func spokenBalance(_ id: String) -> String {
+        refreshDay()
+        if unreadable { load() }
+        guard let p = budget.cats[id] else { return "Não achei esse pote." }
+        return "\(p.name): \(reais(calc.envelope(now, id).avail))."
     }
 
     // ---------- disco e histórico ----------
