@@ -44,7 +44,7 @@ struct RootView: View {
                 .onAppear { tab = model.section }
             }
         }
-        .overlay(alignment: .top) { ToastView(top: true) }      // embaixo, taparia o pote que acabou de mudar
+        .overlay(alignment: .bottom) { ToastView(inset: 72) }   // embaixo, acima das abas: no alto era tocado sem querer
         .sheets($sheet)
         .sheet(isPresented: $model.showingSettings) { SettingsView(behind: scheme) }
         .sheet(isPresented: $model.planEditing) { AssignSheet() }
