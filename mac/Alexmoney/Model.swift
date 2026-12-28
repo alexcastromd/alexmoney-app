@@ -3,7 +3,7 @@ import Foundation
 
 /// Estado do app no Mac: o orçamento, o que é calculado a partir dele e a gravação em disco.
 /// Os arquivos têm o mesmo formato dos do iPhone.
-@MainActor final class Model: ObservableObject {
+@MainActor final class Model: ObservableObject, SyncHost {
     enum Section: String, CaseIterable { case plan = "Plano", accounts = "Contas", sync = "Sincronizar" }
 
     @Published var section = Section.plan
@@ -23,6 +23,7 @@ import Foundation
     private var phone = Phone()                 // ajustes do iPhone que vieram na cópia, para devolver ao exportar
     private var previous: Budget?
     private let folder: URL
+    lazy var sync: SyncController = { let s = SyncController(); s.host = self; return s }()
 
     private var file: URL { folder.appendingPathComponent("alexmoney.json") }
     private var historyFile: URL { folder.appendingPathComponent("alexmoney-historico.jsonl") }
@@ -141,6 +142,26 @@ import Foundation
             try JSONEncoder().encode(phone).write(to: phoneFile, options: .atomic)
             appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: restored, after: b)
             month = now
+            recalc()
+            sync.forget()
+        }
+    }
+
+    // ---------- sincronização ----------
+    var syncFolder: URL { folder }
+    func syncSnapshot() -> (budget: Budget, history: [HistoryEvent])? { unreadable ? nil : (budget, history) }
+    func syncApply(_ plan: SyncPlan) -> Bool {
+        attempt {
+            let before = budget
+            var b = budget
+            try SyncMerge.apply(plan, to: &b)
+            let merged = b
+            _ = Engine.postDue(&b, today: today)
+            if b == before { return }
+            try write(b)
+            budget = b; previous = nil; canUndo = false       // desfazer depois apagaria na nuvem o que veio de lá
+            appendHistory(action: "sync", source: .system, label: "Sincronizado", before: before, after: merged)
+            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: merged, after: b)
             recalc()
         }
     }

@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @StateObject private var model = Model()
     var body: some Scene {
         Window("Alexmoney", id: "main") {
-            RootView().environmentObject(model)
+            RootView(sync: model.sync).environmentObject(model)
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct RootView: View {
     @EnvironmentObject private var model: Model
+    @ObservedObject var sync: SyncController
     @State private var entry = false
     @State private var arriving: Arriving?
     @State private var exported: String?
@@ -41,6 +42,10 @@ struct RootView: View {
         .frame(minWidth: 900, minHeight: 560)
         .font(.system(size: 13))
         .sheet(isPresented: $entry) { EntryView().environmentObject(model) }
+        .sheet(isPresented: Binding(get: { sync.review != nil && !entry }, set: { if !$0 { sync.later() } })) {
+            if let plan = sync.review { SyncReview(plan: plan, sync: sync) }
+        }
+        .task { await sync.automatic() }
         .alert("Trocar tudo pela cópia?", isPresented: Binding(get: { arriving != nil }, set: { if !$0 { arriving = nil } }), presenting: arriving) { a in
             Button("Trocar", role: .destructive) { if model.restore(a.copy) { model.section = .plan } }
             Button("Cancelar", role: .cancel) {}
@@ -53,7 +58,10 @@ struct RootView: View {
         .alert("Cópia exportada", isPresented: Binding(get: { exported != nil }, set: { if !$0 { exported = nil } })) {
             Button("Entendi", role: .cancel) {}
         } message: { Text("\(exported ?? "")\n\nNo iPhone, use \"Restaurar cópia\" para trazer o que mudou aqui. Restaurar troca o orçamento de lá pelo da cópia.") }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshDay() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshDay()
+            Task { await sync.automatic() }
+        }
     }
 
     private var side: some View {
@@ -82,7 +90,7 @@ struct RootView: View {
 
     @ViewBuilder private var content: some View {
         if model.section == .sync {
-            message("Sincronizar pelo Wi-Fi", "Ainda em construção. Por enquanto, use \"Importar cópia\" e \"Exportar cópia\".")
+            SyncView(sync: sync)
         } else if model.budget.isEmpty {
             VStack(spacing: 14) {
                 message("Traga seu orçamento do iPhone", "No iPhone, exporte uma cópia em Configurações e mande para este Mac.").fixedSize(horizontal: false, vertical: true)

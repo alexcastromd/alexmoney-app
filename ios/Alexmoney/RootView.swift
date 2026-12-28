@@ -54,6 +54,7 @@ struct RootView: View {
             model.quickEntry = false
             if !model.unreadable && model.guide == nil && !model.activeAccounts.isEmpty { sheet = .say }
         }
+        .modifier(SyncPresenter(sync: model.sync, active: sheet == nil && arrived == nil && !model.showingSettings && !model.planEditing))
         .sheet(item: $arrived) { ImportSheet(text: $0.text) }
         .modifier(ConfirmRestore(copy: $copy))
         .onOpenURL { url in

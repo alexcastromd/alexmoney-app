@@ -4,7 +4,7 @@ import Observation
 
 /// Estado do app: o orçamento, o que é calculado a partir dele e a gravação em disco.
 @MainActor @Observable
-final class AppModel {
+final class AppModel: SyncHost {
     /// Um só para as telas e para os Atalhos, que rodam no mesmo app.
     static let shared = AppModel()
     struct Toast: Equatable { var id = UUID(); var text: String; var canUndo = false; var failed = false }
@@ -52,6 +52,7 @@ final class AppModel {
         }
     }
     private var previous: Budget?
+    @ObservationIgnored lazy var sync: SyncController = { let s = SyncController(); s.host = self; return s }()
     private var previousHistory: [HistoryEvent]?
     /// Respostas do guia do começo, enquanto ele está aberto.
     var guide: Guide?
@@ -257,6 +258,27 @@ final class AppModel {
         return "\(p.name): \(reais(calc.envelope(now, id).avail))."
     }
 
+    // ---------- sincronização ----------
+    var syncFolder: URL { .applicationSupportDirectory }
+    func syncSnapshot() -> (budget: Budget, history: [HistoryEvent])? {
+        unreadable || isDemo || guide != nil || historyUnreadable ? nil : (budget, history)
+    }
+    func syncApply(_ plan: SyncPlan) -> Bool {
+        if syncSnapshot() == nil { return false }
+        let before = budget
+        var b = budget
+        do { try SyncMerge.apply(plan, to: &b) } catch { return false }
+        let merged = b
+        Engine.postDue(&b, today: today)
+        if b == before { return true }
+        budget = b; recalc(); save()
+        if saveError != nil { budget = before; recalc(); return false }
+        previous = nil; previousHistory = nil; finished = nil; toast = nil      // desfazer depois apagaria na nuvem o que veio de lá
+        appendHistory(action: "sync", source: .system, label: "Sincronizado", before: before, after: merged)
+        appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: merged, after: b)
+        return true
+    }
+
     // ---------- disco e histórico ----------
     private static let file = URL.applicationSupportDirectory.appending(path: "alexmoney.json")
     private static let old = URL.applicationSupportDirectory.appending(path: "alexmoney-anterior.json")
@@ -413,6 +435,7 @@ final class AppModel {
             appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: restored, after: afterDue)
         }
         toast = Toast(text: "Cópia restaurada", canUndo: !broken)
+        sync.forget()
     }
 
     /// Uma cópia ou um arquivo para importar, vindo do botão Compartilhar.
@@ -447,6 +470,7 @@ final class AppModel {
         logFilter = .all; showingSettings = false; section = .home; month = now
         recalc()
         openGuide()
+        sync.forget()
         toast = Toast(text: "Tudo apagado", canUndo: true)
     }
 
@@ -466,6 +490,7 @@ final class AppModel {
             let currentHist: Data? = (!budget.isEmpty && !history.isEmpty) ? try? History.encodeJSONL(history) : nil
             guide = nil; guidePlan = nil; showingSettings = false; section = .home; month = now; logFilter = .all
             history = oldHist; historyUnreadable = false
+            sync.forget()
             try saveHistory()
             var afterDue = b
             Engine.postDue(&afterDue, today: today)

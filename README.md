@@ -24,7 +24,17 @@ SwiftUI para macOS 13, sem Xcode: usa os cálculos de `ios/AlexmoneyCore`. Com a
 bash mac/build.sh      # gera mac/build/Alexmoney.app
 ```
 
-Os dados ficam em `~/Library/Application Support/Alexmoney`. Para trazer o orçamento do iPhone, exporte uma cópia lá e use "Importar cópia". A sincronização pelo Wi-Fi ainda não existe.
+Os dados ficam em `~/Library/Application Support/Alexmoney`. Para trazer o orçamento do iPhone, exporte uma cópia lá e use "Importar cópia".
+
+### Sincronizar Mac e iPhone
+
+Vai por um repositório **privado** seu no GitHub, num arquivo só (`alexmoney.sync`), embaralhado com uma senha que não sai dos aparelhos.
+
+1. [Crie um repositório privado](https://github.com/new), por exemplo `alexmoney-dados`.
+2. [Crie uma chave de acesso](https://github.com/settings/personal-access-tokens/new) só para esse repositório, com a permissão *Contents: Read and write*.
+3. No Mac, em "Sincronizar", e no iPhone, em Configurações, escreva `usuario/repositorio`, cole a chave e escolha a mesma senha (8 caracteres ou mais).
+
+Ao abrir, o app confere a nuvem e mostra o que vai mudar antes de gravar. Item mudado nos dois aparelhos fica com a mudança mais recente.
 
 No `AlexmoneyCore`, não use `if` ou `switch` como valor sem `return`: o Swift 5.8 não compila.
 

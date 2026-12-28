@@ -45,13 +45,14 @@ struct SettingsView: View {
 
     private var list: some View {
         List {
-            Group { look; money; if !model.isDemo { notices; automatic; data }; if model.hasPrevious && !model.isDemo { previous }; restart }.listRowBackground(Color.card)
+            Group { look; money; if !model.isDemo { notices; automatic; SyncSection(sync: model.sync); data }; if model.hasPrevious && !model.isDemo { previous }; restart }.listRowBackground(Color.card)
         }
         .pageBackground()
         .navigationTitle("Configurações")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } } }
         .sheets($sheet)
+        .modifier(SyncPresenter(sync: model.sync, active: sheet == nil))
         .restoring(isPresented: $restoring, failed: $failed)
         .fileExporter(isPresented: $exporting, document: copy, contentType: .json, defaultFilename: model.exportFilename) { result in
             switch result {
