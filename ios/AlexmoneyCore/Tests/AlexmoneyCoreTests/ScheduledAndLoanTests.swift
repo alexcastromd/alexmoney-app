@@ -104,11 +104,11 @@ func scheduledImportAskFlag() throws {
 @Test("empréstimo Paguei lança no pote certo, desconta exatamente uma parcela e evita duplicação")
 func payLoanSingleDeductionAndGuards() throws {
     var b = mk([start(500_000)])
-    try b.saveLoan(id: nil, name: "FIES", parcel: 50_000, left: 10, rate: 0.5, day: 15, today: "2026-03-01")
+    try b.saveLoan(id: nil, name: "Faculdade", parcel: 50_000, left: 10, rate: 0.5, day: 15, today: "2026-03-01")
     let loan = try #require(b.loanList.first)
     b.assign("2026-03", loan.cat, 50_000)
     // Agendado mensal no mesmo pote: pagar pelo botão Paguei deve avançar o agendado para abril.
-    try b.schedule(Tx(acc: "cc", cat: loan.cat, v: 50_000, date: "2026-03-15", desc: "FIES"), .month, ask: true, today: "2026-03-01")
+    try b.schedule(Tx(acc: "cc", cat: loan.cat, v: 50_000, date: "2026-03-15", desc: "Faculdade"), .month, ask: true, today: "2026-03-01")
     let recId = try #require(b.recList.first?.id)
 
     // Validações: cartão e data anterior ao início são recusados.
@@ -129,7 +129,7 @@ func payLoanSingleDeductionAndGuards() throws {
     // Agendado foi avançado para abril para não duplicar.
     #expect(b.recs[recId]?.next == "2026-04-15")
     // Não aparece mais em lembretes de março.
-    #expect(!Engine.reminders(b, today: "2026-03-01", days: 20).contains { $0.name == "FIES" })
+    #expect(!Engine.reminders(b, today: "2026-03-01", days: 20).contains { $0.name == "Faculdade" })
 
     // Tentar pagar de novo no mesmo mês é recusado.
     #expect(throws: Invalid.self) { try b.payLoan(loan.id, acc: "cc", date: "2026-03-18", today: "2026-03-20") }

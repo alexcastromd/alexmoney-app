@@ -81,7 +81,7 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 ### Empréstimos
 
 ```json
-{ "emprestimos": [ { "nome": "FIES", "parcela": 350.00, "faltam": 48, "juros": 0.5, "dia": 15 } ] }
+{ "emprestimos": [ { "nome": "Faculdade", "parcela": 350.00, "faltam": 48, "juros": 0.5, "dia": 15 } ] }
 ```
 
 | Campo | O que é |
@@ -100,7 +100,7 @@ Só no iPhone, por enquanto. O arquivo pode dizer de que documento veio. Assim o
 {
   "agendados": [
     { "descricao": "Aluguel", "valor": 1800, "tipo": "gasto", "conta": "Nubank conta", "pote": "Aluguel", "repete": "mes", "proxima": "2027-01-05", "perguntar": true },
-    { "descricao": "Plantões", "valor": 5000, "tipo": "renda", "conta": "Nubank conta", "pj": true, "repete": "mes", "proxima": "2027-01-08" },
+    { "descricao": "Trabalho extra", "valor": 5000, "tipo": "renda", "conta": "Nubank conta", "pj": true, "repete": "mes", "proxima": "2027-01-08" },
     { "descricao": "Boleto do curso", "valor": 320, "tipo": "gasto", "conta": "Nubank conta", "repete": "nao", "proxima": "2027-01-15" }
   ]
 }

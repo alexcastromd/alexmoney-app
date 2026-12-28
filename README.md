@@ -1,6 +1,6 @@
 # alexmoney
 
-Orçamento pessoal por potes, inspirado no YNAB e adaptado ao Brasil: faturas, parcelas, renda PJ e empréstimos.
+Orçamento pessoal por potes, adaptado ao Brasil: faturas, parcelas, renda PJ e empréstimos.
 
 - `app/engine.js`: cálculos. As regras estão em [docs/REGRAS.md](docs/REGRAS.md).
 - `app/import.js`: OFX, CSV, JSON ([formato](docs/IMPORTAR.md)), duplicados e lançamento por texto.

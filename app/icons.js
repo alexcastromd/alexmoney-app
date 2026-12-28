@@ -28,7 +28,7 @@ export const CATICONS = {
   heart: 'red', pill: 'red', ticket: 'pink', shirt: 'cyan', bag: 'red', scissors: 'pink', play: 'indigo', gift: 'pink', people: 'mint', badge: 'mint',
   book: 'brown', doc: 'gray', plane: 'cyan', percent: 'red', split: 'orange', shield: 'green', school: 'blue', paw: 'brown', bank: 'teal', tag: 'gray',
 };
-const BY_ID = { alu: 'house', con: 'bolt', cas: 'box', mer: 'cart', com: 'fork', tra: 'car', sau: 'heart', laz: 'ticket', rou: 'shirt', ass: 'play', pre: 'gift', crm: 'badge', est: 'book', imp: 'bank', car: 'car', irp: 'doc', via: 'plane', jur: 'percent', par: 'split', res: 'shield' };
+const BY_ID = { alu: 'house', con: 'bolt', cas: 'box', mer: 'cart', com: 'fork', tra: 'car', sau: 'heart', laz: 'ticket', rou: 'shirt', ass: 'play', pre: 'gift', anu: 'badge', est: 'book', imp: 'bank', car: 'car', irp: 'doc', via: 'plane', jur: 'percent', par: 'split', res: 'shield' };
 
 const plain = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const ICON_RULES = [

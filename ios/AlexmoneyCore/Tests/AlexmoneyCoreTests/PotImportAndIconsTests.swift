@@ -92,10 +92,10 @@ func loanPotMergeAndUpdate() throws {
     {
       "grupos": ["Educação"],
       "potes": [
-        { "nome": "FIES", "grupo": "Educação", "icone": "school", "ordem": 1 }
+        { "nome": "Faculdade", "grupo": "Educação", "icone": "school", "ordem": 1 }
       ],
       "emprestimos": [
-        { "nome": "FIES", "parcela": 450, "faltam": 24, "juros": 0.5, "dia": 15 }
+        { "nome": "Faculdade", "parcela": 450, "faltam": 24, "juros": 0.5, "dia": 15 }
       ]
     }
     """#
@@ -109,7 +109,7 @@ func loanPotMergeAndUpdate() throws {
     #expect(b.loans.count == 1)
     let loan = try #require(b.loanList.first)
     let pot = try #require(b.cats[loan.cat])
-    #expect(pot.name == "FIES")
+    #expect(pot.name == "Faculdade")
     #expect(pot.group == "Educação")
     #expect(pot.icon == "school")
     #expect(pot.target == Goal(t: .month, v: 45_000, since: "2026-03"))
@@ -119,7 +119,7 @@ func loanPotMergeAndUpdate() throws {
     {
       "grupos": ["Dívidas", "Educação"],
       "potes": [
-        { "nome": "FIES", "grupo": "Dívidas", "icone": "bank", "ordem": 1 }
+        { "nome": "Faculdade", "grupo": "Dívidas", "icone": "bank", "ordem": 1 }
       ]
     }
     """#

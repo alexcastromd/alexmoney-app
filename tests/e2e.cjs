@@ -160,8 +160,8 @@ const mergeDeep = (a, b) => { const o = { ...a }; for (const k in b) o[k] = b[k]
   assert.match(await a.innerText('.bal'), /Conferido\s*R\$\s3\.754,10/);
 
   // empréstimo, cópia, distribuir e recarga
-  await go(a, 'Contas'); await a.getByRole('button', { name: 'Empréstimo', exact: true }).click(); await a.fill('#lname', 'FIES'); await a.fill('#lparcel', '420'); await a.fill('#lleft', '90'); await submit(a); await a.waitForTimeout(150);
-  assert.match(await a.locator('.item', { hasText: 'FIES' }).innerText(), /90 parcelas/);
+  await go(a, 'Contas'); await a.getByRole('button', { name: 'Empréstimo', exact: true }).click(); await a.fill('#lname', 'Faculdade'); await a.fill('#lparcel', '420'); await a.fill('#lleft', '90'); await submit(a); await a.waitForTimeout(150);
+  assert.match(await a.locator('.item', { hasText: 'Faculdade' }).innerText(), /90 parcelas/);
   await tap(a, 'Exportar tudo'); assert.ok(JSON.parse((await a.evaluate(() => window.saved)).data).docs.base);
   await go(a, 'Mês'); await a.locator('.pour').click(); await shot(a, 'distribuir'); await submit(a); await a.waitForTimeout(250);
   const all = async (p) => [await free(p), ...(await p.locator('.pot .pill').allInnerTexts())], want = await all(a);

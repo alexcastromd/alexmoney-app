@@ -193,7 +193,7 @@ func loan() throws {
 
 @Test("empréstimo: conta parcelas pelo valor pago no mês")
 func loanByValue() {
-    let l = Loan(id: "l", name: "FIES", cat: "fin", parcel: 42_000, left: 10, since: "2026-01-01")
+    let l = Loan(id: "l", name: "Faculdade", cat: "fin", parcel: 42_000, left: 10, since: "2026-01-01")
     func paid(_ t: Tx...) -> Int { l.left - Engine.loanStatus(mk(t), l).left }
     func p(_ v: Int, _ d: String = "2026-02-10", _ kind: TxKind = .expense) -> Tx { buy("cc", "fin", v, d, kind: kind) }
     #expect(paid(p(84_000)) == 2 && paid(p(42_000), p(1000)) == 1)
@@ -423,10 +423,10 @@ func essentialInBackup() throws {
 func byDueDate() {
     var b = mk([start(0), start(40_000, "nu", "2026-01-04")], [:], [
         Pot(id: "mer", name: "Mercado", ord: 0, target: Goal(t: .month, v: 50_000, since: "2026-01")), Pot(id: "alu", name: "Aluguel", ord: 1),
-        Pot(id: "fin", name: "FIES", ord: 2, target: Goal(t: .month, v: 20_000, since: "2026-01")), Pot(id: "ipva", name: "IPVA", ord: 3, target: Goal(t: .by, v: 30_000, by: "2026-01", since: "2026-01")),
+        Pot(id: "fin", name: "Faculdade", ord: 2, target: Goal(t: .month, v: 20_000, since: "2026-01")), Pot(id: "ipva", name: "IPVA", ord: 3, target: Goal(t: .by, v: 30_000, by: "2026-01", since: "2026-01")),
     ])
     b.recs["r"] = Recurring(id: "r", tx: Tx(acc: "cc", cat: "alu", v: 100_000), freq: .month, next: "2026-01-20")
-    b.loans["l"] = Loan(id: "l", name: "FIES", cat: "fin", parcel: 20_000, left: 10, day: 15, since: "2026-01-01")
+    b.loans["l"] = Loan(id: "l", name: "Faculdade", cat: "fin", parcel: 20_000, left: 10, day: 15, since: "2026-01-01")
     func plan(_ v: Int) -> [String: Int] { b.tx["t1000"]?.v = v; return map(Engine.autoAssign(b, "2026-01", today: "2026-01-05")) }
     #expect(plan(20_000) == ["fin": 20_000])
     #expect(plan(130_000) == ["fin": 20_000, "card:nu": 6_000, "alu": 100_000, "ipva": 4_000])    // o mínimo da fatura vem antes das contas

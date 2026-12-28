@@ -147,8 +147,8 @@ const GUIDE = [
     banks(true, guide.cards.map((r) => r.name), 'gbank') + gRows('cards', 'Cartão', 'Mais um cartão', (f) => [f('name', 'Nome', 'placeholder="Nubank"'), f('close', 'Dia do fechamento', DAY), f('due', 'Dia do vencimento', DAY), f('prev', 'Fatura fechada a pagar', MONEY), f('open', 'Fatura aberta até agora', MONEY)])],
   () => ['O que entra todo mês?', 'Salário, bolsa, aluguel recebido. O app lança sozinho quando o dia chegar; até lá, não conta como dinheiro seu.',
     gRows('income', 'Renda', 'Mais uma renda', (f, s, r, i) => { const l = G.rows(guide, 'cash'); return [f('desc', 'De onde vem', 'placeholder="Salário"'), f('v', 'Valor', MONEY), f('day', 'Dia em que cai', DAY), l.length > 1 ? pick(`g-${r.id}-acc`, 'Cai em', options(l, r.acc), `data-g="income.${i}.acc"`) : '', s('pj', `É da PJ (separa ${String(guideDocs().base.settings?.taxPct ?? 0).replace('.', ',')}% de imposto)`)]; })],
-  () => ['Tem empréstimo ou financiamento?', 'FIES, carro, casa. Se não tem, siga em frente. Compras parceladas no cartão não entram aqui.',
-    gRows('loans', 'Empréstimo', 'Mais um empréstimo', (f) => [f('name', 'Nome', 'placeholder="FIES"'), f('parcel', 'Valor da parcela', MONEY), f('left', 'Parcelas que faltam', 'inputmode="numeric" placeholder="0"'), f('day', 'Dia do vencimento', DAY)])],
+  () => ['Tem empréstimo ou financiamento?', 'Faculdade, carro, casa. Se não tem, siga em frente. Compras parceladas no cartão não entram aqui.',
+    gRows('loans', 'Empréstimo', 'Mais um empréstimo', (f) => [f('name', 'Nome', 'placeholder="Faculdade"'), f('parcel', 'Valor da parcela', MONEY), f('left', 'Parcelas que faltam', 'inputmode="numeric" placeholder="0"'), f('day', 'Dia do vencimento', DAY)])],
   () => { const base = guideDocs().base, l = G.askable(base).map(([id, c]) => ({ ...c, id })), gs = [...new Set(l.map((c) => c.group))];
     const one = (path, id, label, p, ic) => `<div class="gpot">${ic}${gin(`${path}.v`, `g-${id}-v`, label, p?.v || '', MONEY)}<label><input type="checkbox" id="g-${id}-done" data-g="${path}.done" ${p?.done ? 'checked' : ''}>Já paguei</label></div>`;
     return ['Quanto você gasta por mês?', `Uma ideia já serve, e dá para mudar depois. Deixe em branco o que não usa. Marque "Já paguei" no que está resolvido em ${mLong(now()).split(' ')[0]}.`,
@@ -403,7 +403,7 @@ ${err}${del(old && ['arch', old.archived ? 'Reabrir' : 'Encerrar'])}${save$()}</
   },
   loan(id) {
     const l = S.loans[id] || {};
-    return `<form data-submit="loan">${head(id ? l.name : 'Novo empréstimo')}${box(field('lname', 'Nome', l.name, 'placeholder="FIES"'), cash$('lparcel', 'Valor da parcela', l.parcel), field('lleft', 'Parcelas que faltam', id ? E.loanStatus(S, l).left : '', 'inputmode="numeric" placeholder="0"'), field('lday', 'Dia do vencimento', l.day, 'inputmode="numeric" placeholder="1 a 31"'), field('lrate', 'Juros ao mês, em %', l.rate ? String(l.rate).replace('.', ',') : '', 'inputmode="decimal" placeholder="0"'))}
+    return `<form data-submit="loan">${head(id ? l.name : 'Novo empréstimo')}${box(field('lname', 'Nome', l.name, 'placeholder="Faculdade"'), cash$('lparcel', 'Valor da parcela', l.parcel), field('lleft', 'Parcelas que faltam', id ? E.loanStatus(S, l).left : '', 'inputmode="numeric" placeholder="0"'), field('lday', 'Dia do vencimento', l.day, 'inputmode="numeric" placeholder="1 a 31"'), field('lrate', 'Juros ao mês, em %', l.rate ? String(l.rate).replace('.', ',') : '', 'inputmode="decimal" placeholder="0"'))}
 ${note(`${id ? 'O app conta as parcelas pelo total gasto neste pote em cada mês. ' : 'Vou criar um pote com a parcela como meta mensal. '}O saldo é estimado pela tabela Price; o valor do contrato pode variar.`)}${err}${del(id && ['delloan', 'Remover'])}${save$()}</form>`;
   },
   check() {

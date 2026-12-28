@@ -56,7 +56,7 @@ public enum PotIcons {
     public static let byId: [String: String] = [
         "alu": "house", "con": "bolt", "cas": "box", "mer": "cart", "com": "fork",
         "tra": "car", "sau": "heart", "laz": "ticket", "rou": "shirt", "ass": "play",
-        "pre": "gift", "crm": "badge", "est": "book", "imp": "bank", "car": "car",
+        "pre": "gift", "anu": "badge", "est": "book", "imp": "bank", "car": "car",
         "irp": "doc", "via": "plane", "jur": "percent", "par": "split", "res": "shield",
     ]
 

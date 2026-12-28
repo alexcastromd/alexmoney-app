@@ -40,7 +40,7 @@ Cada cartão tem um pote de pagamento.
 - Estorno de compra parcelada: o que já caiu volta agora; as parcelas que ainda viriam são anuladas mês a mês. O crédito entra inteiro em uma fatura.
 - Dívida que já existia não tem dinheiro separado; é preciso distribuir para o cartão.
 
-## 5. Adaptações ao Brasil (não existem no YNAB)
+## 5. Adaptações ao Brasil
 
 - **Fatura:** compra antes do dia do fechamento entra na fatura que está fechando; no dia do fechamento ou depois, na seguinte. Dá para trocar a fatura em cada lançamento. Mudar o fechamento ou o vencimento vale da fatura aberta em diante; as compras de faturas fechadas ficam onde estavam.
 - **Parcelas:** 12x ocupa uma parcela por mês no orçamento e uma por fatura. Os centavos que sobram ficam na primeira.
@@ -107,25 +107,11 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 - Pagamento de fatura feito antes do começo do cartão entra como gasto, sem abater a dívida informada depois.
 - Para ver o mês inteiro: conta com a data e o saldo do dia 1, cartão sem valor inicial, e importar extrato e faturas.
 
-## 7. Diferenças em relação ao YNAB
+## 7. Crédito no cartão e ajustes
 
-- Cartão com crédito a favor (você pagou a mais): o YNAB soma esse crédito ao dinheiro livre e trata o cartão como conta comum até o crédito acabar. Aqui o crédito abate as próximas faturas e não vira dinheiro livre; a reserva que sobrar aparece como "separados a mais", e você decide quando tirar.
-- **Distribuir** segue a ordem de vencimento, com as faturas na mesma fila das outras contas. O YNAB deixa os cartões por último.
+- Cartão com crédito a favor (você pagou a mais): o crédito abate as próximas faturas e não vira dinheiro livre; a reserva que sobrar aparece como "separados a mais", e você decide quando tirar.
+- **Distribuir** segue a ordem de vencimento, com as faturas na mesma fila das outras contas.
 - Ajuste em cartão muda a dívida, sem mexer no dinheiro livre.
-
-## 8. Fontes
-
-Central de ajuda do YNAB, lida em dezembro de 2026:
-
-- [Underfunded Logic](https://support.ynab.com/en_us/underfunded-a-guide-BJwPhQO09)
-- [Target Types](https://support.ynab.com/en_us/getting-started-with-targets-ryAEP08xC)
-- [When the Month Rolls Over](https://support.ynab.com/en_us/when-the-month-rolls-over-a-guide-rkyyd6qC9)
-- [Credit Cards with a Positive Balance](https://support.ynab.com/en_us/credit-cards-with-a-positive-balance-an-overview-By_H6uzJo)
-- [Especificação da API](https://api.ynab.com/papi/open_api_spec.yaml), campos `goal_*`: valor do mês calculado sobre o que foi distribuído no período e os meses restantes, incluindo o atual
-
-O YNAB não publica a fórmula exata do valor mensal da meta com data. A divisão em partes iguais daqui segue a descrição desses campos.
-
-Lidas só em resumos de busca: [Credit Card Refunds and Returns](https://support.ynab.com/en_us/credit-card-refunds-and-returns-H1J7qDWkj) e [Handling Credit Cards](https://support.ynab.com/en_us/handling-credit-cards-overview-ry7cNub1s).
 
 ## Contas divididas com outra pessoa (só no iPhone)
 

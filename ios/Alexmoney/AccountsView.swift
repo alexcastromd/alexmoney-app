@@ -538,7 +538,7 @@ private struct LoanFields: View {
                 }
             }
             Section {
-                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: "FIES")
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $name, prompt: "Faculdade")
                 AmountField(title: "Valor da parcela", symbol: "banknote", value: $parcel)
                 IntField(title: "Parcelas que faltam", symbol: "square.stack", value: $left)
                 DayField(title: "Dia do vencimento", symbol: "calendar", value: $day)

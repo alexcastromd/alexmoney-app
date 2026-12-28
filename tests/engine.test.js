@@ -284,7 +284,7 @@ test('distribuir na ordem de vencimento', () => {
   const goal = (t, v, more) => ({ t, v, since: '2026-01', ...more });
   const rec = (cat, v, next) => ({ kind: 'expense', acc: 'cc', cat, v, freq: 'month', day: +next.slice(8), next });
   const s = mk([start(0), { kind: 'start', acc: 'nu', date: '2026-01-04', v: 40000 }], {}, {
-    mer: { name: 'Mercado', ord: 0, target: goal('month', 50000) }, alu: { name: 'Aluguel', ord: 1 }, fin: { name: 'FIES', ord: 2, target: goal('month', 20000) }, ipva: { name: 'IPVA', ord: 3, target: goal('by', 30000, { by: '2026-01' }) },
+    mer: { name: 'Mercado', ord: 0, target: goal('month', 50000) }, alu: { name: 'Aluguel', ord: 1 }, fin: { name: 'Faculdade', ord: 2, target: goal('month', 20000) }, ipva: { name: 'IPVA', ord: 3, target: goal('by', 30000, { by: '2026-01' }) },
   }, { recs: { r: rec('alu', 100000, '2026-01-20') }, loans: { l: { cat: 'fin', parcel: 20000, left: 10, day: 15, since: '2026-01-01' } } });
   const plan = (v) => { s.tx.t0000.v = v; return E.autoAssign(s, '2026-01', '2026-01-05'); };
   assert.deepEqual(plan(20000), { fin: 20000 });                                         // vence dia 15
