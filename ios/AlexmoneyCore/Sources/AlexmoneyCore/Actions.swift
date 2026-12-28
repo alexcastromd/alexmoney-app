@@ -178,4 +178,19 @@ extension Budget {
         for (i, c) in all.enumerated() { cats[c.id]?.ord = Double(i); cats[c.id]?.group = c.group }
         if !groups.contains(group) { groups.append(group) }
     }
+
+    /// Dá outro nome a um grupo. Se o nome já é de outro grupo, os dois viram um só.
+    public mutating func renameGroup(_ old: String, to new: String) {
+        let name = new.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty || name == old { return }
+        var order: [String] = []
+        for g in groupList.map({ $0 == old ? name : $0 }) where !order.contains(g) { order.append(g) }
+        for c in catList where c.group == old { cats[c.id]?.group = name }
+        groups = order
+    }
+
+    /// Põe os grupos na ordem pedida; os que ficaram de fora vão para o fim.
+    public mutating func reorderGroups(_ order: [String]) {
+        groups = order + groupList.filter { !order.contains($0) }
+    }
 }

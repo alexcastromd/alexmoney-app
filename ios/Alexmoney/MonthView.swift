@@ -47,6 +47,7 @@ struct MonthView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu("Mais ações", systemImage: "ellipsis") {
                 Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
+                Button("Organizar potes", systemImage: "arrow.up.arrow.down") { sheet = .organizePots }
             }
         }
     }
