@@ -16,6 +16,18 @@ npm run e2e     # fluxo no navegador (precisa do Playwright)
 npm run dev     # abre localmente, sem salvar dados
 ```
 
+## App para Mac (`mac/`)
+
+SwiftUI para macOS 13, sem Xcode: usa os cálculos de `ios/AlexmoneyCore`. Com as Command Line Tools instaladas:
+
+```
+bash mac/build.sh      # gera mac/build/Alexmoney.app
+```
+
+Os dados ficam em `~/Library/Application Support/Alexmoney`. Para trazer o orçamento do iPhone, exporte uma cópia lá e use "Importar cópia". A sincronização pelo Wi-Fi ainda não existe.
+
+No `AlexmoneyCore`, não use `if` ou `switch` como valor sem `return`: o Swift 5.8 não compila.
+
 ## App para iPhone (`ios/`)
 
 Versão nativa em SwiftUI, para iOS 27. Abra `ios/Alexmoney.xcodeproj` no Xcode 27.
