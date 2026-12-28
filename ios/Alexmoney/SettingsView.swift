@@ -63,9 +63,7 @@ struct SettingsView: View {
     }
 
     private var band: some View {
-        Band(level: 0.35) {
-            Text("Ajuste o app do seu jeito").font(.subheadline).frame(maxWidth: .infinity).padding(.top, 6).padding(.bottom, 14)
-        }
+        Band { Color.clear.frame(height: 0) }          // só a curva da faixa: sem água, porque aqui não há dinheiro
     }
 
     private func header(_ title: String) -> some View { GroupTitle(title: title).padding(.horizontal, side).padding(.top, 22).padding(.bottom, 10) }

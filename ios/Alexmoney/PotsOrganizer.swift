@@ -17,7 +17,6 @@ struct PotsOrganizer: View {
     var body: some View {
         let groups = potGroups, hidden = model.budget.catList.filter(\.hidden)
         List {
-            jars
             Section {
                 ForEach(groups, id: \.name) { g in
                     Button { name = g.name; renaming = g.name } label: {
@@ -78,15 +77,6 @@ struct PotsOrganizer: View {
             Button("Cancelar", role: .cancel) {}
         } message: { _ in Text("Se usar o nome de outro grupo, os dois se juntam.") }
         .sheets($sheet)
-    }
-
-    private var jars: some View {
-        Panel(level: 0.3) {
-            HStack(alignment: .bottom, spacing: 14) {
-                ForEach(model.pots.prefix(5)) { p in Jar(level: potLevel(p, model.envelope(p.id)), color: model.color(p.id), symbol: model.symbol(p.id), width: 36) }
-            }
-        }
-        .accessibilityHidden(true)
     }
 
     private var handle: some View { Image(systemName: "line.3.horizontal").foregroundStyle(Color.soft).accessibilityHidden(true) }
