@@ -61,6 +61,11 @@ enum CardColor {
         let n = Importer.plain(name), hit = known.first { $0.0.contains(where: n.contains) }
         return (Color(hex: hit?.1 ?? 0x0B7A76), Color(hex: hit?.2 ?? 0x07575A))
     }
+    /// Cor para desenhar direto sobre o fundo da tela: os bancos quase pretos sumiriam no modo escuro.
+    static func ink(_ name: String) -> Color {
+        let n = Importer.plain(name)
+        return ["c6", "black", "xp"].contains(where: n.contains) ? .primary : of(name).0
+    }
 }
 
 extension AppModel {

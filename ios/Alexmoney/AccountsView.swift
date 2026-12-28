@@ -3,7 +3,6 @@ import SwiftUI
 
 struct AccountsView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var size
     @State private var sheet: Sheet?
 
     var body: some View {
@@ -34,7 +33,7 @@ struct AccountsView: View {
 
     private var band: some View {
         let w = model.wealth
-        return Band(level: waterLevel(max(0, w.cash), of: max(0, w.cash) + max(0, w.bills))) {
+        return Band {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) { Text("Saldo depois das faturas").font(.subheadline); Money(value: w.net) }.accessibilityElement(children: .combine)
                 HStack(spacing: 16) { stat("Em contas", w.cash); stat("Faturas atuais", w.bills) }
@@ -69,30 +68,27 @@ struct AccountsView: View {
         .buttonStyle(.plain)
     }
 
-    /// Cada conta é um cartãozinho; o último quadrado adiciona conta ou cartão.
+    /// As contas são linhas de uma lista só; o formato de cartão fica para o cartão de crédito.
     @ViewBuilder private var cash: some View {
         header("Contas", model.cashAccounts.count > 1 ? money : nil)
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: size.isAccessibilitySize ? 1 : 2), spacing: 12) {
+        Fields {
             ForEach(model.cashAccounts) { a in
                 let v = Engine.accountBalance(model.budget, a.id), wait = v - Engine.clearedBalance(model.budget, a.id)
                 let over = v < 0 && a.name != BankPicker.wallet
-                NavigationLink(value: a.id) { AccountTile(name: a.label, value: v, note: over ? "No cheque especial" : wait != 0 ? "\(num(wait)) a conferir" : "", alert: over) }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        if over { Button("Lançar juros", systemImage: "percent") { sheet = .interest(a.id) } }
-                        Button("Conferir com o banco", systemImage: "checkmark.circle") { sheet = .reconcile(a.id) }
-                        Button("Editar conta", systemImage: "pencil") { sheet = .account(a.id) }
-                    }
+                let checked = a.checked.map { "Conferida em \(dayShort($0))" } ?? "Ainda não conferida"
+                NavigationLink(value: a.id) {
+                    AccountRow(name: a.label, value: v, note: over ? "No cheque especial" : wait != 0 ? "\(num(wait)) a conferir" : checked, alert: over)
+                        .cardRow(minHeight: 68)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    if over { Button("Lançar juros", systemImage: "percent") { sheet = .interest(a.id) } }
+                    Button("Conferir com o banco", systemImage: "checkmark.circle") { sheet = .reconcile(a.id) }
+                    Button("Editar conta", systemImage: "pencil") { sheet = .account(a.id) }
+                }
             }
-            Button { sheet = .newAccount(.cash) } label: {
-                VStack(spacing: 6) { Image(systemName: "plus").font(.title3.weight(.semibold)).accessibilityHidden(true); Text("Conta ou cartão").font(.subheadline.weight(.semibold)).multilineTextAlignment(.center) }
-                    .foregroundStyle(Color.brand).padding(12).frame(maxWidth: .infinity, minHeight: 116)
-                    .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Color.soft.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
-                    .contentShape(.rect(cornerRadius: 20))
-            }
-            .buttonStyle(.plain).accessibilityLabel("Adicionar conta ou cartão")
+            action("Conta ou cartão", "plus") { sheet = .newAccount(.cash) }
         }
-        .padding(.horizontal, side)
     }
 
     @ViewBuilder private var cards: some View {
