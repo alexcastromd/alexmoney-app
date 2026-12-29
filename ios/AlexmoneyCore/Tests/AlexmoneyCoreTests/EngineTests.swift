@@ -834,3 +834,114 @@ func overdueCardShowsOverdueDate() throws {
     #expect(sPaid.displayDue == sPaid.next.due)
 }
 
+@Test("estorno em cartão já pago não negativa a reserva nem cria dinheiro fantasma")
+func refundOnPaidCardDoesNotGoNegative() {
+    // Mês 1: 1.000 em conta, 300 para Mercado, compra de 300 no cartão e pagamento integral da fatura.
+    // Mês 2: estorno de 300 no cartão já pago.
+    // Mês 3: o livre permanece em 700, sem estouro de caixa nem dinheiro fantasma.
+    let b = mk([
+        start(100_000, "cc", "2026-01-01"),
+        buy("nu", "mer", 30_000, "2026-01-02"),
+        pay("nu", 30_000, "2026-01-10"),
+        buy("nu", "mer", 30_000, "2026-02-05", kind: .refund),
+    ], ["2026-01": ["mer": 30_000]])
+    let calc = Engine.compute(b, until: "2026-03")
+    let feb = calc.months["2026-02"]!
+    let mar = calc.months["2026-03"]!
+    #expect(feb.cats["mer"]?.avail == 0)
+    #expect(feb.cats["card:nu"]?.avail == 0)
+    #expect(feb.cats["card:nu"]?.overCash == 0)
+    #expect(Engine.coverCashOverspend(b, calc, "2026-02").isEmpty)
+    #expect(mar.rta == 70_000)
+    #expect(Engine.invoices(b, "nu", today: "2026-02-15").credit == 30_000)
+    // Invariante contábil fecha em todos os meses.
+    for m in calc.months.values {
+        #expect(m.rta + m.cats.values.map(\.avail).reduce(0, +) + m.overCard == m.cash)
+    }
+}
+
+@Test("estorno maior que a reserva libera só o que há reservado e mantém o resto como crédito na fatura")
+func refundPartialReserveRelease() {
+    // Mês 1: reserva de 100 no cartão (compra de 100 sem pagamento).
+    // Mês 2: estorno de 300 no cartão -> libera 100 para o pote, zera a reserva e mantém 200 de crédito na fatura.
+    let b = mk([
+        start(100_000, "cc", "2026-01-01"),
+        buy("nu", "mer", 10_000, "2026-01-02"),
+        buy("nu", "mer", 30_000, "2026-02-05", kind: .refund),
+    ], ["2026-01": ["mer": 10_000]])
+    let calc = Engine.compute(b, until: "2026-03")
+    let feb = calc.months["2026-02"]!
+    #expect(feb.cats["mer"]?.avail == 10_000)
+    #expect(feb.cats["card:nu"]?.avail == 0)
+    #expect(feb.cats["card:nu"]?.overCash == 0)
+    #expect(Engine.coverCashOverspend(b, calc, "2026-02").isEmpty)
+    #expect(Engine.invoices(b, "nu", today: "2026-02-15").credit == 20_000)
+    #expect(calc.months["2026-03"]?.rta == 90_000)
+    for m in calc.months.values {
+        #expect(m.rta + m.cats.values.map(\.avail).reduce(0, +) + m.overCard == m.cash)
+    }
+}
+
+@Test("estornos em vários potes no mesmo cartão são distribuídos de forma determinística até o limite da reserva")
+func multiPotRefundsCappedDeterministically() {
+    // Reserva de 150 no cartão; dois potes ("laz" e "mer") recebem estorno de 100 cada no mês 2.
+    // Ordem determinística por id ("laz" < "mer"): "laz" recebe 100, "mer" recebe 50, reserva fica em 0.
+    let b = mk([
+        start(100_000, "cc", "2026-01-01"),
+        buy("nu", "mer", 15_000, "2026-01-02"),
+        buy("nu", "mer", 10_000, "2026-02-05", kind: .refund),
+        buy("nu", "laz", 10_000, "2026-02-06", kind: .refund),
+    ], ["2026-01": ["mer": 15_000]])
+    let calc = Engine.compute(b, until: "2026-03")
+    let feb = calc.months["2026-02"]!
+    #expect(feb.cats["laz"]?.avail == 10_000)
+    #expect(feb.cats["mer"]?.avail == 5_000)
+    #expect(feb.cats["card:nu"]?.avail == 0)
+    #expect(feb.cats["card:nu"]?.overCash == 0)
+    #expect(Engine.coverCashOverspend(b, calc, "2026-02").isEmpty)
+    for m in calc.months.values {
+        #expect(m.rta + m.cats.values.map(\.avail).reduce(0, +) + m.overCard == m.cash)
+    }
+}
+
+@Test("estorno de conta dividida no cartão respeita o piso da reserva")
+func sharedExpenseCardRefundRespectsReserveFloor() {
+    // Compra dividida de 200 (100 meu em "mer", 100 de Ana) no cartão, paga integralmente no mês 1.
+    // Estorno total no mês 2 não pode negativar a reserva nem inflar o livre.
+    let paid = mk([
+        start(100_000, "cc", "2026-01-01"),
+        Tx(kind: .expense, acc: "nu", cat: "mer", v: 20_000, date: "2026-01-02", share: 10_000, who: "Ana"),
+        pay("nu", 20_000, "2026-01-10"),
+        Tx(kind: .refund, acc: "nu", cat: "mer", v: 20_000, date: "2026-02-05", share: 10_000, who: "Ana"),
+    ], ["2026-01": ["mer": 10_000]])
+    let calcPaid = Engine.compute(paid, until: "2026-03")
+    let febPaid = calcPaid.months["2026-02"]!
+    #expect(febPaid.cats["mer"]?.avail == 0)
+    #expect(febPaid.cats["card:nu"]?.avail == 0)
+    #expect(febPaid.cats["card:nu"]?.overCash == 0)
+    #expect(febPaid.rta == 80_000)
+    #expect(calcPaid.months["2026-03"]?.rta == 80_000)
+    #expect(Engine.coverCashOverspend(paid, calcPaid, "2026-02").isEmpty)
+    for m in calcPaid.months.values {
+        #expect(m.rta + m.cats.values.map(\.avail).reduce(0, +) + m.overCard == m.cash)
+    }
+
+    // Com reserva parcial (pagou apenas 50 dos 200 -> sobraram 150 de reserva): libera 100 para "mer" e 50 para o livre.
+    let partial = mk([
+        start(100_000, "cc", "2026-01-01"),
+        Tx(kind: .expense, acc: "nu", cat: "mer", v: 20_000, date: "2026-01-02", share: 10_000, who: "Ana"),
+        pay("nu", 5_000, "2026-01-10"),
+        Tx(kind: .refund, acc: "nu", cat: "mer", v: 20_000, date: "2026-02-05", share: 10_000, who: "Ana"),
+    ], ["2026-01": ["mer": 10_000]])
+    let calcPartial = Engine.compute(partial, until: "2026-03")
+    let febPartial = calcPartial.months["2026-02"]!
+    #expect(febPartial.cats["mer"]?.avail == 10_000)
+    #expect(febPartial.cats["card:nu"]?.avail == 0)
+    #expect(febPartial.cats["card:nu"]?.overCash == 0)
+    #expect(febPartial.rta == 85_000)
+    for m in calcPartial.months.values {
+        #expect(m.rta + m.cats.values.map(\.avail).reduce(0, +) + m.overCard == m.cash)
+    }
+}
+
+
