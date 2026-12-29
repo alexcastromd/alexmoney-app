@@ -21,6 +21,10 @@ final class AppModel: SyncHost {
     private(set) var coming: [String: Int] = [:]
     /// O que vence e o que entra no próximo mês, e qual dinheiro paga cada conta.
     private(set) var outlook = Outlook(until: "")
+    /// O próximo dinheiro agendado e o que a pessoa planejou para ele.
+    private(set) var incomeAhead: IncomeAhead?
+    private(set) var planStatus: PlanStatus?
+    @ObservationIgnored private var planned: (budget: Budget, today: String)?
     private(set) var history: [HistoryEvent] = []
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
@@ -165,7 +169,13 @@ final class AppModel: SyncHost {
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
         refinancings = Engine.refinancings(budget, cards: cards)
         coming = Engine.upcoming(budget, month, today: today)
-        outlook = Engine.outlook(budget, calc, today: today)
+        // Refazer o plano custa mais que o resto: trocar de mês na tela não muda nada nele.
+        if planned?.budget != budget || planned?.today != today {
+            incomeAhead = Engine.incomeAhead(budget, today: today)
+            planStatus = Engine.planStatus(budget, calc, today: today)
+            planned = (budget, today)
+        }
+        outlook = Engine.outlook(budget, calc, today: today, plan: planStatus)
         rescheduleNotices()
     }
 

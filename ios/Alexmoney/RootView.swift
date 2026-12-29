@@ -341,7 +341,7 @@ extension TabRole {
 
 // ---------- janelas do app ----------
 enum Sheet: Identifiable, Hashable {
-    case say, distribute, fix, importFile, taxes, organizePots
+    case say, distribute, fix, planIncome, importFile, taxes, organizePots
     case importInto(String), transfer(String)
     case cover(String)
     case tx(String), recurring(String), reschedule(String), refund(String)
@@ -361,6 +361,7 @@ struct SheetContent: View {
         case .say: TxForm(mode: .new)
         case .distribute: DistributeSheet()
         case .fix: DistributeSheet(fixing: true)
+        case .planIncome: IncomePlanSheet()
         case .cover(let k): CoverSheet(key: k)
         case .importFile: ImportSheet()
         case .importInto(let id): ImportSheet(account: id)

@@ -124,7 +124,7 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 ## Início e Plano (só no iPhone)
 
 - **Faltam** (no Plano, só ao distribuir): soma do que os potes pedem no mês (metas, agendados e o que está no vermelho) mais, no mês atual, o que falta separar para as faturas. Meses passados não mostram.
-- **Potes negativos (separação conta vs. cartão):** no Plano, o gasto no cartão acima do pote aparece em cor neutra (**"R$ X no cartão, já está na fatura"**) e o gasto que saiu da conta aparece em alerta (**"Faltam R$ X"**). No caso misto, os dois avisos aparecem juntos.
+- **Potes negativos (separação conta vs. cartão):** no Plano, o pote que só passou no cartão fica em **"Sem dinheiro no pote"**, no fim, com o valor que vai para a fatura e sem sinal de menos (**"Gastou X de Y, no cartão"**, em que Y é a meta mensal). O gasto que saiu da conta aparece em alerta (**"Faltam R$ X"**), no grupo do pote. No caso misto, os dois avisos aparecem juntos.
 - **Para distribuir maior que o saldo das contas:** explica **"Parte desse dinheiro já foi gasta. Cubra os potes negativos primeiro"** e oferece um botão para cobrir apenas os gastos que saíram da conta (`overCash`), sem cobrir `overCard`.
 - **Nas contas hoje** (no Início): saldo das contas, sem os cartões.
 - **Para distribuir negativo:** se algum pote tem dinheiro, o Plano oferece corrigir; se nenhum tem, são as contas que estão no vermelho e o app só explica.
@@ -133,6 +133,12 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
   - No mesmo dia, o dinheiro entra antes de a conta sair. O que ficou sem dinheiro é completado pela próxima entrada, antes das contas seguintes; se isso só acontece depois do vencimento, a linha diz **"completa em"**.
   - Renda à espera de confirmação ("Já recebeu?") não conta. É só previsão: nada é distribuído antes de entrar.
   - Parcela de empréstimo vencida no mês e não paga continua na lista. Compra agendada no cartão só conta depois de lançada.
+  - Com um plano salvo, a previsão segue o plano: o que foi destinado aos potes não paga contas.
+- **Planejar o próximo dinheiro** (no Início, com renda agendada nos próximos 31 dias): abre o "Distribuir" antes de o dinheiro cair e guarda o destino (`settings.plan`; vai na cópia, e a web não usa).
+  - Vale para o mês em que o primeiro dinheiro cai e soma tudo o que está agendado para entrar nele. A sugestão usa o orçamento como estará nesse dia, com as contas até lá lançadas; assim, o gasto no cartão do mês que terminou vai para a fatura e não volta para o pote.
+  - Salvar não muda saldo, livre nem potes. Quando o dinheiro entra, o Início pede para distribuir, e só o toque distribui.
+  - Se vier menos, o corte segue a ordem do Distribuir, do fim para o começo. Se vier mais, a diferença fica livre. O que não coube espera outra renda do mesmo mês; sem ela, o plano acaba. Plano de mês que passou não vale.
+  - Renda de outra pessoa (`who`) não entra.
 - **Com qual dinheiro e De onde vem** (na fatura atual): quanto já tem dinheiro, quanto depende do que vai entrar e quanto falta; e quanto é fatura anterior em aberto, parcela de antes, compra nova, crédito e pagamento. As partes somam o valor a pagar (`Engine.makeup`).
 - **Empréstimos — botão "Paguei":** em Contas, na edição do empréstimo e em "A seguir", registra o pagamento da parcela como gasto no pote do empréstimo (somente a partir de conta bancária) e desconta exatamente 1 parcela sem contar duas vezes (o motor já calcula pelo gasto no pote). Bloqueia pagamento repetido no mesmo mês e avança eventual agendado recorrente daquele pote no mês.
 - **Agendados** (em Movimentos): aparecem no mês em que caem, do atual em diante. Os que perguntam antes (`ask`) ficam visíveis no mês atual com **Sim**, **Ainda não** (quando ainda não foram adiados no dia) e **Mudar data**, inclusive após o vencimento.

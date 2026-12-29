@@ -802,12 +802,14 @@ public enum Engine {
 
     /// Distribui o dinheiro livre por prioridade. Devolve o que somar em cada pote, sem mudar o orçamento.
     /// Com dinheiro curto, o que está no fim da fila fica sem: veja `leftOut`.
-    public static func autoAssign(_ b: Budget, _ m: String, today: String, until: String? = nil) -> [Allocation] {
+    /// Com `within`, nenhum pote passa do valor planejado: com menos dinheiro, o corte segue a mesma ordem de prioridade.
+    public static func autoAssign(_ b: Budget, _ m: String, today: String, until: String? = nil, within: [String: Int]? = nil) -> [Allocation] {
         let until = until ?? Dates.add(m, 12), now = Dates.month(today), soon = upcoming(b, m, today: today)
-        var s = b, plan: [Allocation] = [], calc = compute(s, until: until)
+        var s = b, plan: [Allocation] = [], calc = compute(s, until: until), room = within
         func give(_ key: String, _ want: Int) {
-            let v = min(want, free(calc, m))
+            let v = min(want, free(calc, m), room.map { $0[key] ?? 0 } ?? .max)
             if v <= 0 { return }
+            if let left = room?[key] { room?[key] = left - v }
             s.assign(m, key, (s.assigned[m]?[key] ?? 0) + v)
             if let i = plan.firstIndex(where: { $0.key == key }) { plan[i].value += v } else { plan.append(Allocation(key, v)) }
             calc = compute(s, until: until)
@@ -849,6 +851,9 @@ public enum Engine {
         for c in cats { if let due = need(c).due, due > m { later.append((due, c.id, { need(c).need })) } }
         pay(later)
         for c in cats { give(c.id, need(c, soon[c.id] ?? 0).need) }
+        if room != nil {                                                                        // o que a pessoa planejou além do que o app pediria
+            for key in cats.map(\.id) + cards.map({ cardKey($0.id) }) { give(key, room?[key] ?? 0) }
+        }
         return plan
     }
 

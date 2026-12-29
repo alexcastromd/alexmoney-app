@@ -46,6 +46,7 @@ struct HomeView: View {
     @ViewBuilder private var content: some View {
         band
         turnover
+        income
         needs
         upcoming
         receivables
@@ -96,13 +97,39 @@ struct HomeView: View {
         }
     }
 
+    // ---------- próximo dinheiro ----------
+    /// Antes de cair, dá para planejar; depois que cai, o plano espera um toque para virar distribuição.
+    @ViewBuilder private var income: some View {
+        if let s = model.planStatus, s.ready {
+            incomeCard("O dinheiro do seu plano entrou", "\(reais(s.total)) para distribuir", "Distribuir", strong: true)
+        } else if let a = model.incomeAhead {
+            let planned = model.planStatus != nil
+            incomeCard("\(reais(a.value)) previstos", "\(incomeDays(a))\(planned ? " · planejado" : "")", planned ? "Ver plano" : "Planejar", strong: false)
+        }
+    }
+    private func incomeDays(_ a: IncomeAhead) -> String {
+        guard a.inflows.count > 1 else { return "\(a.inflows[0].name), \(dayShort(a.day))" }
+        return "\(a.inflows.count) entradas em \(monthName(a.month)), a partir de \(dayShort(a.day))"
+    }
+    private func incomeCard(_ title: String, _ detail: String, _ button: String, strong: Bool) -> some View {
+        Card {
+            HStack(spacing: 8) {
+                Row(title: title, detail: detail) { Seal(symbol: "calendar.badge.clock", color: .potGreen) }
+                if strong { Button(button) { sheet = .planIncome }.buttonStyle(.borderedProminent) }
+                else { Button(button) { sheet = .planIncome }.buttonStyle(.bordered) }
+            }
+            .cardRow()
+        }
+        .padding(.top, 12)
+    }
+
     // ---------- precisa de você ----------
     private struct Warning: Identifiable { var id: String; var title: String; var detail: String; var button: String; var symbol: String; var color: Color; var alertDetail = false; var run: () -> Void }
 
     private var alerts: [Warning] {
         var out: [Warning] = []
         let free = model.free
-        if free > 0 {
+        if free > 0 && model.planStatus?.ready != true {
             out.append(.init(id: "livre", title: "\(reais(free)) sem pote", detail: "Dinheiro esperando destino", button: "Distribuir",
                              symbol: "drop.fill", color: .potBlue) { model.planFilter = .all; model.planEditing = true; model.section = .month })
         } else if free < 0 && model.canFix {
@@ -247,8 +274,13 @@ struct HomeView: View {
     }
     /// Uma frase com o resultado do período. Com as dívidas ocultas, não mostra o valor.
     private var forecast: String {
-        let o = model.outlook, day = dayShort(o.until)
-        if o.missing == 0 { return "Até \(day), dá para pagar tudo" + (o.bills.contains(where: \.isLate) ? ", mas não tudo no dia do vencimento." : ".") }
+        let o = model.outlook, day = dayShort(o.until), planned = model.planStatus != nil
+        if o.missing == 0 {
+            let text = (planned ? "Com o seu plano, as contas cabem até \(day)" : "As contas cabem até \(day)") + (o.bills.contains(where: \.isLate) ? ", mas não todas no dia do vencimento." : ".")
+            if planned { return text }
+            return text + (o.left > 0 ? " Sobram \(reais(o.left)) para mercado e os outros gastos." : " Não sobra nada para os outros gastos.")
+        }
+        if planned && !model.hideDebts { return "Com o seu plano, faltam \(reais(o.missing)) para as contas até \(day)." }
         let secret = model.hideDebts && o.bills.contains { if case .loan = $0.source { return true } else { return false } }
         return (secret ? "Até \(day), falta dinheiro para pagar tudo." : "Até \(day), faltam \(reais(o.missing)) para pagar tudo.") + (o.inflows.isEmpty ? " Nenhuma renda agendada até lá." : "")
     }
@@ -285,7 +317,7 @@ struct HomeView: View {
                         .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Color.brand).cardRow()
                 }
             }
-            Text("Conta o dinheiro separado para cada uma, o que está livre e o que está agendado para entrar.")
+            Text(model.planStatus == nil ? "Conta o dinheiro separado para cada uma, o que está livre e o que está agendado para entrar." : "Segue o seu plano: o que você destinou aos potes não paga contas.")
                 .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
         }
     }
@@ -325,7 +357,8 @@ struct HomeView: View {
                         VStack(spacing: 4) {
                             Jar(level: potLevel(p, env), color: model.color(p.id), symbol: model.symbol(p.id), width: 40)
                             Text(p.name).font(.footnote.weight(.medium))
-                            Available(value: env.avail, alert: env.overCash > 0)
+                            if env.overCard > 0 && env.overCash == 0 { Text("\(num(env.overCard)) na fatura").font(.subheadline).monospacedDigit().foregroundStyle(Color.soft) }
+                            else { Available(value: env.avail, alert: env.overCash > 0) }
                         }
                         .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6).padding(.vertical, 12).frame(maxWidth: .infinity)
                         .background(Color.card, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))

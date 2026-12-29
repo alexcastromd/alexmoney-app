@@ -28,6 +28,8 @@ public struct Bill: Equatable, Identifiable, Sendable {
 /// Dinheiro agendado para entrar.
 public struct Inflow: Equatable, Identifiable, Sendable {
     public var id: String, date: String, name: String, value: Int, rec: String
+    /// Dia em que o agendado é lançado; `date` é o dia útil.
+    public var posted = ""
 }
 
 public struct Outlook: Equatable, Sendable {
@@ -61,21 +63,11 @@ extension Engine {
 
     /// Cada conta usa primeiro o dinheiro do próprio pote, depois o livre e, por fim, o que entrar, em ordem de data.
     /// O mesmo dinheiro nunca paga duas contas, e o que está em outros potes não é usado.
-    public static func outlook(_ b: Budget, _ calc: Calc, today: String, days: Int = outlookDays) -> Outlook {
+    /// Com `plan`, a previsão segue o que a pessoa planejou para o dinheiro que vai entrar: o que foi para os potes não paga contas.
+    public static func outlook(_ b: Budget, _ calc: Calc, today: String, days: Int = outlookDays, plan: PlanStatus? = nil) -> Outlook {
         let last = Dates.add(days: days, to: today), month = Dates.month(today)
-        var bills = self.bills(b, today: today, days: days), inflows: [Inflow] = []
-        for r in b.recList where r.tx.kind == .income && !b.isCard(r.tx.acc) {
-            var date: String? = r.next, k = 0
-            while let d = date, d <= last, k < 60 {
-                let day = Dates.businessDay(d), tax = r.tx.taxCat == nil ? 0 : r.tx.tax
-                // Renda que passou da data ou já foi lançada, ou ainda espera confirmação; nada disso é previsão.
-                if d > today && day <= last {
-                    inflows.append(Inflow(id: "entra-\(r.id)-\(d)", date: day, name: r.tx.desc.isEmpty ? "Dinheiro a entrar" : r.tx.desc, value: r.tx.v - tax, rec: r.id))
-                }
-                date = r.following(d); k += 1
-            }
-        }
-        inflows.sort { ($0.date, $0.id) < ($1.date, $1.id) }
+        var bills = self.bills(b, today: today, days: days)
+        let inflows = self.inflows(b, today: today, days: days)
 
         // O estouro em dinheiro deste mês sai do livre no mês que vem.
         var cash = free(calc, month) - (calc.months[month]?.overCash ?? 0), coming = 0
@@ -93,19 +85,37 @@ extension Engine {
         var held: [String: Int] = [:]
         for a in advances(b) { held[person(a.who), default: 0] += a.value }
 
+        // Dinheiro reservado pelo plano: o que já existe sai do livre, e o resto sai do que entrar no mês dele.
+        var planned = Dictionary((plan?.items ?? []).map { ($0.key, $0.value) }, uniquingKeysWith: +)
+        func isPlanned(_ x: Inflow) -> Bool { Dates.month(x.posted) == plan?.month && b.recs[x.rec].map { !isTheirs($0.tx) } == true }
+        let total = plan?.total ?? 0
+        var owed = min(total, inflows.filter(isPlanned).reduce(0) { $0 + $1.value })
+        var saved = min(total - owed, max(0, cash)), arrived = 0
+        cash -= saved
+        /// Usa na conta o que o plano reservou para ela.
+        func follow(_ i: Int) {
+            guard let k = key(bills[i]), let want = planned[k], want > 0 else { return }
+            let now = min(saved, want, bills[i].missing)
+            saved -= now; bills[i].ready += now
+            let later = min(arrived, want - now, bills[i].missing)
+            arrived -= later; bills[i].expected += later
+            planned[k] = want - now - later
+        }
+
         var open: [Int] = [], i = 0, j = 0
         while i < bills.count || j < inflows.count {
             // No mesmo dia, o dinheiro entra antes de a conta sair.
             if j < inflows.count && (i == bills.count || inflows[j].date <= bills[i].date) {
                 let hole = min(max(0, -cash), inflows[j].value)      // o que já está no vermelho é coberto antes
-                cash += hole; coming += inflows[j].value - hole
-                while let x = open.first, coming > 0 {      // o que ficou para trás vem primeiro
+                let hold = isPlanned(inflows[j]) ? min(owed, inflows[j].value - hole) : 0
+                cash += hole; owed -= hold; arrived += hold; coming += inflows[j].value - hole - hold
+                for x in open {                             // o que ficou para trás vem primeiro
+                    follow(x)
                     let v = min(coming, bills[x].missing)
                     bills[x].expected += v; coming -= v
-                    if bills[x].missing > 0 { break }
-                    bills[x].completeOn = inflows[j].date
-                    open.removeFirst()
+                    if bills[x].missing == 0 { bills[x].completeOn = inflows[j].date }
                 }
+                open.removeAll { bills[$0].missing == 0 }
                 j += 1
             } else {
                 if case .scheduled(let id) = bills[i].source, let t = b.recs[id]?.tx, t.share > 0, let h = held[person(t.who)] {
@@ -116,11 +126,12 @@ extension Engine {
                     let v = min(own[k] ?? 0, bills[i].missing)
                     bills[i].ready += v; own[k, default: 0] -= v
                 }
+                follow(i)
                 let have = min(max(0, cash), bills[i].missing)
                 cash -= have; bills[i].ready += have
                 let v = min(coming, bills[i].missing)
                 coming -= v; bills[i].expected += v
-                if bills[i].missing > 0 { open.append(i) } else if v > 0 { bills[i].completeOn = inflows[j - 1].date }
+                if bills[i].missing > 0 { open.append(i) } else if bills[i].expected > 0 { bills[i].completeOn = inflows[j - 1].date }
                 i += 1
             }
         }

@@ -164,7 +164,9 @@ public struct Recurring: Equatable, Identifiable, Sendable {
 public struct Settings: Equatable, Sendable {
     public var taxCat: String?
     public var taxPct = 0.0
-    public init(taxCat: String? = nil, taxPct: Double = 0) { self.taxCat = taxCat; self.taxPct = taxPct }
+    /// Para onde vai o próximo dinheiro. Só no iPhone.
+    public var plan: IncomePlan?
+    public init(taxCat: String? = nil, taxPct: Double = 0, plan: IncomePlan? = nil) { self.taxCat = taxCat; self.taxPct = taxPct; self.plan = plan }
 }
 
 public struct Budget: Equatable, Sendable {
