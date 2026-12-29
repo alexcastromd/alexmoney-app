@@ -102,6 +102,12 @@ private struct TxEditor: View {
     @State private var cardBefore: String?            // cartão a devolver quando volta de Renda para Gasto
     @State private var choosing: Choice?
     @State private var nested: Sheet?
+    @State private var merchantIndex: [RecentMerchant] = []
+    @State private var pastMatches: [Tx] = []
+    @State private var parcelLabels: [String]
+    @State private var parcelLabelsAmount: Int?
+    @State private var initialLines: [Line] = []
+    @State private var cachedImpact = ImpactResult()
     @FocusState private var typing: Bool
     @FocusState private var naming: Bool
 
@@ -117,9 +123,32 @@ private struct TxEditor: View {
         self.pj = initial.tax > 0
         self.negative = initial.v < 0
         self.pickedPot = initial.cat != nil
+        let initialAmount = abs(initial.v)
+        self.parcelLabels = initial.isPurchase ? FormHelpers.parcelLabels(amount: initialAmount, format: num) : []
+        self.parcelLabelsAmount = initial.isPurchase ? initialAmount : nil
     }
 
     private enum Choice: Hashable { case pot, account, from, to }
+
+    private struct ImpactResult: Equatable {
+        var note = ""
+        var level: Double?
+        var over = false
+    }
+
+    private struct ImpactInput: Equatable {
+        var kind: TxKind
+        var acc: String
+        var to: String?
+        var cat: String?
+        var amount: Int
+        var date: String
+        var n: Int
+        var first: Int
+        var inv: String?
+        var isSplit: Bool
+        var today: String
+    }
 
     private var fixed: Bool { initial.kind == .start || initial.kind == .adjust }
     /// Lançamento comum, ou agendado para entrar uma única vez.
@@ -127,6 +156,10 @@ private struct TxEditor: View {
     /// Data que ainda não chegou: o lançamento fica agendado e entra no dia.
     private var later: Bool { !fixed && t.date > model.today }
     private var card: Account? { model.budget.accounts[t.acc].flatMap { $0.isCard ? $0 : nil } }
+    private var showsParcels: Bool { card != nil && t.isPurchase && once }
+    private var impactInput: ImpactInput {
+        ImpactInput(kind: t.kind, acc: t.acc, to: t.to, cat: t.cat, amount: amount, date: t.date, n: t.n, first: t.first, inv: t.inv, isSplit: t.isSplit, today: model.today)
+    }
     private var accounts: [Account] { model.budget.accountList.filter { !$0.archived || $0.id == initial.acc || $0.id == initial.to } }
     private var cash: [Account] { accounts.filter { !$0.isCard } }
     private var move: Move {
@@ -204,23 +237,47 @@ private struct TxEditor: View {
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(dirty)
         .sensoryFeedback(.error, trigger: error) { $1 != nil }
-        .onAppear { if smart { typing = true } }
+        .onAppear {
+            if smart { typing = true }
+            rebuildMerchantIndex()
+            rebuildParcelLabels()
+            rebuildInitialLines()
+            rebuildImpact()
+        }
         .onChange(of: result) { error = nil }
-        .onChange(of: amount) { if pj { suggestTax() } }
+        .onChange(of: amount) {
+            if pj { suggestTax() }
+            rebuildParcelLabels()
+        }
+        .onChange(of: showsParcels) { rebuildParcelLabels() }
         .onChange(of: result.n) { _, n in if n > 1 { freq = once ? rec?.freq : nil } }
         .onChange(of: pj) { _, on in if on { suggestTax() } }
         .onChange(of: t.acc) { if !fixed { t.inv = nil } }
         .onChange(of: t.date) { if !fixed { t.inv = nil } }
         .onChange(of: t.to) { old, _ in fillPayment(before: old) }
         .onChange(of: text) { understand() }
+        .onChange(of: t.desc) { updatePastMatches() }
         .onChange(of: naming) { _, on in if !on { tidy() } }
+        .onChange(of: impactInput) { rebuildImpact() }
+        .onChange(of: model.budget.tx) {
+            rebuildMerchantIndex()
+            rebuildImpact()
+        }
+        .onChange(of: model.budget.accounts) {
+            rebuildInitialLines()
+            rebuildParcelLabels()
+            rebuildImpact()
+        }
+        .onChange(of: model.budget.cats) { rebuildImpact() }
+        .onChange(of: model.budget.assigned) { rebuildImpact() }
+        .onChange(of: model.month) { rebuildImpact() }
     }
 
     private var dirty: Bool { result != initial || freq != rec?.freq }
     private var title: String { rec != nil ? "Agendado" : fixed ? TxRow.title(initial.kind) : isNew ? "Registrar" : "Editar" }
 
     private var hero: some View {
-        let i = impact
+        let i = cachedImpact
         return Band(level: i.level, color: move.colors.0, water: move.colors.1) {
             VStack(spacing: 12) {
                 CentsField(title: t.isPurchase && t.n > 1 ? "Valor total da compra" : "Valor", value: $amount, focus: $typing)
@@ -250,24 +307,40 @@ private struct TxEditor: View {
         .font(.headline).padding(.horizontal, 18).frame(minHeight: 44).background(.black.opacity(0.22), in: .capsule).contentShape(.capsule)
     }
 
+    private func rebuildInitialLines() {
+        initialLines = !isNew && !fixed && rec == nil ? Engine.expand(initial, model.budget.accounts) : []
+    }
+
     /// O efeito no pote enquanto se digita: a água da faixa é o que ainda sobra nele.
-    private var impact: (note: String, level: Double?, over: Bool) {
-        if fixed || rec != nil { return ("", nil, false) }
-        if later { return ("Fica agendado e entra em \(dayShort(t.date))", nil, false) }
+    private func rebuildImpact() {
+        if fixed || rec != nil { cachedImpact = ImpactResult(); return }
+        if later { cachedImpact = ImpactResult(note: "Fica agendado e entra em \(dayShort(t.date))"); return }
         switch move {
-        case .income: return ("Entra no dinheiro livre", nil, false)
-        case .transfer: return ("Não muda os potes", nil, false)
+        case .income: cachedImpact = ImpactResult(note: "Entra no dinheiro livre"); return
+        case .transfer: cachedImpact = ImpactResult(note: "Não muda os potes"); return
         case .payment:
-            guard let c = model.card(t.to ?? "") else { return ("", nil, false) }
-            if isNew && amount > 0 && amount < c.toPay { return ("Fica \(reais(c.toPay - amount)) \(amount < c.minPayment ? "em atraso" : "no rotativo")", nil, true) }
-            return ("Fatura de \(reais(c.toPay)), vence \(dayShort(c.next.due))", nil, false)
+            guard let c = model.card(t.to ?? "") else { cachedImpact = ImpactResult(); return }
+            if isNew && amount > 0 && amount < c.toPay {
+                cachedImpact = ImpactResult(note: "Fica \(reais(c.toPay - amount)) \(amount < c.minPayment ? "em atraso" : "no rotativo")", over: true)
+                return
+            }
+            cachedImpact = ImpactResult(note: "Fatura de \(reais(c.toPay)), vence \(dayShort(c.next.due))")
+            return
         case .expense, .refund: break
         }
-        guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", nil, false) }
-        let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.out }
+        guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else {
+            cachedImpact = ImpactResult(); return
+        }
+        let old = isNew ? 0 : initialLines.filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.out }
         let before = model.calc.envelope(line.month, cat).avail + old, after = before - line.out, name = model.potName(cat)
-        if after < 0 { return ("Passa \(reais(-after)) do pote \(name)", 0.05, true) }
-        return ("Sobram \(reais(after)) em \(name)", waterLevel(after, of: max(before, after)), false)
+        if after < 0 { cachedImpact = ImpactResult(note: "Passa \(reais(-after)) do pote \(name)", level: 0.05, over: true); return }
+        cachedImpact = ImpactResult(note: "Sobram \(reais(after)) em \(name)", level: waterLevel(after, of: max(before, after)), over: false)
+    }
+
+    private func rebuildParcelLabels() {
+        guard showsParcels, parcelLabelsAmount != amount else { return }
+        parcelLabels = FormHelpers.parcelLabels(amount: amount, format: num)
+        parcelLabelsAmount = amount
     }
 
     // ---------- linhas ----------
@@ -330,7 +403,7 @@ private struct TxEditor: View {
                 TextField(smart && move == .expense ? "Mercado 45,90 no Itaú" : t.kind == .income ? "Salário" : "Opcional", text: $text)
                     .focused($naming).submitLabel(.done).accessibilityLabel("Descrição")
             } trailing: { EmptyView() }
-            if smart && move == .expense && (naming || t.desc.isEmpty) && !past.isEmpty { suggestions }
+            if smart && move == .expense && (naming || t.desc.isEmpty) && !pastMatches.isEmpty { suggestions(pastMatches) }
             if t.isPurchase && t.split == nil { potRow }
             if t.kind == .transfer {
                 accountRow("Sai de", t.acc, .from)
@@ -399,7 +472,7 @@ private struct TxEditor: View {
                         menu(buying ? "Parcelas" : "Parcelas da compra", "square.stack") {
                             Picker("Parcelas", selection: Binding { t.n } set: { typing = false; naming = false; t.n = $0; t.first = min(t.first, $0); pickedParcels = true }) {
                                 Text("À vista").tag(1)
-                                ForEach(2...48, id: \.self) { n in Text(amount > 0 ? "\(n)x de \(num(Engine.parcels(amount, n)[1]))" : "\(n)x").tag(n) }
+                                ForEach(2...48, id: \.self) { n in Text(parcelLabels.indices.contains(n - 2) ? parcelLabels[n - 2] : "\(n)x").tag(n) }
                             }
                         }
                         if t.n > 1 {
@@ -480,24 +553,21 @@ private struct TxEditor: View {
 
     // ---------- frase e sugestões ----------
     /// Logo abaixo do campo: aparecer ou sumir não empurra o que se está digitando.
-    private var suggestions: some View {
-        let list = past
-        return Chips(items: list.map { .init(id: $0.id, name: $0.desc, color: model.color($0.cat ?? noCategory)) }, selection: nil) { id in
+    private func suggestions(_ list: [Tx]) -> some View {
+        Chips(items: list.map { .init(id: $0.id, name: $0.desc, color: model.color($0.cat ?? noCategory)) }, selection: nil) { id in
             if let x = list.first(where: { $0.id == id }) { reuse(x) }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
-    /// Os últimos lugares, sem repetir; ao digitar, só os que combinam.
-    private var past: [Tx] {
-        let q = Importer.plain(t.desc)
-        var seen = Set<String>(), list: [Tx] = []
-        for x in model.budget.txList.reversed() where x.kind == .expense && !x.isSplit && !x.desc.isEmpty {
-            let name = Importer.plain(x.desc)
-            if name == q || (!q.isEmpty && !name.contains(q)) || !seen.insert(name).inserted { continue }
-            list.append(x)
-            if list.count == 8 { break }
-        }
-        return list
+    /// Pré-indexa os últimos lugares sem repetir; ao digitar, filtra só os que combinam.
+    private func rebuildMerchantIndex() {
+        guard smart else { merchantIndex = []; pastMatches = []; return }
+        merchantIndex = FormHelpers.indexRecentMerchants(model.budget.txList)
+        updatePastMatches()
+    }
+    private func updatePastMatches() {
+        guard smart else { pastMatches = []; return }
+        pastMatches = FormHelpers.matchingMerchants(in: merchantIndex, query: t.desc, limit: 8)
     }
     private func reuse(_ x: Tx) {
         locked = true

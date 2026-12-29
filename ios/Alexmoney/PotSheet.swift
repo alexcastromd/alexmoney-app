@@ -17,6 +17,7 @@ private struct PotEditor: View {
     @State private var moving = 0
     @State private var target = ""
     @State private var nested: Sheet?
+    @State private var lines: [Line] = []
 
     init(key: String, assigned: Int) {
         self.key = key
@@ -102,7 +103,6 @@ private struct PotEditor: View {
             }
             if let note = pot?.note, !note.isEmpty { Section("Anotação") { Text(note) } }
 
-            let lines = card == nil ? model.budget.txList.filter(\.isPurchase).flatMap { Engine.expand($0, model.budget.accounts) }.filter { $0.month == m && $0.cat == key } : []
             if !lines.isEmpty {
                 Section("Gastos do mês") {
                     ForEach(lines) { l in
@@ -129,8 +129,18 @@ private struct PotEditor: View {
         }
         .overlay(alignment: .bottom) { ToastView(inset: 96) }
         .sheets($nested)
+        .onAppear(perform: rebuildLines)
+        .onChange(of: key) { rebuildLines() }
+        .onChange(of: model.month) { rebuildLines() }
+        .onChange(of: model.budget.tx) { rebuildLines() }
+        .onChange(of: model.budget.accounts) { rebuildLines() }
         .onChange(of: saved) { _, v in assigned = v }          // cobriu, moveu ou desfez
         .onChange(of: model.budget.cats[key] == nil && card == nil) { _, gone in if gone { dismiss() } }
+    }
+
+    private func rebuildLines() {
+        guard cardId(key) == nil else { lines = []; return }
+        lines = FormHelpers.potLines(txList: model.budget.txList, accounts: model.budget.accounts, month: model.month, key: key)
     }
 
     /// Arrastar anda de 10 em 10 reais; o valor exato se digita no campo.
