@@ -834,3 +834,84 @@ func overdueCardShowsOverdueDate() throws {
     #expect(sPaid.displayDue == sPaid.next.due)
 }
 
+@Test("estorno no cartão sem reserva não fabrica dinheiro no pote nem deixa o livre negativo")
+func cardRefundClampsToReserve() {
+    // Zero cash, unfunded R$ 500,00 card purchase in Jan, R$ 500,00 refund in Feb.
+    let zeroReserve = mk([
+        buy("nu", "mer", 50_000, "2026-01-10"),
+        buy("nu", "mer", 50_000, "2026-02-10", kind: .refund),
+    ])
+    let zeroCalc = Engine.compute(zeroReserve, until: "2026-03")
+    let febZero = zeroCalc.months["2026-02"]!
+    let marZero = zeroCalc.months["2026-03"]!
+    #expect(febZero.cats["mer"]?.avail == 0)
+    #expect(febZero.cats["card:nu"]?.avail == 0)
+    #expect(febZero.cats["card:nu"]?.overCash == 0)
+    #expect(marZero.rta == 0)
+    for m in zeroCalc.months.values {
+        let pots: Int = m.cats.values.map(\.avail).reduce(0, +)
+        #expect(m.rta + pots + m.overCard == m.cash)
+    }
+
+    // Partial reserve: only the R$ 200,00 actually held in card:nu returns to mer.
+    let partialReserve = mk([
+        start(20_000),
+        buy("nu", "mer", 50_000, "2026-01-10"),
+        buy("nu", "mer", 50_000, "2026-02-10", kind: .refund),
+    ], ["2026-01": ["mer": 20_000]])
+    let partialCalc = Engine.compute(partialReserve, until: "2026-03")
+    let febPartial = partialCalc.months["2026-02"]!
+    let marPartial = partialCalc.months["2026-03"]!
+    #expect(febPartial.cats["mer"]?.avail == 20_000)
+    #expect(febPartial.cats["card:nu"]?.avail == 0)
+    #expect(febPartial.cats["card:nu"]?.overCash == 0)
+    #expect(marPartial.rta == 0)
+    for m in partialCalc.months.values {
+        let pots: Int = m.cats.values.map(\.avail).reduce(0, +)
+        #expect(m.rta + pots + m.overCard == m.cash)
+    }
+
+    // Full reserve: the full R$ 500,00 held in card:nu returns to mer.
+    let fullReserve = mk([
+        start(50_000),
+        buy("nu", "mer", 50_000, "2026-01-10"),
+        buy("nu", "mer", 50_000, "2026-02-10", kind: .refund),
+    ], ["2026-01": ["mer": 50_000]])
+    let fullCalc = Engine.compute(fullReserve, until: "2026-03")
+    let febFull = fullCalc.months["2026-02"]!
+    let marFull = fullCalc.months["2026-03"]!
+    #expect(febFull.cats["mer"]?.avail == 50_000)
+    #expect(febFull.cats["card:nu"]?.avail == 0)
+    #expect(febFull.cats["card:nu"]?.overCash == 0)
+    #expect(marFull.rta == 0)
+
+    // Explicit card overpayment via .transfer must still produce card:nu.overCash and reduce next month rta.
+    let overpaid = mk([
+        start(100_000),
+        buy("nu", "mer", 50_000, "2026-01-10"),
+        pay("nu", 50_000, "2026-01-15"),
+    ])
+    let overCalc = Engine.compute(overpaid, until: "2026-02")
+    #expect(overCalc.months["2026-01"]?.cats["card:nu"]?.overCash == 50_000)
+    #expect(overCalc.months["2026-02"]?.rta == 50_000)
+
+    // Same pot with uncovered purchase on one card and funded refund on another preserves the invariant.
+    let crossCard = mk([
+        start(10_000),
+        buy("it", "mer", 6_000, "2026-01-10"),
+        buy("nu", "mer", 10_000, "2026-02-10"),
+        buy("it", "mer", 6_000, "2026-02-12", kind: .refund),
+    ], ["2026-01": ["mer": 10_000]])
+    let crossCalc = Engine.compute(crossCard, until: "2026-03")
+    let febCross = crossCalc.months["2026-02"]!
+    #expect(febCross.cats["card:it"]?.avail == 0)
+    #expect(febCross.cats["card:nu"]?.avail == 10_000)
+    #expect(febCross.cats["mer"]?.avail == 0)
+    #expect(febCross.cats["mer"]?.overCard == 0)
+    for m in crossCalc.months.values {
+        let pots: Int = m.cats.values.map(\.avail).reduce(0, +)
+        #expect(m.rta + pots + m.overCard == m.cash)
+    }
+}
+
+

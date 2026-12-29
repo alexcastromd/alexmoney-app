@@ -342,20 +342,65 @@ public enum Engine {
                 cats[l.cat] = c
             }
 
-            for (id, env) in cats where cardId(id) == nil {
-                var c = env
+            let potIds = cats.keys.filter { cardId($0) == nil }.sorted()
+            var cardMisses: [String: [Int]] = [:]
+            for id in potIds {
+                var c = cats[id] ?? Envelope()
+                let posCard = c.cardOut.reduce(0) { $0 + max(0, $1.v) }
                 c.spent = c.cashOut + c.cardOut.reduce(0) { $0 + $1.v }
-                c.avail = c.carry + c.assigned + c.inflow - c.spent
+                c.avail = c.carry + c.assigned + c.inflow - c.cashOut - posCard
                 // Dinheiro cobre primeiro o que já saiu da conta; o que falta fica no crédito, até o total gasto no cartão.
-                c.overCard = min(max(0, -c.avail), c.cardOut.reduce(0) { $0 + max(0, $1.v) })
+                c.overCard = min(max(0, -c.avail), posCard)
                 c.overCash = max(0, -c.avail) - c.overCard
                 var gap = c.overCard
-                for o in c.cardOut.reversed() {          // o cartão usado por último fica descoberto primeiro
-                    let miss = min(gap, max(0, o.v))
-                    gap -= miss
-                    funded[o.acc, default: 0] += o.v - miss
+                var misses = Array(repeating: 0, count: c.cardOut.count)
+                for i in c.cardOut.indices.reversed() {  // o cartão usado por último fica descoberto primeiro
+                    let o = c.cardOut[i]
+                    if o.v > 0 {
+                        let miss = min(gap, o.v)
+                        gap -= miss
+                        misses[i] = miss
+                        funded[o.acc, default: 0] += o.v - miss
+                    }
                 }
+                cardMisses[id] = misses
                 cats[id] = c
+            }
+            for id in potIds {
+                var c = cats[id] ?? Envelope()
+                var returnedTotal = 0
+                for o in c.cardOut where o.v < 0 {
+                    let p = cats[cardKey(o.acc)] ?? Envelope()
+                    let reserve = max(0, p.carry + p.assigned + (funded[o.acc] ?? 0) - (pay[o.acc] ?? 0))
+                    let returned = min(-o.v, reserve)
+                    if returned > 0 {
+                        funded[o.acc, default: 0] -= returned
+                        returnedTotal += returned
+                    }
+                }
+                if returnedTotal > 0 {
+                    c.avail += returnedTotal
+                    let posCard = c.cardOut.reduce(0) { $0 + max(0, $1.v) }
+                    let newOverCard = min(max(0, -c.avail), posCard)
+                    c.overCash = max(0, -c.avail) - newOverCard
+                    if newOverCard < c.overCard {
+                        let oldMisses = cardMisses[id] ?? []
+                        var gap = newOverCard
+                        for i in c.cardOut.indices.reversed() {
+                            let o = c.cardOut[i]
+                            if o.v > 0 {
+                                let newMiss = min(gap, o.v)
+                                gap -= newMiss
+                                let recovered = oldMisses[i] - newMiss
+                                if recovered > 0 {
+                                    funded[o.acc, default: 0] += recovered
+                                }
+                            }
+                        }
+                        c.overCard = newOverCard
+                    }
+                    cats[id] = c
+                }
             }
             for id in cards {
                 var p = cats[cardKey(id)] ?? Envelope()
