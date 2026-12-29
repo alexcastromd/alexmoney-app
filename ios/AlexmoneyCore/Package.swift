@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "AlexmoneyCore", targets: ["AlexmoneyCore"])],
     targets: [
         .target(name: "AlexmoneyCore"),
-        .testTarget(name: "AlexmoneyCoreTests", dependencies: ["AlexmoneyCore"]),
+        .testTarget(name: "AlexmoneyCoreTests", dependencies: ["AlexmoneyCore"], resources: [.copy("Fixtures")]),
     ],
     swiftLanguageModes: [.v5]
 )

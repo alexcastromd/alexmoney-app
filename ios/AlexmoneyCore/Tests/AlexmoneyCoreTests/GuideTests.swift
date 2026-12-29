@@ -9,7 +9,7 @@ private func answers() -> Guide {
     g.cash = [.init(id: "a", name: "Banco", v: 300_000), .init(id: "b", name: "Carteira")]
     g.cards = [.init(id: "c", name: "Nubank", close: 3, due: 10, open: 50_000)]
     g.income = [.init(id: "r", desc: "Salário", v: 400_000, day: 28, acc: "a"), .init(id: "q", desc: "PJ", v: 100_000, day: 5, company: true)]
-    g.loans = [.init(id: "l", name: "FIES", parcel: 42_000, left: 90, day: 28)]
+    g.loans = [.init(id: "l", name: "Faculdade", parcel: 42_000, left: 90, day: 28)]
     g.pots = ["alu": .init(v: 180_000, done: true), "mer": .init(v: 90_000)]
     g.extra = [.init(id: "x", name: "Cachorro", answer: .init(v: 20_000))]
     return g
@@ -62,7 +62,7 @@ func guideProblems() throws {
 @Test("guia: compara o planejado com o que entra por mês, já sem o imposto da PJ")
 func guideMonthly() {
     let m = answers().monthly(on: Seed.starter())
-    #expect(m.plan == 332_000)                                               // aluguel, mercado, cachorro e FIES
+    #expect(m.plan == 332_000)                                               // aluguel, mercado, cachorro e Faculdade
     #expect(m.income == 485_000)
     #expect(Guide(today: today).monthly(on: Seed.starter()) == (0, 0))
 }

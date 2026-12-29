@@ -1,0 +1,47 @@
+{
+  "fatura": {
+    "cartao": "Banco Sol Gold",
+    "vencimento": "2027-01-14",
+    "total": 632.9,
+    "saldo_anterior": 0
+  },
+  "lancamentos": [
+    {
+      "data": "2026-12-23",
+      "valor": 360.0,
+      "descricao": "Saldo da fatura anterior"
+    },
+    {
+      "data": "2026-12-24",
+      "valor": 19.9,
+      "descricao": "Clube Exemplo"
+    },
+    {
+      "data": "2026-12-23",
+      "valor": -368.0,
+      "descricao": "Crédito de parcelamento automático"
+    },
+    {
+      "data": "2026-12-23",
+      "valor": 38.0,
+      "descricao": "Parcelamento de fatura",
+      "parcela": "1/12"
+    },
+    {
+      "data": "2026-12-23",
+      "valor": 8.0,
+      "descricao": "IOF de refinanciamento"
+    },
+    {
+      "data": "2026-12-15",
+      "valor": 500.0,
+      "descricao": "Pix no crédito João Exemplo"
+    },
+    {
+      "data": "2026-06-23",
+      "valor": 75.0,
+      "descricao": "Seguros Porto Feliz",
+      "parcela": "7/11"
+    }
+  ]
+}

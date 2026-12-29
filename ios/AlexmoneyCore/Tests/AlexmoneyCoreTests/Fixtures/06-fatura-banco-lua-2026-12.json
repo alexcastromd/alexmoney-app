@@ -1,0 +1,30 @@
+{
+  "fatura": {
+    "cartao": "Banco Lua",
+    "vencimento": "2026-12-10",
+    "total": 223.0,
+    "saldo_anterior": -5.0
+  },
+  "lancamentos": [
+    {
+      "data": "2026-11-07",
+      "valor": 132.2,
+      "descricao": "Mercado Flor"
+    },
+    {
+      "data": "2026-11-15",
+      "valor": 55.0,
+      "descricao": "Posto Estrela"
+    },
+    {
+      "data": "2026-11-19",
+      "valor": 18.5,
+      "descricao": "Café Esquina"
+    },
+    {
+      "data": "2026-12-01",
+      "valor": 22.3,
+      "descricao": "Lanches da Vila"
+    }
+  ]
+}

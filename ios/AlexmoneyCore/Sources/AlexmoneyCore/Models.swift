@@ -14,7 +14,7 @@ public struct SplitPart: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey { case cat, v }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(cat, forKey: .cat); try c.encode(v, forKey: .v)
+        try c.encodeIfPresent(cat, forKey: .cat); try c.encode(v, forKey: .v)
     }
 }
 
@@ -42,17 +42,23 @@ public struct Tx: Equatable, Identifiable, Sendable {
     public var note = ""
     /// Só em "Fatura parcelada": quanto do dinheiro separado passou do cartão para o pote do parcelamento.
     public var moved = 0
+    /// Só em gasto e estorno: a parte do valor que outra pessoa devolve depois, e quem é ela. O pote conta só o resto.
+    public var share = 0
+    public var who = ""
+    /// Só em renda: o gasto que esta devolução paga. Entra no livre, mas não é renda nova.
+    public var payback: String?
 
     public init(id: String = "", kind: TxKind = .expense, acc: String = "", to: String? = nil, cat: String? = nil, v: Int = 0, date: String = "", desc: String = "",
-                n: Int = 1, first: Int = 1, inv: String? = nil, ref: String? = nil, tax: Int = 0, taxCat: String? = nil, split: [SplitPart]? = nil, clr: Bool = false, note: String = "", moved: Int = 0) {
+                n: Int = 1, first: Int = 1, inv: String? = nil, ref: String? = nil, tax: Int = 0, taxCat: String? = nil, split: [SplitPart]? = nil, clr: Bool = false, note: String = "", moved: Int = 0, share: Int = 0, who: String = "", payback: String? = nil) {
         self.id = id; self.kind = kind; self.acc = acc; self.to = to; self.cat = cat; self.v = v; self.date = date; self.desc = desc
         self.n = n; self.first = first; self.inv = inv; self.ref = ref; self.tax = tax; self.taxCat = taxCat; self.split = split; self.clr = clr; self.note = note; self.moved = moved
+        self.share = share; self.who = who; self.payback = payback
     }
 
     public var isPurchase: Bool { kind == .expense || kind == .refund }
     public var isSplit: Bool { !(split ?? []).isEmpty }
     /// As partes de uma compra; sem divisão, uma só.
-    public var parts: [SplitPart] { if let split, !split.isEmpty { split } else { [SplitPart(cat: cat, v: v)] } }
+    public var parts: [SplitPart] { if let split, !split.isEmpty { return split } else { return [SplitPart(cat: cat, v: v)] } }
     /// Gasto ou estorno com alguma parte ainda sem pote.
     public var lacksPot: Bool { isPurchase && parts.contains { $0.cat == nil || $0.cat == noCategory } }
 }
@@ -102,8 +108,12 @@ public struct Pot: Equatable, Identifiable, Sendable {
     public var note = ""
     /// Mês em que a meta foi adiada.
     public var snooze: String?
-    public init(id: String = "", name: String, group: String = "", words: String = "", ord: Double = 0, hidden: Bool = false, target: Goal? = nil, icon: String? = nil, note: String = "", snooze: String? = nil) {
-        self.id = id; self.name = name; self.group = group; self.words = words; self.ord = ord; self.hidden = hidden; self.target = target; self.icon = icon; self.note = note; self.snooze = snooze
+    /// Aparece no Início. Só no iPhone.
+    public var pinned = false
+    /// Vem antes das dívidas na sugestão de divisão. Só no iPhone.
+    public var essential = false
+    public init(id: String = "", name: String, group: String = "", words: String = "", ord: Double = 0, hidden: Bool = false, target: Goal? = nil, icon: String? = nil, note: String = "", snooze: String? = nil, pinned: Bool = false, essential: Bool = false) {
+        self.id = id; self.name = name; self.group = group; self.words = words; self.ord = ord; self.hidden = hidden; self.target = target; self.icon = icon; self.note = note; self.snooze = snooze; self.pinned = pinned; self.essential = essential
     }
 }
 
@@ -129,8 +139,12 @@ public struct Recurring: Equatable, Identifiable, Sendable {
     public var freq: Frequency
     public var day: Int
     public var next: String
-    public init(id: String = "", tx: Tx, freq: Frequency, day: Int? = nil, next: String) {
-        self.id = id; self.tx = tx; self.freq = freq; self.day = day ?? Dates.day(next); self.next = next
+    /// Quando verdadeiro, pergunta antes de lançar na data em vez de lançar sozinho.
+    public var ask = false
+    /// Data (AAAA-MM-DD) em que a pessoa tocou "Ainda não" para ocultar o aviso só naquele dia.
+    public var postponed: String?
+    public init(id: String = "", tx: Tx, freq: Frequency, day: Int? = nil, next: String, ask: Bool = false, postponed: String? = nil) {
+        self.id = id; self.tx = tx; self.freq = freq; self.day = day ?? Dates.day(next); self.next = next; self.ask = ask; self.postponed = postponed
     }
 }
 

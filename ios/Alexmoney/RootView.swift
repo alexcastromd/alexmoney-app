@@ -7,7 +7,7 @@ struct RootView: View {
     @AppStorage(Theme.key) private var theme = Theme.auto
     @Environment(\.colorScheme) private var scheme
     @State private var sheet: Sheet?
-    @State private var tab = AppModel.Section.month
+    @State private var tab = AppModel.Section.home
     @State private var arrived: AppModel.Arrival?      // arquivo aberto na janela de importar
     @State private var copy: Backup?
 
@@ -20,10 +20,10 @@ struct RootView: View {
             else if model.budget.isEmpty { WelcomeView() }
             else {
                 TabView(selection: $tab) {
-                    Tab("Mês", systemImage: "drop.fill", value: AppModel.Section.month) { MonthView() }
+                    Tab("Início", systemImage: "house.fill", value: AppModel.Section.home) { HomeView() }
+                    Tab("Plano", systemImage: "drop.fill", value: AppModel.Section.month) { MonthView() }
                     Tab("Movimentos", systemImage: "list.bullet", value: AppModel.Section.log) { LogView() }
                     Tab("Contas", systemImage: "creditcard.fill", value: AppModel.Section.accounts) { AccountsView() }
-                    Tab("Análise", systemImage: "chart.bar.fill", value: AppModel.Section.analysis) { AnalysisView() }
                     if !model.activeAccounts.isEmpty { Tab("Registrar", systemImage: "plus", value: AppModel.Section.add, role: .apart) {} }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
@@ -38,15 +38,23 @@ struct RootView: View {
                     }
                 }
                 .onChange(of: model.section) { _, new in
+                    if new == .home { model.month = model.now }         // o Início é sempre do mês atual
                     if new != .add && tab != new { tab = new }
                 }
                 .onAppear { tab = model.section }
             }
         }
-        .overlay(alignment: .top) { ToastView(top: true) }      // embaixo, taparia o pote que acabou de mudar
+        .overlay(alignment: .bottom) { ToastView(inset: 72) }   // embaixo, acima das abas: no alto era tocado sem querer
         .sheets($sheet)
         .sheet(isPresented: $model.showingSettings) { SettingsView(behind: scheme) }
+        .sheet(isPresented: $model.planEditing) { AssignSheet() }
         .preferredColorScheme(theme.scheme)
+        .onChange(of: model.quickEntry, initial: true) { _, on in
+            if !on { return }
+            model.quickEntry = false
+            if !model.unreadable && model.guide == nil && !model.activeAccounts.isEmpty { sheet = .say }
+        }
+        .modifier(SyncPresenter(sync: model.sync, active: sheet == nil && arrived == nil && !model.showingSettings && !model.planEditing))
         .sheet(item: $arrived) { ImportSheet(text: $0.text) }
         .modifier(ConfirmRestore(copy: $copy))
         .onOpenURL { url in
@@ -84,7 +92,7 @@ struct RootView: View {
         UIView.setAnimationsEnabled(false)
         for name in names.split(separator: ",").map(String.init) + ["fim"] {
             if name != "fim" {
-                sheet = nil; model.showingSettings = false; PhotoTour.shared.screen = ""
+                sheet = nil; model.showingSettings = false; model.planEditing = false; PhotoTour.shared.screen = ""
                 try? await Task.sleep(for: .milliseconds(400))       // a janela anterior fecha antes de abrir outra
                 theme = name.hasSuffix("-escuro") ? .dark : .light
                 show(name.replacing("-escuro", with: ""))
@@ -101,9 +109,10 @@ struct RootView: View {
         switch name {
         case "movimentos": model.section = .log
         case "contas": model.section = .accounts
-        case "analise": model.section = .analysis
+        case "mes", "fatura": model.section = .month
+        case "analise": model.section = .log
         case "pote": sheet = .pot("mer")
-        case "distribuir": sheet = .distribute
+        case "distribuir": model.section = .month; model.planEditing = true
         case "cobrir": sheet = .cover("mer")
         case "corrigir": model.change { $0.assign(model.now, "via", 1_400_000) }; sheet = .fix
         case "reserva": model.change { $0.cats["res"]?.target?.cap = 1_500_000 }; sheet = .editPot("res")
@@ -184,6 +193,7 @@ struct ToastView: View {
 private struct WelcomeView: View {
     @Environment(AppModel.self) private var model
     @State private var picking = false
+    @State private var importing = false
     @State private var failed = false
     var body: some View {
         ScrollView {
@@ -197,6 +207,7 @@ private struct WelcomeView: View {
                 Text("Cada real no seu pote").font(.largeTitle.weight(.bold))
                 Text("Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.").foregroundStyle(.secondary)
                 Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar de onde parei" : "Montar meu orçamento").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
+                Button { importing = true } label: { Text("Importar arquivos").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
                 Button { picking = true } label: { Text("Importar uma cópia").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
                 if model.hasPrevious { Button("Recuperar o orçamento anterior") { model.recover() }.frame(minHeight: 44) }
                 Button("Ver com dados fictícios") { model.startDemo() }.frame(minHeight: 44)
@@ -208,6 +219,7 @@ private struct WelcomeView: View {
         .background(Color.page)
         .bandStrip()
         .restoring(isPresented: $picking, failed: $failed)
+        .sheet(isPresented: $importing) { ImportSheet() }
     }
 }
 
@@ -258,11 +270,16 @@ private struct Restoring: ViewModifier {
             .fileImporter(isPresented: $isPresented, allowedContentTypes: [.json]) { result in
                 guard case .success(let url) = result else { return }
                 guard let data = try? readFile(url) else { reason = "Não consegui ler o arquivo. Tente de novo."; failed = true; return }
-                do { copy = try Backup(data) } catch BackupError.newer {
+                do { copy = try Backup(data) }
+                catch BackupError.newer {
                     reason = "Esta cópia é de uma versão mais nova do app. Atualize antes de restaurar."; failed = true
+                } catch BackupError.tooLarge {
+                    reason = "Este arquivo é grande demais para ser uma cópia do Alexmoney."; failed = true
+                } catch BackupError.corrupted(let detail) {
+                    reason = "Esta cópia está danificada: \(detail)"; failed = true
                 } catch {
                     let file = Importer.read(Importer.decode(data))       // não é cópia, mas pode ser um arquivo de importar
-                    if file.rows.isEmpty && file.items.isEmpty { reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true } else { model.receive(data) }
+                    if file.rows.isEmpty && file.items.isEmpty && file.distributions.isEmpty && file.groupOrder.isEmpty { reason = "Este arquivo não é uma cópia do Alexmoney"; failed = true } else { model.receive(data) }
                 }
             }
             .modifier(ConfirmRestore(copy: $copy))
@@ -287,12 +304,24 @@ private struct ConfirmRestore: ViewModifier {
     private func summary(_ copy: Backup) -> String {
         let b = copy.budget()
         func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
-        let day = Dates.isDate(copy.date) ? " de " + dayNumeric(copy.date) : ""
+        let day: String
+        if let exportedAt = copy.meta?.exportedAt, exportedAt.count >= 16 {
+            let datePart = String(exportedAt.prefix(10))
+            let timePart = exportedAt.dropFirst(11).prefix(5).replacingOccurrences(of: ":", with: "h")
+            day = Dates.isDate(datePart) ? " de " + dayNumeric(datePart) + " às " + timePart : ""
+        } else {
+            day = Dates.isDate(copy.date) ? " de " + dayNumeric(copy.date) : ""
+        }
         var text = "Cópia\(day): \(count(b.accounts.count, "conta ou cartão", "contas e cartões")), \(count(b.catList.filter { !$0.hidden }.count, "pote", "potes")) e \(count(b.tx.count, "lançamento", "lançamentos"))."
+        if !copy.history.isEmpty {
+            text += " Traz \(count(copy.history.count, "ação no histórico", "ações no histórico"))."
+        }
+        if !copy.warnings.isEmpty {
+            text += "\n\nAviso: \(copy.warnings.joined(separator: " "))"
+        }
         if !model.budget.isEmpty {
             text += "\n\nO app fica igual à cópia. O orçamento de agora fica guardado em Configurações, para recuperar se precisar."
             if model.hasPrevious { text += " Ele toma o lugar do que já estava guardado." }
-            if copy.phone.previous != nil { text += " O orçamento antigo que vem dentro da cópia não é trazido." }
         }
         return text
     }
@@ -312,14 +341,14 @@ extension TabRole {
 
 // ---------- janelas do app ----------
 enum Sheet: Identifiable, Hashable {
-    case say, distribute, fix, importFile, taxes
+    case say, distribute, fix, importFile, taxes, organizePots
     case importInto(String), transfer(String)
     case cover(String)
-    case tx(String), recurring(String), refund(String)
-    case pay(String), interest(String)
+    case tx(String), recurring(String), reschedule(String), refund(String)
+    case pay(String), interest(String), receive(String)
     case pot(String), editPot(String?)
     case account(String), newAccount(AccountType)
-    case loan(String?)
+    case loan(String?), payLoan(String)
     case reconcile(String), checkInvoice(String), refinance(String)
 
     var id: Self { self }
@@ -337,16 +366,20 @@ struct SheetContent: View {
         case .importInto(let id): ImportSheet(account: id)
         case .transfer(let id): TxForm(mode: .transfer(id))
         case .taxes: TaxSheet()
+        case .organizePots: PotsOrganizerSheet()
         case .tx(let id): TxForm(mode: .edit(id))
         case .recurring(let id): TxForm(mode: .recurring(id))
+        case .reschedule(let id): RescheduleSheet(id: id)
         case .refund(let id): TxForm(mode: .refund(id))
         case .pay(let c): TxForm(mode: .pay(c))
+        case .receive(let id): TxForm(mode: .receive(id))
         case .interest(let c): TxForm(mode: .interest(c))
         case .pot(let k): PotSheet(key: k)
         case .editPot(let id): PotForm(id: id)
         case .account(let id): AccountForm(id: id, type: .cash)
         case .newAccount(let t): AccountForm(id: nil, type: t)
         case .loan(let id): LoanForm(id: id)
+        case .payLoan(let id): PayLoanSheet(id: id)
         case .reconcile(let id): ReconcileSheet(id: id)
         case .checkInvoice(let c): CheckInvoiceSheet(card: c)
         case .refinance(let c): RefinanceSheet(card: c)
