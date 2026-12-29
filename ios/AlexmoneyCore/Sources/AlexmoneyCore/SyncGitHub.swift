@@ -2,6 +2,9 @@
 #if canImport(CryptoKit) && canImport(CommonCrypto) && canImport(Security)
 import CommonCrypto
 import CryptoKit
+#if canImport(Darwin)
+import Darwin
+#endif
 import Foundation
 import Security
 
@@ -50,10 +53,22 @@ public enum SyncKeychain {
 public enum SyncFile {
     private struct Envelope: Codable { var app = "alexmoney-sync"; var v = 1; var salt: Data; var rounds: Int; var data: Data }
     private struct Payload: Codable { var copy: Data; var times: [String: String] }
+    static let saltLength = 16
+    static let minRounds = 600_000
+    static let maxRounds = 1_000_000
     static let rounds = 600_000
+
+    static func wipe(_ bytes: inout [UInt8]) {
+        bytes.withUnsafeMutableBytes { buf in
+            if let base = buf.baseAddress, buf.count > 0 {
+                _ = memset_s(base, buf.count, 0, buf.count)
+            }
+        }
+    }
 
     private static func key(_ password: String, _ salt: Data, _ rounds: Int) throws -> SymmetricKey {
         var out = [UInt8](repeating: 0, count: 32)
+        defer { wipe(&out) }
         let status = salt.withUnsafeBytes { s in
             CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password, password.utf8.count, s.bindMemory(to: UInt8.self).baseAddress, salt.count,
                                  CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(rounds), &out, out.count)
@@ -72,21 +87,55 @@ public enum SyncFile {
     }
 
     public static func seal(_ s: SyncState, password: String, today: String) throws -> Data {
-        var salt = Data(count: 16)
-        let ok = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+        var salt = Data(count: saltLength)
+        let ok = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, saltLength, $0.baseAddress!) }
         if ok != errSecSuccess { throw SyncError("Não consegui preparar a senha.") }
         let box = try AES.GCM.seal(try encodeLocal(s, today: today), using: try key(password, salt, rounds))
         return try JSONEncoder().encode(Envelope(salt: salt, rounds: rounds, data: box.combined!))
     }
 
     public static func open(_ data: Data, password: String) throws -> SyncState {
+        if data.count > Backup.maxBytes { throw SyncError("O arquivo da nuvem é grande demais. Nada foi mudado.") }
         guard let e = try? JSONDecoder().decode(Envelope.self, from: data), e.app == "alexmoney-sync" else { throw SyncError("O arquivo da nuvem não é do Alexmoney.") }
         if e.v != 1 { throw SyncError("A nuvem foi gravada por uma versão mais nova do app. Atualize este aparelho.") }
-        if e.rounds < 100_000 || e.rounds > 5_000_000 { throw SyncError("O arquivo da nuvem está estranho. Nada foi mudado.") }
+        if e.salt.count != saltLength || e.rounds < minRounds || e.rounds > maxRounds { throw SyncError("O arquivo da nuvem está estranho. Nada foi mudado.") }
         let plain: Data
         do { plain = try AES.GCM.open(try AES.GCM.SealedBox(combined: e.data), using: try key(password, e.salt, e.rounds)) }
         catch { throw SyncError("A senha não abre o arquivo da nuvem. Use a mesma nos dois aparelhos.") }
         return try decodeLocal(plain)
+    }
+
+    static func sealAsync(_ s: SyncState, password: String, today: String) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            try seal(s, password: password, today: today)
+        }.value
+    }
+
+    static func openAsync(_ data: Data, password: String) async throws -> SyncState {
+        try await Task.detached(priority: .userInitiated) {
+            try open(data, password: password)
+        }.value
+    }
+}
+
+private final class RedirectGuardDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        let original = task.originalRequest?.url
+        let target = request.url
+        let sameHost = original?.host != nil && original?.host?.lowercased() == target?.host?.lowercased()
+        let sameScheme = original?.scheme != nil && original?.scheme?.lowercased() == target?.scheme?.lowercased()
+        if sameHost && sameScheme {
+            completionHandler(request)
+        } else {
+            task.cancel()
+            completionHandler(nil)
+        }
     }
 }
 
@@ -94,11 +143,48 @@ public enum SyncFile {
 public struct SyncGitHub: Sendable {
     public struct Stale: Error {}
     static let path = "alexmoney.sync"
+    private static let redirectDelegate = RedirectGuardDelegate()
+    static func makeSession(configuration: URLSessionConfiguration = .ephemeral) -> URLSession {
+        URLSession(configuration: configuration, delegate: redirectDelegate, delegateQueue: nil)
+    }
+    static let defaultSession: URLSession = makeSession()
+
     public var config: SyncConfig
     public var api: URL
-    public init(config: SyncConfig, api: URL = URL(string: "https://api.github.com")!) { self.config = config; self.api = api }
+    var session: URLSession
+
+    public init(config: SyncConfig, api: URL = URL(string: "https://api.github.com")!) {
+        self.config = config
+        self.api = api
+        self.session = Self.defaultSession
+    }
+
+    init(config: SyncConfig, api: URL = URL(string: "https://api.github.com")!, session: URLSession) {
+        self.config = config
+        self.api = api
+        self.session = session
+    }
+
+    static func isAllowedAPI(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else {
+            return false
+        }
+        if scheme == "https" { return true }
+        if scheme == "http" && (host == "localhost" || host == "127.0.0.1") { return true }
+        return false
+    }
+
+    static func isValidSHA(_ sha: String) -> Bool {
+        guard sha.utf8.count == 40 || sha.utf8.count == 64 else { return false }
+        return sha.utf8.allSatisfy { b in
+            (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+        }
+    }
 
     private func call(_ method: String, _ tail: String, accept: String = "application/vnd.github+json", body: Data? = nil) async throws -> (Int, Data) {
+        guard Self.isAllowedAPI(api) else {
+            throw SyncError("Endereço do GitHub inválido. Use uma conexão segura (HTTPS).")
+        }
         let parts = config.repo.split(separator: "/")
         let ok = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
         if parts.count != 2 || parts.contains(where: { $0 == "." || $0 == ".." || !$0.unicodeScalars.allSatisfy(ok.contains) }) {
@@ -113,7 +199,7 @@ public struct SyncGitHub: Sendable {
         r.setValue(accept, forHTTPHeaderField: "Accept")
         r.setValue("Alexmoney", forHTTPHeaderField: "User-Agent")
         let data: Data, response: URLResponse
-        do { (data, response) = try await URLSession.shared.data(for: r) }
+        do { (data, response) = try await session.data(for: r) }
         catch { throw SyncError("Sem conexão com o GitHub.") }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 { throw SyncError("O GitHub recusou a chave. Ela pode ter vencido.") }
@@ -131,14 +217,17 @@ public struct SyncGitHub: Sendable {
     }
 
     public func fetch() async throws -> (data: Data, version: String)? {
-        struct Info: Decodable { var sha: String }
+        struct Info: Decodable { var sha: String; var size: Int? }
         let (status, data) = try await call("GET", "contents/\(Self.path)", accept: "application/vnd.github.object+json")
         if status == 404 { return nil }
         if status != 200 { throw SyncError("Não consegui ler a nuvem (\(status)).") }
-        let sha = try JSONDecoder().decode(Info.self, from: data).sha
-        let blob = try await call("GET", "git/blobs/\(sha)", accept: "application/vnd.github.raw+json")
+        let info = try JSONDecoder().decode(Info.self, from: data)
+        guard Self.isValidSHA(info.sha) else { throw SyncError("O arquivo da nuvem está estranho. Nada foi mudado.") }
+        if let size = info.size, size > Backup.maxBytes { throw SyncError("O arquivo da nuvem é grande demais. Nada foi mudado.") }
+        let blob = try await call("GET", "git/blobs/\(info.sha)", accept: "application/vnd.github.raw+json")
         if blob.0 != 200 { throw SyncError("Não consegui baixar a nuvem (\(blob.0)).") }
-        return (blob.1, sha)
+        if blob.1.count > Backup.maxBytes { throw SyncError("O arquivo da nuvem é grande demais. Nada foi mudado.") }
+        return (blob.1, info.sha)
     }
 
     /// `version` é o que foi lido. Se a nuvem mudou depois disso, o GitHub recusa e nada é sobrescrito.
@@ -159,7 +248,7 @@ public struct SyncSession: Sendable {
     public func prepare(base: SyncState?, local: SyncState) async throws -> SyncPlan {
         try await remote.check()
         guard let found = try await remote.fetch() else { return try SyncMerge.plan(base: base, local: local, remote: nil, version: nil) }
-        let cloud = try SyncFile.open(found.data, password: remote.config.password)
+        let cloud = try await SyncFile.openAsync(found.data, password: remote.config.password)
         return try SyncMerge.plan(base: base, local: local, remote: cloud, version: found.version)
     }
 
@@ -168,7 +257,8 @@ public struct SyncSession: Sendable {
         // Confere que o resultado abre antes de ele ir para qualquer lugar.
         _ = try Backup.load(Backup.encode(plan.merged.budget, today: today))
         if !plan.needsUpload { return true }
-        let data = try SyncFile.seal(plan.merged, password: remote.config.password, today: today)
+        let data = try await SyncFile.sealAsync(plan.merged, password: remote.config.password, today: today)
+        try await remote.check()
         do { try await remote.put(data, version: plan.version) } catch is SyncGitHub.Stale { return false }
         return true
     }
