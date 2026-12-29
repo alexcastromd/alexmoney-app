@@ -340,7 +340,7 @@ extension Engine {
                         fixedByMonth[l.month, default: 0] += max(0, l.own)
                     }
                 }
-                date = nextDate(r.freq, day: r.day, after: d)
+                date = r.following(d)
                 guardCount += 1
             }
         }

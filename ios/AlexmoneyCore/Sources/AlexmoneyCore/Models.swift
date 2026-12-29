@@ -43,6 +43,7 @@ public struct Tx: Equatable, Identifiable, Sendable {
     /// Só em "Fatura parcelada": quanto do dinheiro separado passou do cartão para o pote do parcelamento.
     public var moved = 0
     /// Só em gasto e estorno: a parte do valor que outra pessoa devolve depois, e quem é ela. O pote conta só o resto.
+    /// Em renda, `who` sozinho é dinheiro dessa pessoa: paga o que ela deve, e a sobra fica guardada para as próximas contas dela.
     public var share = 0
     public var who = ""
     /// Só em renda: o gasto que esta devolução paga. Entra no livre, mas não é renda nova.
@@ -127,8 +128,12 @@ public struct Loan: Equatable, Identifiable, Sendable {
     public var rate = 0.0
     public var day = 1
     public var since = ""
-    public init(id: String = "", name: String = "", cat: String, parcel: Int, left: Int, rate: Double = 0, day: Int = 1, since: String) {
-        self.id = id; self.name = name; self.cat = cat; self.parcel = parcel; self.left = left; self.rate = rate; self.day = day; self.since = since
+    /// Conta de onde a parcela debita sozinha; sem valor, a pessoa registra o pagamento.
+    public var acc: String?
+    /// Próximo mês ("AAAA-MM") que o débito automático ainda vai lançar.
+    public var next: String?
+    public init(id: String = "", name: String = "", cat: String, parcel: Int, left: Int, rate: Double = 0, day: Int = 1, since: String, acc: String? = nil, next: String? = nil) {
+        self.id = id; self.name = name; self.cat = cat; self.parcel = parcel; self.left = left; self.rate = rate; self.day = day; self.since = since; self.acc = acc; self.next = next
     }
 }
 
@@ -143,8 +148,16 @@ public struct Recurring: Equatable, Identifiable, Sendable {
     public var ask = false
     /// Data (AAAA-MM-DD) em que a pessoa tocou "Ainda não" para ocultar o aviso só naquele dia.
     public var postponed: String?
-    public init(id: String = "", tx: Tx, freq: Frequency, day: Int? = nil, next: String, ask: Bool = false, postponed: String? = nil) {
+    /// Só no mensal: cai no enésimo dia útil do mês, e não num dia fixo.
+    public var nth: Int?
+    public init(id: String = "", tx: Tx, freq: Frequency, day: Int? = nil, next: String, ask: Bool = false, postponed: String? = nil, nth: Int? = nil) {
         self.id = id; self.tx = tx; self.freq = freq; self.day = day ?? Dates.day(next); self.next = next; self.ask = ask; self.postponed = postponed
+        self.nth = freq == .month ? nth : nil
+    }
+    /// A vez seguinte à de `date`; nada, se for uma vez só.
+    public func following(_ date: String) -> String? {
+        if freq == .month, let nth { return Dates.businessDay(nth, of: Dates.add(Dates.month(date), 1)) }
+        return Engine.nextDate(freq, day: day, after: date)
     }
 }
 

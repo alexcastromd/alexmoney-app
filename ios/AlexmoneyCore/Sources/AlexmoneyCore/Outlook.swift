@@ -72,7 +72,7 @@ extension Engine {
                 if d > today && day <= last {
                     inflows.append(Inflow(id: "entra-\(r.id)-\(d)", date: day, name: r.tx.desc.isEmpty ? "Dinheiro a entrar" : r.tx.desc, value: r.tx.v - tax, rec: r.id))
                 }
-                date = nextDate(r.freq, day: r.day, after: d); k += 1
+                date = r.following(d); k += 1
             }
         }
         inflows.sort { ($0.date, $0.id) < ($1.date, $1.id) }
@@ -89,6 +89,10 @@ extension Engine {
         }
         for x in bills { if let k = key(x) { own[k] = max(0, calc.envelope(month, k).avail) } }
 
+        // O que outra pessoa adiantou só paga contas dela.
+        var held: [String: Int] = [:]
+        for a in advances(b) { held[person(a.who), default: 0] += a.value }
+
         var open: [Int] = [], i = 0, j = 0
         while i < bills.count || j < inflows.count {
             // No mesmo dia, o dinheiro entra antes de a conta sair.
@@ -104,9 +108,13 @@ extension Engine {
                 }
                 j += 1
             } else {
+                if case .scheduled(let id) = bills[i].source, let t = b.recs[id]?.tx, t.share > 0, let h = held[person(t.who)] {
+                    let v = min(h, t.share)
+                    bills[i].ready = v; held[person(t.who)] = h - v
+                }
                 if let k = key(bills[i]) {
-                    let v = min(own[k] ?? 0, bills[i].amount)
-                    bills[i].ready = v; own[k, default: 0] -= v
+                    let v = min(own[k] ?? 0, bills[i].missing)
+                    bills[i].ready += v; own[k, default: 0] -= v
                 }
                 let have = min(max(0, cash), bills[i].missing)
                 cash -= have; bills[i].ready += have
