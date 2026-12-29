@@ -25,6 +25,8 @@ final class AppModel: SyncHost {
     /// O arquivo existe mas não pôde ser lido: nada é gravado por cima dele.
     private(set) var unreadable = false
     private var historyUnreadable = false
+    @ObservationIgnored private var lastLoadAt: Date?
+    private static let loadRetryWindow: TimeInterval = 2
     private(set) var saveError: String?
     /// Há um orçamento guardado antes de "Apagar tudo".
     private(set) var hasPrevious = false
@@ -110,14 +112,16 @@ final class AppModel: SyncHost {
         var b = budget
         try edit(&b)
         let afterUser = b
-        Engine.postDue(&b, today: today)
+        let posted = Engine.postDue(&b, today: today)
         let afterDue = b
         previous = budget; previousHistory = nil; finished = nil
         budget = b
         recalc(); save()
         if saveError == nil {
             appendHistory(action: action, source: source, label: label ?? message, before: before, after: afterUser)
-            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue)
+            if posted > 0 {
+                appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue)
+            }
         }
         toast = message.map { Toast(text: $0, canUndo: true) }
     }
@@ -153,9 +157,27 @@ final class AppModel: SyncHost {
         today = d
         if followed { month = now }
         if var g = guide { g.resume(today: d); guide = g }
-        if !unreadable && !budget.isEmpty {
-            change(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado") { _ in }
-        } else { recalc() }
+        postDueIfNeeded()
+    }
+
+    private func postDueIfNeeded() {
+        guard !unreadable && !budget.isEmpty else {
+            recalc()
+            return
+        }
+        let before = budget
+        var b = budget
+        let posted = Engine.postDue(&b, today: today)
+        guard posted > 0 else {
+            recalc()
+            return
+        }
+        previous = before; previousHistory = nil; finished = nil
+        budget = b
+        recalc(); save()
+        if saveError == nil {
+            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: before, after: b)
+        }
     }
 
     private func recalc() {
@@ -188,7 +210,9 @@ final class AppModel: SyncHost {
     /// Com o iPhone bloqueado o orçamento não abre: o aviso espera e entra quando o app for aberto.
     func logNotice(_ n: Notice) -> String {
         refreshDay()
-        if unreadable { load() }
+        if unreadable, lastLoadAt.map({ abs(Date.now.timeIntervalSince($0)) >= Self.loadRetryWindow }) ?? true {
+            load()
+        }
         if unreadable || isDemo || guide != nil {
             var waiting = waitingNotices()
             waiting.append(n)
@@ -286,6 +310,7 @@ final class AppModel: SyncHost {
     private static let oldHistory = URL.applicationSupportDirectory.appending(path: "alexmoney-historico-anterior.jsonl")
 
     private func load() {
+        lastLoadAt = .now
         isDemo = false; previous = nil; previousHistory = nil; unreadable = false; historyUnreadable = false
         budget = Budget(); history = []
         if FileManager.default.fileExists(atPath: Self.file.path) {
@@ -302,7 +327,7 @@ final class AppModel: SyncHost {
         }
         hasDraft = FileManager.default.fileExists(atPath: Self.draft.path)
         hasPrevious = FileManager.default.fileExists(atPath: Self.old.path)
-        if budget.isEmpty { recalc() } else { change(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado") { _ in } }
+        postDueIfNeeded()
         previous = nil
     }
 
