@@ -182,7 +182,11 @@ struct AssignSheet: View {
     @State private var suggestion = AssignMode.need
     @State private var suggesting = false
     @State private var explain = false
+    @State private var groups: [PotGroup] = []
+    @State private var lacking = 0
     @FocusState private var focus: String?
+
+    private struct PotGroup { var name: String; var pots: [Pot] }
 
     /// Só é gravado quando a digitação termina, e no mês em que começou.
     private struct Draft: Equatable { var key: String; var month: String; var value: Int }
@@ -216,6 +220,10 @@ struct AssignSheet: View {
         .sheets($sheet)
         .sheet(isPresented: $suggesting) { DistributeSheet(start: suggestion) }
         .redAccounts($explain)
+        .onAppear { refreshCache() }
+        .onChange(of: model.budget) { refreshCache() }
+        .onChange(of: model.month) { refreshCache() }
+        .onChange(of: model.today) { refreshCache() }
         .onChange(of: focus) { commit() }
         .onChange(of: model.budget.assigned) { old, new in
             if new == undone { undone = nil } else { history.append(old) }
@@ -224,11 +232,25 @@ struct AssignSheet: View {
         .onDisappear { finish() }
     }
 
+    private func refreshCache() {
+        let pots = model.pots
+        var byGroup: [String: [Pot]] = [:]
+        var groupOrder = model.budget.groups
+        for p in pots {
+            byGroup[p.group, default: []].append(p)
+            if !groupOrder.contains(p.group) { groupOrder.append(p.group) }
+        }
+        groups = groupOrder.compactMap { name in
+            guard let list = byGroup[name], !list.isEmpty else { return nil }
+            return PotGroup(name: name, pots: list)
+        }
+        lacking = model.month < model.now ? 0 : Engine.lacking(model.budget, model.calc, model.month, today: model.today)
+    }
+
     private var subtitle: String {
         let month = monthName(model.month).capitalizedFirst
         if model.month < model.now { return month }
-        let lack = Engine.lacking(model.budget, model.calc, model.month, today: model.today)
-        return lack > 0 ? "\(month) · faltam \(num(lack))" : month
+        return lacking > 0 ? "\(month) · faltam \(num(lacking))" : month
     }
 
     /// `all` grava mesmo o campo que ainda tem o teclado: antes de abrir outra coisa ou de fechar.
@@ -273,11 +295,7 @@ struct AssignSheet: View {
             .frame(width: 48, height: 48).background(.white, in: .circle)
     }
 
-    private var groups: [(name: String, pots: [Pot])] {
-        model.budget.groupList.map { g in (name: g, pots: model.pots.filter { $0.group == g }) }.filter { !$0.pots.isEmpty }
-    }
-
-    @ViewBuilder private func group(_ g: (name: String, pots: [Pot])) -> some View {
+    @ViewBuilder private func group(_ g: PotGroup) -> some View {
         let open = !closed.contains(g.name)
         GroupToggle(name: g.name, total: nil, open: open) { finish(); closed.formSymmetricDifference([g.name]) }
         if open {

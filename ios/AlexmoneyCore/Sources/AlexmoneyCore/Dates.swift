@@ -109,7 +109,7 @@ public enum Dates {
         return y >= 1970 && y <= 2150
     }
 
-    private static var calendar: Calendar { Calendar(identifier: .gregorian) }
+    private static let calendar = Calendar(identifier: .gregorian)
     public static func from(_ date: Date) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return "\(year(c.year ?? 2000))-\(pad(c.month ?? 1))-\(pad(c.day ?? 1))"

@@ -112,9 +112,41 @@ private struct TxEditor: View {
     @State private var cardBefore: String?            // cartão a devolver quando volta de Renda para Gasto
     @State private var choosing: Choice?
     @State private var nested: Sheet?
+    @State private var snapshot: Snapshot?
+    @State private var parseTask: Task<Void, Never>?
     @FocusState private var typing: Bool
     @FocusState private var naming: Bool
     @FocusState private var noting: Bool
+
+    private struct Snapshot {
+        let parser: Importer.TextParser
+        let baseQuickPotIds: [String]
+        let balances: [String: Int]
+        let owed: [Receivable]
+        let pastExpenses: [(tx: Tx, plainDesc: String)]
+
+        static func build(from budget: Budget) -> Snapshot {
+            let txList = budget.txList
+            let parser = Importer.TextParser(budget)
+            let most = 5
+            var ids: [String] = []
+            for x in txList.reversed() where x.kind == .expense {
+                if let c = x.cat, budget.cats[c]?.hidden == false, !ids.contains(c) { ids.append(c) }
+                if ids.count == most { break }
+            }
+            for p in budget.catList where ids.count < most && !p.hidden && !ids.contains(p.id) { ids.append(p.id) }
+            var balances: [String: Int] = [:]
+            for a in budget.accounts.values where !a.isCard {
+                balances[a.id] = Engine.accountBalance(budget, a.id)
+            }
+            let owed = Engine.receivables(budget)
+            var pastExpenses: [(tx: Tx, plainDesc: String)] = []
+            for x in txList.reversed() where x.kind == .expense && !x.isSplit && !x.desc.isEmpty {
+                pastExpenses.append((tx: x, plainDesc: Importer.plain(x.desc)))
+            }
+            return Snapshot(parser: parser, baseQuickPotIds: ids, balances: balances, owed: owed, pastExpenses: pastExpenses)
+        }
+    }
 
     init(initial: Tx, isNew: Bool = true, smart: Bool = false, rec: Recurring? = nil) {
         self.initial = initial
@@ -181,7 +213,7 @@ private struct TxEditor: View {
     }
     /// Gasto ou estorno à vista e de um pote só: dá para outra pessoa devolver uma parte.
     private var canShare: Bool { !fixed && t.isPurchase && t.split == nil && (card == nil || t.n == 1) }
-    private var owed: [Receivable] { Engine.receivables(model.budget) }
+    private var owed: [Receivable] { snapshot?.owed ?? [] }
 
     // ---------- tela ----------
     var body: some View {
@@ -236,7 +268,12 @@ private struct TxEditor: View {
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(dirty)
         .sensoryFeedback(.error, trigger: error) { $1 != nil }
-        .onAppear { if smart { typing = true } }
+        .onAppear {
+            refreshSnapshot()
+            if smart { typing = true }
+        }
+        .onDisappear { parseTask?.cancel(); parseTask = nil }
+        .onChange(of: model.budget) { refreshSnapshot() }
         .onChange(of: result) { error = nil }
         .onChange(of: amount) { if pj { suggestTax() }; if sharing && halved { t.share = amount / 2 } }
         .onChange(of: result.n) { _, n in if n > 1 { freq = once ? rec?.freq : nil } }
@@ -244,7 +281,7 @@ private struct TxEditor: View {
         .onChange(of: t.acc) { if !fixed { t.inv = nil } }
         .onChange(of: t.date) { if !fixed { t.inv = nil } }
         .onChange(of: t.to) { old, _ in fillPayment(before: old) }
-        .onChange(of: text) { understand() }
+        .onChange(of: text) { scheduleUnderstand() }
         .onChange(of: naming) { _, on in if !on { tidy() } }
     }
 
@@ -413,12 +450,7 @@ private struct TxEditor: View {
     /// Os potes dos últimos gastos; o escolhido sempre aparece.
     private var quickPots: [Pot] {
         let most = 5
-        var ids: [String] = []
-        for x in model.budget.txList.reversed() where x.kind == .expense {
-            if let c = visible(x.cat), !ids.contains(c) { ids.append(c) }
-            if ids.count == most { break }
-        }
-        for p in model.budget.catList where ids.count < most && !p.hidden && !ids.contains(p.id) { ids.append(p.id) }
+        var ids = snapshot?.baseQuickPotIds ?? []
         if let c = t.cat, model.budget.cats[c] != nil, !ids.contains(c) { if ids.count == most { ids[most - 1] = c } else { ids.append(c) } }
         return ids.compactMap { model.budget.cats[$0] }
     }
@@ -456,7 +488,7 @@ private struct TxEditor: View {
         let c = model.card(a.id)
         return Toggle(isOn: Binding { a.id == id } set: { _ in pick(a.id) }) {
             Text(a.label)
-            Text(c.map { "\(reais($0.toPay)), vence \(dayShort($0.next.due))" } ?? reais(Engine.accountBalance(model.budget, a.id)))
+            Text(c.map { "\(reais($0.toPay)), vence \(dayShort($0.next.due))" } ?? reais(snapshot?.balances[a.id] ?? 0))
             Image(systemName: a.isCard ? "creditcard" : "building.columns")
         }
     }
@@ -676,17 +708,22 @@ private struct TxEditor: View {
     }
 
     // ---------- frase e sugestões ----------
+    private func refreshSnapshot() { snapshot = Snapshot.build(from: model.budget) }
+    private func ensureSnapshot() -> Snapshot {
+        if let snapshot { return snapshot }
+        let built = Snapshot.build(from: model.budget)
+        snapshot = built
+        return built
+    }
     /// O último lugar que combina com o que está sendo escrito.
     private var past: Tx? {
         let q = Importer.plain(t.desc)
-        guard !q.isEmpty else { return nil }
-        return model.budget.txList.last {
-            guard $0.kind == .expense, !$0.isSplit, !$0.desc.isEmpty else { return false }
-            let name = Importer.plain($0.desc)
-            return name != q && name.contains(q)
-        }
+        guard !q.isEmpty, let snapshot else { return nil }
+        return snapshot.pastExpenses.first { $0.plainDesc != q && $0.plainDesc.contains(q) }?.tx
     }
     private func reuse(_ x: Tx) {
+        parseTask?.cancel()
+        parseTask = nil
         locked = true
         if !pickedPot, let c = visible(x.cat) { t.cat = c }       // conta e pote escolhidos no toque ficam
         if !pickedAccount && model.activeAccounts.contains(where: { $0.id == x.acc }) { t.acc = x.acc }
@@ -697,15 +734,31 @@ private struct TxEditor: View {
 
     private func visible(_ c: String?) -> String? { c.flatMap { model.budget.cats[$0]?.hidden == false ? $0 : nil } }
 
+    private func scheduleUnderstand() {
+        parseTask?.cancel()
+        parseTask = Task {
+            try? await Task.sleep(for: .milliseconds(130))
+            guard !Task.isCancelled else { return }
+            parseTask = nil
+            understand()
+        }
+    }
+    private func flushUnderstand() {
+        guard parseTask != nil else { return }
+        parseTask?.cancel()
+        parseTask = nil
+        understand()
+    }
     private func understand() {
+        let parser = ensureSnapshot().parser
         if !smart || locked || t.kind == .transfer {
             t.desc = text
-            if t.isPurchase && t.split == nil && isNew && !pickedPot { t.cat = visible(Importer.guessCat(model.budget, text)) }
+            if t.isPurchase && t.split == nil && isNew && !pickedPot { t.cat = visible(parser.guessCat(text)) }
             return
         }
         // Valor digitado à mão não é trocado; conta, data, parcelas e nome continuam vindo da frase.
         let byHand = amount != 0 && amount != parsed
-        let x = Importer.parseText(model.budget, text, today: model.today, value: byHand ? amount : nil, usual: initial.acc)
+        let x = parser.parseText(text, today: model.today, value: byHand ? amount : nil, usual: initial.acc)
         if !byHand { parsed = x.v; amount = x.v }
         t.desc = x.desc
         if !pickedKind && t.split == nil { t.kind = x.kind }
@@ -717,8 +770,9 @@ private struct TxEditor: View {
     }
     /// Ao sair do campo, fica só o nome: o resto da frase já foi para as outras linhas.
     private func tidy() {
+        flushUnderstand()
         if smart && !locked && amount != 0 { locked = true; text = t.desc }
-        if t.isPurchase && t.cat == nil && t.split == nil && !pickedPot { t.cat = visible(Importer.guessCat(model.budget, t.desc)) }
+        if t.isPurchase && t.cat == nil && t.split == nil && !pickedPot { t.cat = visible(ensureSnapshot().parser.guessCat(t.desc)) }
     }
 
     // ---------- ações ----------
@@ -743,6 +797,7 @@ private struct TxEditor: View {
     private func suggestTax() { t.tax = Int((Double(amount) * model.budget.settings.taxPct / 100).rounded()) }
 
     private func submit() {
+        flushUnderstand()
         tidy()
         do { try save(); dismiss() } catch let e as Invalid { withAnimation { error = e.message } } catch { self.error = "Não foi possível salvar." }
     }
