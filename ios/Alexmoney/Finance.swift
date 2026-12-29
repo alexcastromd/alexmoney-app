@@ -52,13 +52,14 @@ struct Panel<Content: View>: View {
     var color = Color.band
     var water = Color.water
     var level: Double?
+    var moving = true
     @ViewBuilder var content: Content
     var body: some View {
         content
             .frame(maxWidth: .infinity)
             .padding(20)
             .foregroundStyle(.white)
-            .background { ZStack { color; if let level { Water(level: level, color: water) } } }
+            .background { ZStack { color; if let level { Water(level: level, color: water, moving: moving) } } }
             .clipShape(.rect(cornerRadius: 26))
             .animation(.smooth(duration: 0.5), value: level)
             .heroRow()
@@ -75,7 +76,7 @@ struct AmountPanel: View {
     var level: Double?
     @FocusState private var focused: Bool
     var body: some View {
-        Panel(color: color, water: water, level: level) {
+        Panel(color: color, water: water, level: level, moving: !focused) {
             VStack(spacing: 4) {
                 Text(title).font(.subheadline.weight(.medium))
                 CentsField(title: title, value: $value, focus: $focused)

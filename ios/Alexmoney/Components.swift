@@ -33,8 +33,15 @@ struct Jar: View {
                 tint.opacity(0.2)
                 icon.foregroundStyle(tint)
                 if level > 0 && !over {
-                    water(color)
-                    icon.foregroundStyle(.white).mask { water(.black) }
+                    if symbol == nil {
+                        water(color)
+                    } else {
+                        ZStack {
+                            color
+                            icon.foregroundStyle(.white)
+                        }
+                        .mask { water(.black) }
+                    }
                 }
             }
             .frame(width: width, height: width * 1.1)
@@ -79,6 +86,32 @@ struct Wave: Shape {
     }
 }
 
+private struct WaveKey: Hashable {
+    var width: Double
+    var length: Double
+}
+
+private struct MovingWave: View {
+    var color: Color
+    var wave: Double
+    var length: Double
+    var width: Double
+    @State private var shifted = false
+
+    private var wavelength: Double { 2 * .pi * length }
+
+    var body: some View {
+        Wave(phase: 0, height: wave, length: length)
+            .fill(color)
+            .frame(width: width + wavelength)
+            .offset(x: shifted ? -wavelength : 0)
+            .animation(.linear(duration: 2 * .pi / 0.8).repeatForever(autoreverses: false), value: shifted)
+            .frame(width: width, alignment: .leading)
+            .clipped()
+            .task { shifted = true }
+    }
+}
+
 struct Water: View {
     var level: Double                // 0 a 1
     var color: Color
@@ -86,20 +119,28 @@ struct Water: View {
     var length = 48.0
     var moving = true
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
+
+    private var active: Bool { moving && !still && !PhotoTour.on && scenePhase == .active && visible && length > 0 }
+
     var body: some View {
         GeometryReader { g in
             Group {
-                if moving && !still && !PhotoTour.on {
-                    TimelineView(.animation(minimumInterval: 1 / 30)) { t in
-                        Wave(phase: t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 0.8, height: wave, length: length).fill(color)
-                    }
+                if active && g.size.width > 0 {
+                    MovingWave(color: color, wave: wave, length: length, width: Double(g.size.width))
+                        .id(WaveKey(width: Double(g.size.width), length: length))
+                        .transition(.identity)
                 } else {
                     Wave(phase: 0, height: wave, length: length).fill(color)
+                        .transition(.identity)
                 }
             }
             .frame(height: g.size.height * min(1, max(0, level)))
             .frame(maxHeight: .infinity, alignment: .bottom)
         }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
         .accessibilityHidden(true)
     }
 }
@@ -109,13 +150,14 @@ struct Band<Content: View>: View {
     var level: Double?
     var color = Color.band
     var water = Color.water
+    var moving = true
     @ViewBuilder var content: Content
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, side).padding(.top, 4).padding(.bottom, 16)
             .foregroundStyle(.white)
-            .background { ZStack { color; if let level { Water(level: level, color: water) } } }
+            .background { ZStack { color; if let level { Water(level: level, color: water, moving: moving) } } }
             .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26))
             .background(alignment: .top) { color.frame(height: 700).offset(y: -699) }      // ao puxar a tela para baixo
             .animation(.smooth(duration: 0.6), value: level)

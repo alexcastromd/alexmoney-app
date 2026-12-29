@@ -170,6 +170,7 @@ private struct PotFormFields: View {
     @State private var newGroup = ""
     @State private var addingGroup = false
     @State private var removeError: String?
+    @FocusState private var focusedField: String?
     @Environment(\.dismiss) private var dismiss
 
     init(id: String?, initial: Pot, now: String) {
@@ -192,7 +193,7 @@ private struct PotFormFields: View {
             let level = full > 0 ? max(0, Double(env.avail) / Double(full)) : 0
             Section {
                 VStack(spacing: 10) {
-                    Jar(level: level, color: look.color, symbol: look.symbol, width: 104, moving: true)
+                    Jar(level: level, color: look.color, symbol: look.symbol, width: 104, moving: focusedField == nil)
                     Text(p.name.isEmpty ? "Seu pote" : p.name).font(.title2.weight(.bold)).foregroundStyle(p.name.isEmpty ? Color.soft : Color.primary)
                     Text(kind == nil || value == 0 ? "Sem meta" : "Meta de \(reais(value))").font(.subheadline).foregroundStyle(Color.soft).monospacedDigit()
                 }
@@ -209,8 +210,8 @@ private struct PotFormFields: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $p.name, prompt: "Mercado")
-                if addingGroup { TextRow(title: "Novo grupo", symbol: "folder", text: $newGroup, prompt: "Nome do grupo") } else {
+                TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: $p.name, prompt: "Mercado").focused($focusedField, equals: "name")
+                if addingGroup { TextRow(title: "Novo grupo", symbol: "folder", text: $newGroup, prompt: "Nome do grupo").focused($focusedField, equals: "group") } else {
                     Picker(selection: $p.group) { ForEach(model.budget.groupList.contains(p.group) ? model.budget.groupList : model.budget.groupList + [p.group], id: \.self) { Text($0) } } label: { FieldLabel(title: "Grupo", symbol: "folder") }
                     Button("Criar outro grupo") { addingGroup = true }
                 }
@@ -222,11 +223,11 @@ private struct PotFormFields: View {
                     Text("Completar até").tag(GoalKind?.some(.refill))
                     Text("Juntar até uma data").tag(GoalKind?.some(.by))
                 } label: { FieldLabel(title: "Meta", symbol: "target") }
-                if kind != nil { AmountField(title: "Valor", symbol: "banknote", value: $value) }
+                if kind != nil { AmountField(title: "Valor", symbol: "banknote", value: $value, focus: FieldFocus(state: $focusedField, id: "value")) }
                 if kind == .month {
                     Toggle("Parar ao juntar um total", isOn: $capped.animation())
                     if capped {
-                        AmountField(title: "Total", symbol: "flag.checkered", value: $cap)
+                        AmountField(title: "Total", symbol: "flag.checkered", value: $cap, focus: FieldFocus(state: $focusedField, id: "cap"))
                         let cost = Engine.usualCost(model.budget, model.calc, model.now)
                         if cost > 0 { ForEach([3, 6], id: \.self) { n in Button("\(n) meses de gastos: \(reais(n * cost))") { cap = n * cost } } }
                     }
@@ -239,8 +240,8 @@ private struct PotFormFields: View {
                 }
             } footer: { if let kind { Text(help(kind)) } }
             Section {
-                TextRow(title: "Palavras", symbol: "text.magnifyingglass", text: $p.words, prompt: "padaria, feira")
-                TextRow(title: "Anotação", symbol: "note.text", text: $p.note)
+                TextRow(title: "Palavras", symbol: "text.magnifyingglass", text: $p.words, prompt: "padaria, feira").focused($focusedField, equals: "words")
+                TextRow(title: "Anotação", symbol: "note.text", text: $p.note).focused($focusedField, equals: "note")
             } footer: { Text("Lançamentos com estas palavras caem neste pote. Separe por vírgula.") }
             if let id, id != model.budget.settings.taxCat, !model.budget.loans.values.contains(where: { $0.cat == id }) {
                 Section {
