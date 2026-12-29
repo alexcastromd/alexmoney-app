@@ -3,16 +3,50 @@ import Foundation
 
 public func pad(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
 
-func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : -((-a + b - 1) / b) }
+private func saturatingAdd(_ a: Int, _ b: Int) -> Int {
+    let (res, overflow) = a.addingReportingOverflow(b)
+    if overflow { return b >= 0 ? Int.max : Int.min }
+    return res
+}
+
+private func saturatingSub(_ a: Int, _ b: Int) -> Int {
+    let (res, overflow) = a.subtractingReportingOverflow(b)
+    if overflow { return b >= 0 ? Int.min : Int.max }
+    return res
+}
+
+private func saturatingMul(_ a: Int, _ b: Int) -> Int {
+    let (res, overflow) = a.multipliedReportingOverflow(by: b)
+    if overflow { return (a < 0) == (b < 0) ? Int.max : Int.min }
+    return res
+}
+
+func floorDiv(_ a: Int, _ b: Int) -> Int {
+    guard b != 0 else { return 0 }
+    let (q, overflow) = a.dividedReportingOverflow(by: b)
+    if overflow { return Int.max }
+    let r = a.remainderReportingOverflow(dividingBy: b).partialValue
+    if r != 0 && ((a < 0) != (b < 0)) {
+        let (adj, subOverflow) = q.subtractingReportingOverflow(1)
+        return subOverflow ? Int.min : adj
+    }
+    return q
+}
 
 public enum Dates {
+    private static let minMonthIndex = 0                  // 0000-01
+    private static let maxMonthIndex = 9999 * 12 + 11     // 9999-12
+    private static let minDayNumber = -719_528            // 0000-01-01
+    private static let maxDayNumber = 2_932_896           // 9999-12-31
+
     static func parts(_ s: String) -> (y: Int, m: Int, d: Int) {
         let p = s.split(separator: "-").map { Int($0) ?? 0 }
         return (p.first ?? 0, p.count > 1 ? p[1] : 1, p.count > 2 ? p[2] : 1)
     }
 
     static func year(_ y: Int) -> String {
-        let s = String(max(0, y))
+        let clamped = min(9999, max(0, y))
+        let s = String(clamped)
         return String(repeating: "0", count: max(0, 4 - s.count)) + s
     }
 
@@ -29,13 +63,18 @@ public enum Dates {
     }
 
     public static func add(_ m: String, _ n: Int) -> String {
-        let p = parts(m), t = p.y * 12 + p.m - 1 + n
-        return "\(year(floorDiv(t, 12)))-\(pad(t - floorDiv(t, 12) * 12 + 1))"
+        let p = parts(m)
+        let base = saturatingAdd(saturatingMul(p.y, 12), saturatingSub(p.m, 1))
+        let raw = saturatingAdd(base, n)
+        let t = min(maxMonthIndex, max(minMonthIndex, raw))
+        return "\(year(t / 12))-\(pad(t % 12 + 1))"
     }
 
     public static func diff(_ a: String, _ b: String) -> Int {
         let x = parts(a), y = parts(b)
-        return (y.y - x.y) * 12 + y.m - x.m
+        let dy = saturatingMul(saturatingSub(y.y, x.y), 12)
+        let dm = saturatingSub(y.m, x.m)
+        return saturatingAdd(dy, dm)
     }
 
     public static func daysIn(_ m: String) -> Int {
@@ -48,24 +87,30 @@ public enum Dates {
 
     /// Dias corridos desde 1970-01-01.
     public static func number(_ date: String) -> Int {
-        let p = parts(date), y = p.m <= 2 ? p.y - 1 : p.y
+        let p = parts(date)
+        let clampedY = min(9999, max(0, p.y))
+        let clampedM = min(12, max(1, p.m))
+        let clampedD = min(31, max(1, p.d))
+        let y = clampedM <= 2 ? clampedY - 1 : clampedY
         let era = floorDiv(y, 400), yoe = y - era * 400
-        let doy = (153 * (p.m + (p.m > 2 ? -3 : 9)) + 2) / 5 + p.d - 1
+        let doy = (153 * (clampedM + (clampedM > 2 ? -3 : 9)) + 2) / 5 + clampedD - 1
         return era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
     }
 
     public static func from(number n: Int) -> String {
-        let z = n + 719_468, era = floorDiv(z, 146_097), doe = z - era * 146_097
+        let clamped = min(maxDayNumber, max(minDayNumber, n))
+        let z = clamped + 719_468, era = floorDiv(z, 146_097), doe = z - era * 146_097
         let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
         let doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153
         let m = mp < 10 ? mp + 3 : mp - 9
         return "\(year(yoe + era * 400 + (m <= 2 ? 1 : 0)))-\(pad(m))-\(pad(doy - (153 * mp + 2) / 5 + 1))"
     }
 
-    public static func add(days: Int, to date: String) -> String { from(number: number(date) + days) }
+    public static func add(days: Int, to date: String) -> String { from(number: saturatingAdd(number(date), days)) }
 
     /// Domingo de Páscoa (calendário gregoriano).
     private static func easter(_ y: Int) -> String {
+        let y = min(9999, max(0, y))
         let a = y % 19, b = y / 100, c = y % 100, h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30
         let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7, m = (a + 11 * h + 22 * l) / 451, n = h + l - 7 * m + 114
         return "\(year(y))-\(pad(n / 31))-\(pad(n % 31 + 1))"
@@ -86,7 +131,13 @@ public enum Dates {
     /// O próprio dia, se os bancos abrem; senão, o primeiro dia útil depois.
     public static func businessDay(_ date: String) -> String {
         var d = date
-        while isHoliday(d) { d = add(days: 1, to: d) }
+        var steps = 0
+        while isHoliday(d) && steps < 14 {
+            let next = add(days: 1, to: d)
+            if next == d { break }
+            d = next
+            steps += 1
+        }
         return d
     }
 

@@ -289,23 +289,46 @@ public enum Engine {
         return fit.first { $0.left == value } ?? fit.first
     }
 
+    private static let maxMonthIterations = 2400
+
+    private static func clampReasonableMonth(_ s: String) -> String? {
+        if Dates.isReasonableMonth(s) { return s }
+        let u = Array(s.utf8)
+        guard u.count == 7, u[4] == 45,
+              u.enumerated().allSatisfy({ $0 == 4 || (48...57).contains($1) }) else { return nil }
+        let p = Dates.parts(s)
+        guard (1...12).contains(p.m) else { return nil }
+        return Dates.makeMonth(year: p.y, month: p.m)
+    }
+
     // ---------- orçamento ----------
     /// Calcula todos os meses, do primeiro lançamento até `until`.
     public static func compute(_ b: Budget, until: String) -> Calc {
+        guard let boundedUntil = clampReasonableMonth(until) else { return Calc() }
         let accounts = b.accounts, txs = b.txList
         let cards = b.accountList.filter(\.isCard).map(\.id)
         var lines: [String: [Line]] = [:], byMonth: [String: [Tx]] = [:]
+        var minTxMonth: String? = nil
         for t in txs {
-            byMonth[Dates.month(t.date), default: []].append(t)
+            let tm = Dates.month(t.date)
+            byMonth[tm, default: []].append(t)
+            if let clamped = clampReasonableMonth(tm) {
+                if let cur = minTxMonth {
+                    if clamped < cur { minTxMonth = clamped }
+                } else {
+                    minTxMonth = clamped
+                }
+            }
             if t.isPurchase { for l in expand(t, accounts) { lines[l.month, default: []].append(l) } }
         }
         let assignedMonths = b.assigned.filter { $0.value.values.contains { $0 != 0 } }.keys
-        let start = min(until, txs.first.map { Dates.month($0.date) } ?? until, assignedMonths.min() ?? until)
+        let minAssignedMonth = assignedMonths.compactMap(clampReasonableMonth).min()
+        let start = min(boundedUntil, minTxMonth ?? boundedUntil, minAssignedMonth ?? boundedUntil)
 
         var calc = Calc()
-        calc.start = start; calc.until = until
-        var carry: [String: Int] = [:], rta = 0, lost = 0, cash = 0, m = start
-        while m <= until {
+        calc.start = start; calc.until = boundedUntil
+        var carry: [String: Int] = [:], rta = 0, lost = 0, cash = 0, m = start, steps = 0
+        while m <= boundedUntil && steps < maxMonthIterations {
             var cats: [String: Envelope] = [:]
             for (id, v) in carry { cats[id, default: Envelope()].carry = v }
             for c in cards where cats[cardKey(c)] == nil { cats[cardKey(c)] = Envelope() }
@@ -373,7 +396,10 @@ public enum Engine {
                 if c.avail > 0 { carry[id] = c.avail }
             }
             calc.months[m] = MonthResult(month: m, cats: cats, income: income, earned: earned, assigned: total, rta: rta, overCash: lost, overCard: overCard, cash: cash)
-            m = Dates.add(m, 1)
+            let next = Dates.add(m, 1)
+            if next <= m { break }
+            m = next
+            steps += 1
         }
         return calc
     }
@@ -382,11 +408,16 @@ public enum Engine {
     /// sem renda desses mesmos meses para bancar.
     public static func free(_ calc: Calc, _ m: String) -> Int {
         guard let here = calc.months[m] else { return 0 }
-        var run = 0, worst = 0, k = Dates.add(m, 1)
-        while k <= calc.until {
-            if let x = calc.months[k] { run += x.assigned - x.income }
-            worst = max(worst, run)
-            k = Dates.add(k, 1)
+        var run = 0, worst = 0, k = Dates.add(m, 1), steps = 0
+        if k > m {
+            while k <= calc.until && steps < maxMonthIterations {
+                if let x = calc.months[k] { run += x.assigned - x.income }
+                worst = max(worst, run)
+                let next = Dates.add(k, 1)
+                if next <= k { break }
+                k = next
+                steps += 1
+            }
         }
         return here.rta - worst
     }
@@ -394,11 +425,16 @@ public enum Engine {
     /// Quanto faltará no mês seguinte por causa dos estouros de `m`, mesmo que hoje o livre pareça bastar.
     public static func shortfall(_ calc: Calc, _ m: String) -> Int {
         guard let here = calc.months[m], here.overCash > 0 else { return 0 }
-        var run = here.overCash, worst = 0, k = Dates.add(m, 1)
-        while k <= calc.until {
-            if let x = calc.months[k] { run += x.assigned - x.income }
-            worst = max(worst, run)
-            k = Dates.add(k, 1)
+        var run = here.overCash, worst = 0, k = Dates.add(m, 1), steps = 0
+        if k > m {
+            while k <= calc.until && steps < maxMonthIterations {
+                if let x = calc.months[k] { run += x.assigned - x.income }
+                worst = max(worst, run)
+                let next = Dates.add(k, 1)
+                if next <= k { break }
+                k = next
+                steps += 1
+            }
         }
         return max(0, worst - here.rta) - max(0, -free(calc, m))
     }
@@ -452,18 +488,48 @@ public enum Engine {
         case .refill: need = t.v - (m > current ? 0 : row.carry) - put(row)
         case .by:
             ask = 0
-            guard var d = t.by else { break }
-            if let rep = t.rep, rep > 0 { while d < m { d = Dates.add(d, rep) } }
+            guard Dates.isReasonableMonth(m), var d = t.by, Dates.isReasonableMonth(d) else { break }
+            if let rep = t.rep, rep > 0 {
+                var repSteps = 0
+                while d < m && repSteps < maxMonthIterations {
+                    let next = Dates.add(d, rep)
+                    if next <= d { break }
+                    d = next
+                    repSteps += 1
+                }
+            }
             due = d
             if d >= m {
                 // Conta o que foi distribuído no período, não o saldo: pagar o IPVA em 3 vezes não reabre a meta.
-                let since = t.since ?? m, begin = t.rep.map { max(since, Dates.add(d, 1 - $0)) } ?? since
+                let since: String
+                if let s = t.since, Dates.isReasonableMonth(s) { since = s } else { since = m }
+                let begin: String
+                if let rep = t.rep, rep > 0 {
+                    begin = max(since, Dates.add(d, 1 - min(rep, maxMonthIterations)))
+                } else {
+                    begin = since
+                }
                 var got = begin > current ? 0 : calc.envelope(begin, cat.id).carry, k = begin
-                while k < m { got += put(calc.envelope(k, cat.id)); k = Dates.add(k, 1) }
+                var gotSteps = 0
+                while k < m && gotSteps < maxMonthIterations {
+                    got += put(calc.envelope(k, cat.id))
+                    let next = Dates.add(k, 1)
+                    if next <= k { break }
+                    k = next
+                    gotSteps += 1
+                }
                 k = begin
-                while k <= m { used += calc.envelope(k, cat.id).spent; k = Dates.add(k, 1) }
+                var usedSteps = 0
+                while k <= m && usedSteps < maxMonthIterations {
+                    used += calc.envelope(k, cat.id).spent
+                    let next = Dates.add(k, 1)
+                    if next <= k { break }
+                    k = next
+                    usedSteps += 1
+                }
                 if t.bal && begin <= current { got = row.carry }      // olha o saldo do pote: o que saiu volta a ser pedido
-                let left = Dates.diff(m, d) + 1
+                let diff = Dates.diff(m, d)
+                let left = max(1, diff == Int.max ? Int.max : diff + 1)
                 ask = (max(0, t.v - got) + left - 1) / left
                 need = ask - put(row)
             }
@@ -494,7 +560,7 @@ public enum Engine {
     }
 
     public static func invoices(_ b: Budget, _ cardId: String, today: String) -> Invoices {
-        guard let card = b.accounts[cardId] else { return Invoices(list: [], rolled: 0, credit: 0) }
+        guard let card = b.accounts[cardId], Dates.isReasonableDate(today) else { return Invoices(list: [], rolled: 0, credit: 0) }
         var map: [String: Invoice] = [:], pool = 0, payments: [(date: String, v: Int)] = []
         func add(_ inv: String, _ l: Line?) {
             var i = map[inv] ?? Invoice(inv: inv, close: closeDate(card, inv), due: dueDate(card, inv))
@@ -528,8 +594,13 @@ public enum Engine {
             all[x] = i
         }
         // Vale o último vencimento que já passou, mesmo de um mês sem compras: não pagar o mínimo dele é atraso.
-        var last = Dates.month(today)
-        while dueDate(card, last) >= today { last = Dates.add(last, -1) }
+        var last = Dates.month(today), steps = 0
+        while dueDate(card, last) >= today && steps < 24 {
+            let prev = Dates.add(last, -1)
+            if prev >= last { break }
+            last = prev
+            steps += 1
+        }
         let due = dueDate(card, last), paid = payments.reduce(0) { $0 + ($1.date <= due ? $1.v : 0) }
         if paid >= minimumNeeded(all, upTo: last, pct: card.minimumPercent) {
             for x in all.indices where all[x].late { all[x].revolving = true }

@@ -352,6 +352,7 @@ extension Budget {
 
     /// `usual`: conta escolhida na tela, para o agendado que não diz a dele.
     public mutating func apply(_ item: ImportItem, usual: String? = nil, today: String, aliases: [String: String] = [:]) throws {
+        guard Dates.isReasonableDate(today) else { throw Invalid("Data inválida.") }
         switch item.what {
         case .account(let r): try add(r, today: today)
         case .pot(let r): try add(r, today: today)
@@ -470,6 +471,7 @@ extension Budget {
     }
 
     private mutating func add(_ r: ScheduleRow, usual: String?, today: String, aliases: [String: String] = [:]) throws {
+        guard Dates.isReasonableDate(today), Dates.isReasonableDate(r.next) else { throw Invalid("Data inválida.") }
         let cash = r.kind != .expense
         guard let acc = r.acc == nil ? usual.flatMap({ accounts[$0] }) : account(named: r.acc ?? "", cash: cash, aliases: aliases) else { throw Invalid(r.acc.map { "Não achei a conta \"\($0)\"." } ?? "Escolha a conta.") }
         var t = Tx(kind: r.kind, acc: acc.id, v: r.v, date: r.next, desc: r.desc, n: acc.isCard ? r.n : 1, note: r.note)
@@ -481,10 +483,18 @@ extension Budget {
         if r.kind == .income && r.pj { t.tax = companyTax(r.v); t.taxCat = t.tax > 0 ? settings.taxCat : nil }
         // Data que passou em algo que se repete: vale a próxima vez, sem lançar as que já foram.
         let day = Dates.day(r.next)
+        let maxScheduleSteps = 2400
+        var steps = 0
         while t.date < today {
-            guard let next = Engine.nextDate(r.freq, day: day, after: t.date) else { throw Invalid("A data já passou.") }
+            guard steps < maxScheduleSteps,
+                  let next = Engine.nextDate(r.freq, day: day, after: t.date),
+                  next > t.date else {
+                throw Invalid("A data já passou.")
+            }
             t.date = next
+            steps += 1
         }
+        guard Dates.isReasonableDate(t.date) else { throw Invalid("Data inválida.") }
         try validate(t, today: t.date)
         let existing = recurring(like: r)
         let key = existing?.id ?? r.key, next = t.date
