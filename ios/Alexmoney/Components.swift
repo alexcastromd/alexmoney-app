@@ -24,6 +24,7 @@ struct Jar: View {
     var symbol: String?              // o ícone fica dentro do pote: branco onde há água, na cor do pote onde não há
     var width = 34.0
     var moving = false
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         let tint = over ? Color.miss : color
         VStack(spacing: width * 0.06) {
@@ -31,10 +32,9 @@ struct Jar: View {
             ZStack {
                 Color.card
                 tint.opacity(0.2)
-                icon.foregroundStyle(tint)
+                if let symbol { icon(symbol).foregroundStyle(tint) }
                 if level > 0 && !over {
-                    water(color)
-                    icon.foregroundStyle(.white).mask { water(.black) }
+                    water
                 }
             }
             .frame(width: width, height: width * 1.1)
@@ -43,9 +43,35 @@ struct Jar: View {
         .animation(.smooth(duration: 0.5), value: level)
         .accessibilityHidden(true)
     }
-    private func water(_ c: Color) -> some View { Water(level: min(0.88, max(0.1, level * 0.88)), color: c, wave: width * 0.05, length: width * 0.24, moving: moving) }
-    private var icon: some View {
-        ZStack { if let symbol { Image(systemName: symbol).font(.system(size: width * 0.42, weight: .semibold)) } }.frame(width: width, height: width * 1.1)
+    @ViewBuilder private var water: some View {
+        if moving && !still && !PhotoTour.on {
+            TimelineView(.animation(minimumInterval: 1 / 30)) { t in
+                waterLayer(phase: Wave.phase(at: t.date))
+            }
+        } else {
+            waterLayer(phase: 0)
+        }
+    }
+    private func waterLayer(phase: Double) -> some View {
+        let fillHeight = width * 1.1 * min(0.88, max(0.1, level * 0.88))
+        let wave = Wave(phase: phase, height: width * 0.05, length: width * 0.24)
+        return ZStack {
+            wave.fill(color)
+                .frame(height: fillHeight)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+            if let symbol {
+                icon(symbol).foregroundStyle(.white).mask {
+                    wave.fill(.black)
+                        .frame(height: fillHeight)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+        }
+    }
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: width * 0.42, weight: .semibold))
+            .frame(width: width, height: width * 1.1)
     }
 }
 
@@ -75,6 +101,9 @@ struct Wave: Shape {
     var phase: Double
     var height: Double
     var length: Double
+    static func phase(at date: Date) -> Double {
+        date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 0.8
+    }
     func path(in r: CGRect) -> Path {
         var p = Path()
         p.move(to: CGPoint(x: 0, y: r.maxY))
@@ -99,7 +128,7 @@ struct Water: View {
             Group {
                 if moving && !still && !PhotoTour.on {
                     TimelineView(.animation(minimumInterval: 1 / 30)) { t in
-                        Wave(phase: t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 0.8, height: wave, length: length).fill(color)
+                        Wave(phase: Wave.phase(at: t.date), height: wave, length: length).fill(color)
                     }
                 } else {
                     Wave(phase: 0, height: wave, length: length).fill(color)
