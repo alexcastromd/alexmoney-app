@@ -50,6 +50,7 @@ struct HomeView: View {
         needs
         upcoming
         receivables
+        kept
         pins
     }
 
@@ -142,6 +143,11 @@ struct HomeView: View {
             let pay = model.budget.recList.first { $0.tx.kind == .income && $0.tx.acc == a.id }
             out.append(.init(id: "cheque-\(a.id)", title: "\(a.label) no vermelho", detail: num(balance) + (pay.map { ". Entra dinheiro \(dayShort($0.next))" } ?? ""), button: "Ver",
                              symbol: "building.columns.fill", color: .potOrange) { model.section = .accounts })
+        }
+        for g in model.accountGaps {
+            let other = model.cashAccounts.contains { $0.id != g.id }
+            out.append(.init(id: "saldo-\(g.id)", title: "Vai faltar em \(model.accountName(g.id))", detail: "Faltam \(num(g.lack)) para \(g.name), \(dayShort(g.date))", button: other ? "Transferir" : "Ver",
+                             symbol: "building.columns.fill", color: .potOrange, alertDetail: true) { if other { sheet = .topUp(g.id) } else { model.section = .accounts } })
         }
         for c in model.activeCards where c.rolled > 0 && c.lateSince != nil {
             let tag = c.revolving > 0 && c.unpaid == 0 ? "no rotativo" : "atrasada"
@@ -296,7 +302,7 @@ struct HomeView: View {
                 ForEach(allDues ? list : Array(list.prefix(short))) { d in
                     let hide = d.loanId != nil && model.hideDebts
                     let canPayLoan = d.loanId.flatMap { id in
-                        model.budget.loans[id].map { Dates.month(d.date) == model.now && !Engine.loanPaidThisMonth(model.budget, $0, month: model.now) && !model.cashAccounts.isEmpty }
+                        model.budget.loans[id].map { $0.acc == nil && Dates.month(d.date) == model.now && !Engine.loanPaidThisMonth(model.budget, $0, month: model.now) && !model.cashAccounts.isEmpty }
                     } ?? false
                     HStack(spacing: 8) {
                         Button(action: d.run) {
@@ -338,6 +344,19 @@ struct HomeView: View {
                         Button("Recebi") { sheet = .receive(r.id) }.buttonStyle(.bordered).accessibilityLabel("Recebi de \(owedTitle(r))")
                     }
                     .cardRow()
+                }
+            }
+        }
+    }
+
+    /// O que outras pessoas mandaram adiantado. Está na conta, mas não é seu para distribuir.
+    @ViewBuilder private var kept: some View {
+        let list = model.advances
+        if !list.isEmpty {
+            header("Dinheiro de outras pessoas")
+            Card {
+                ForEach(list) { a in
+                    Row(title: a.who, detail: "Guardado para as contas dessa pessoa", value: num(a.value)) { Seal(symbol: "person.fill", color: .potMint) }.cardRow()
                 }
             }
         }
