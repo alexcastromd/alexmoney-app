@@ -175,7 +175,6 @@ struct PlasticCard: View {
         .frame(maxWidth: .infinity, minHeight: 200)
         .background(LinearGradient(colors: [colors.0, colors.1], startPoint: .topLeading, endPoint: .bottomTrailing))
         .clipShape(.rect(cornerRadius: 22)).contentShape(.rect(cornerRadius: 22))
-        .animation(.smooth, value: name)
         .accessibilityElement(children: .combine)
     }
     private var chip: some View {
@@ -270,7 +269,6 @@ struct AccountPanel<Value: View>: View {
         .frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 20)
         .background(Color.card)
         .clipShape(.rect(cornerRadius: 26))
-        .animation(.smooth, value: name)
         .heroRow()
     }
 }
