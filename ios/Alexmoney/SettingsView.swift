@@ -139,12 +139,17 @@ struct SettingsView: View {
                 line("Avisar vencimentos", "bell.fill", .potRed) {
                     Toggle("Avisar vencimentos", isOn: $due).labelsHidden()
                         .onChange(of: due) { _, on in
+                            if !on {
+                                DueNotices.clear()
+                                return
+                            }
                             Task {
-                                if on, await DueNotices.ask() == false {
+                                if await DueNotices.ask() == false {
                                     due = false
                                     model.toast = .init(text: "Libere as notificações do Alexmoney em Ajustes", failed: true)
+                                    return
                                 }
-                                model.rescheduleNotices()
+                                if due { model.rescheduleNotices() }
                             }
                         }
                 }
