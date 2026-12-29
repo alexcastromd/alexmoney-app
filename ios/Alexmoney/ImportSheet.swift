@@ -182,6 +182,12 @@ private struct SectionCount: Identifiable {
 }
 
 struct ImportSheet: View {
+    private struct PlanKey: Equatable, Sendable {
+        var budget: Budget
+        var state: ImportBatchState
+        var today: String
+    }
+
     @Environment(AppModel.self) private var model
     var account = ""
     /// Arquivo que chegou pelo botão Compartilhar.
@@ -193,43 +199,51 @@ struct ImportSheet: View {
     @State private var problem: String?
     @State private var pasting = false
     @State private var pasted = ""
-
-    private var plan: ImportBatchPlan {
-        ImportBatch.plan(on: model.budget, state: state, today: model.today)
-    }
+    @State private var cachedPlan: ImportBatchPlan?
+    @State private var plannedKey: PlanKey?
+    @State private var lineContext: ImportLineContext?
+    @State private var planning = false
+    @State private var readingTasks = 0
+    @State private var loadGeneration = 0
 
     private var hasFiles: Bool { !state.files.isEmpty }
+    private var reading: Bool { readingTasks > 0 }
+    private var planKey: PlanKey { PlanKey(budget: model.budget, state: state, today: model.today) }
+    private var isPlanStale: Bool { hasFiles && (planning || cachedPlan == nil || plannedKey != planKey) }
 
     var body: some View {
-        let p = plan
-        let cashItems = p.items.filter { if case .account(let r) = $0.item.what { return r.type == .cash }; return false }
-        let cardItems = p.items.filter { if case .account(let r) = $0.item.what { return r.type == .card }; return false }
-        let potItems = p.items.filter { if case .pot = $0.item.what { return true }; return false }
-        let schedItems = p.items.filter { if case .schedule = $0.item.what { return true }; return false }
-        let loanItems = p.items.filter { if case .loan = $0.item.what { return true }; return false }
-        let statementFiles = p.files.filter { $0.source == .statement && (!$0.rows.isEmpty || $0.gap != nil) }
-        let invoiceFiles = p.files.filter { $0.source == .invoice && (!$0.rows.isEmpty || $0.gap != nil) }
-        let looseFiles = p.files.filter { $0.source == nil && !$0.rows.isEmpty }
+        let p = cachedPlan
+        let cashItems = p?.items.filter { if case .account(let r) = $0.item.what { return r.type == .cash }; return false } ?? []
+        let cardItems = p?.items.filter { if case .account(let r) = $0.item.what { return r.type == .card }; return false } ?? []
+        let potItems = p?.items.filter { if case .pot = $0.item.what { return true }; return false } ?? []
+        let schedItems = p?.items.filter { if case .schedule = $0.item.what { return true }; return false } ?? []
+        let loanItems = p?.items.filter { if case .loan = $0.item.what { return true }; return false } ?? []
+        let statementFiles = p?.files.filter { $0.source == .statement && (!$0.rows.isEmpty || $0.gap != nil) } ?? []
+        let invoiceFiles = p?.files.filter { $0.source == .invoice && (!$0.rows.isEmpty || $0.gap != nil) } ?? []
+        let looseFiles = p?.files.filter { $0.source == nil && !$0.rows.isEmpty } ?? []
         let present = presentSections(
-            cash: cashItems, cards: cardItems, pots: potItems, groupOrderCount: p.groupOrder.count,
+            cash: cashItems, cards: cardItems, pots: potItems, groupOrderCount: p?.groupOrder.count ?? 0,
             statements: statementFiles, invoices: invoiceFiles, loose: looseFiles,
-            schedules: schedItems, loans: loanItems, dist: p.distributionMonths
+            schedules: schedItems, loans: loanItems, dist: p?.distributionMonths ?? []
         )
         let currentFilter = activeFilter.flatMap { f in present.contains(where: { $0.section == f }) ? f : nil }
-        let openAccounts = p.staged.accountList.filter { !$0.archived }
+        let openAccounts = p?.staged.accountList.filter { !$0.archived } ?? model.activeAccounts
 
         FormSheet(
             title: sheetTitle(present: present),
             confirm: hasFiles ? "Importar" : nil,
-            enabled: p.canImport,
+            enabled: (p?.canImport ?? false) && !isPlanStale && !reading,
             dirty: hasFiles,
             back: !hasFiles && chosenKind != nil && account.isEmpty ? { chosenKind = nil; problem = nil; pasting = false } : nil,
-            confirmPrompt: p.exceedsFree ? ConfirmPrompt(
-                title: "Passa do dinheiro livre",
-                message: overFreeMessage(p),
-                button: "Importar mesmo assim"
-            ) : nil
+            confirmPrompt: p.flatMap { plan in
+                plan.exceedsFree ? ConfirmPrompt(
+                    title: "Passa do dinheiro livre",
+                    message: overFreeMessage(plan),
+                    button: "Importar mesmo assim"
+                ) : nil
+            }
         ) {
+            guard let p = cachedPlan, !isPlanStale, !reading else { return }
             model.change(summary(p), action: "import", source: .importFile) { b in
                 ImportBatch.commit(p, into: &b)
             }
@@ -240,9 +254,10 @@ struct ImportSheet: View {
                 } else {
                     kindPickerContent
                 }
-            } else {
+            } else if let p {
                 loadedContent(
                     p: p,
+                    lineContext: lineContext ?? ImportLineContext(staged: p.staged, potGroups: PotGroups(budget: p.staged)),
                     present: present,
                     filter: currentFilter,
                     openAccounts: openAccounts,
@@ -255,15 +270,45 @@ struct ImportSheet: View {
                     schedItems: schedItems,
                     loanItems: loanItems
                 )
+            } else {
+                Section {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Preparando conferência...")
+                            .foregroundStyle(Color.soft)
+                    }
+                }
             }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
-            let loaded: [(String?, String)] = urls.compactMap { url in
-                guard let data = try? readFile(url) else { return nil }
-                return (url.lastPathComponent, Importer.decode(data))
+            loadFiles(urls)
+        }
+        .task(id: planKey) {
+            guard !state.files.isEmpty else {
+                cachedPlan = nil
+                plannedKey = nil
+                lineContext = nil
+                planning = false
+                return
             }
-            appendTexts(loaded)
+            planning = true
+            let key = planKey
+            let worker = Task.detached(priority: .userInitiated) { () -> (ImportBatchPlan, ImportLineContext) in
+                let computed = ImportBatch.plan(on: key.budget, state: key.state, today: key.today)
+                let ctx = ImportLineContext(staged: computed.staged, potGroups: PotGroups(budget: computed.staged))
+                return (computed, ctx)
+            }
+            let (computed, ctx) = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            cachedPlan = computed
+            plannedKey = key
+            lineContext = ctx
+            planning = false
         }
         .onAppear {
             if state.usualAccount.isEmpty {
@@ -276,7 +321,7 @@ struct ImportSheet: View {
                     state.usualAccount = model.activeAccounts[0].id
                 }
             }
-            if !text.isEmpty && state.files.isEmpty { appendTexts([(nil, text)]) }
+            if !text.isEmpty && state.files.isEmpty && !reading { appendTexts([(nil, text)]) }
         }
     }
 
@@ -384,6 +429,7 @@ struct ImportSheet: View {
                 )
             }
             Button(kind.pickButtonTitle, systemImage: "doc.badge.plus") { picking = true }
+                .disabled(reading)
             DisclosureGroup(kind.pasteTitle, isExpanded: $pasting) {
                 TextField("Cole o JSON aqui", text: $pasted, axis: .vertical)
                     .lineLimit(3...8)
@@ -394,7 +440,15 @@ struct ImportSheet: View {
                     appendTexts([(nil, pasted)])
                     pasted = ""
                 }
-                .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(reading || pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if reading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Lendo arquivo...")
+                        .font(.footnote)
+                        .foregroundStyle(Color.soft)
+                }
             }
         } footer: {
             if let problem { Hint(problem, alert: true) }
@@ -407,6 +461,7 @@ struct ImportSheet: View {
     @ViewBuilder
     private func loadedContent(
         p: ImportBatchPlan,
+        lineContext: ImportLineContext,
         present: [SectionCount],
         filter: LoadedSection?,
         openAccounts: [Account],
@@ -475,6 +530,7 @@ struct ImportSheet: View {
                     .font(.footnote)
             }
             Button("Adicionar mais arquivos", systemImage: "doc.badge.plus") { picking = true }
+                .disabled(reading)
             DisclosureGroup("Colar outro JSON", isExpanded: $pasting) {
                 TextField("Cole aqui", text: $pasted, axis: .vertical)
                     .lineLimit(3...8)
@@ -485,7 +541,15 @@ struct ImportSheet: View {
                     appendTexts([(nil, pasted)])
                     pasted = ""
                 }
-                .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(reading || pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if reading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Lendo arquivo...")
+                        .font(.footnote)
+                        .foregroundStyle(Color.soft)
+                }
             }
             if !openAccounts.isEmpty && needsUsualAccount(p) {
                 AccountPicker(title: "Conta ou cartão", symbol: "building.columns", accounts: openAccounts, selection: $state.usualAccount)
@@ -599,7 +663,7 @@ struct ImportSheet: View {
                         ForEach(f.rows) { row in
                             ImportLine(
                                 row: row,
-                                staged: p.staged,
+                                context: lineContext,
                                 isInvoice: false,
                                 edit: editBinding(fileIndex: f.fileIndex, rowId: row.id)
                             )
@@ -619,7 +683,7 @@ struct ImportSheet: View {
                         ForEach(f.rows) { row in
                             ImportLine(
                                 row: row,
-                                staged: p.staged,
+                                context: lineContext,
                                 isInvoice: true,
                                 edit: editBinding(fileIndex: f.fileIndex, rowId: row.id)
                             )
@@ -638,8 +702,8 @@ struct ImportSheet: View {
                         ForEach(f.rows) { row in
                             ImportLine(
                                 row: row,
-                                staged: p.staged,
-                                isInvoice: f.resolvedAccountId.map { p.staged.isCard($0) } ?? false,
+                                context: lineContext,
+                                isInvoice: f.resolvedAccountId.map { lineContext.isCard($0) } ?? false,
                                 edit: editBinding(fileIndex: f.fileIndex, rowId: row.id)
                             )
                         }
@@ -1025,24 +1089,64 @@ struct ImportSheet: View {
 
     private func clear() {
         let usual = state.usualAccount
+        loadGeneration += 1
         state = ImportBatchState(files: [], usualAccount: usual)
+        cachedPlan = nil
+        plannedKey = nil
+        lineContext = nil
+        planning = false
         activeFilter = nil
         problem = nil
     }
 
-    private func appendTexts(_ inputs: [(String?, String)]) {
-        var added = 0, badOnly = 0
+    private nonisolated static func parseInputs(_ inputs: [(String?, String)]) -> (files: [ImportFile], badOnly: Int) {
+        var parsed: [ImportFile] = []
+        var badOnly = 0
         for (name, raw) in inputs {
             var f = Importer.read(raw)
             f.fileName = name
             if f.error != nil || !f.rows.isEmpty || !f.items.isEmpty || !f.distributions.isEmpty || !f.groupOrder.isEmpty || !f.rejected.isEmpty {
-                state.files.append(f)
-                added += 1
+                parsed.append(f)
             } else if f.bad > 0 {
                 badOnly += f.bad
             }
         }
-        if added > 0 {
+        return (parsed, badOnly)
+    }
+
+    private func loadFiles(_ urls: [URL]) {
+        let gen = loadGeneration
+        readingTasks += 1
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                let loaded: [(String?, String)] = urls.compactMap { url in
+                    guard let data = try? readFile(url) else { return nil }
+                    return (url.lastPathComponent, Importer.decode(data))
+                }
+                return Self.parseInputs(loaded)
+            }.value
+            readingTasks -= 1
+            guard gen == loadGeneration else { return }
+            applyParsed(result.files, badOnly: result.badOnly)
+        }
+    }
+
+    private func appendTexts(_ inputs: [(String?, String)]) {
+        let gen = loadGeneration
+        readingTasks += 1
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.parseInputs(inputs)
+            }.value
+            readingTasks -= 1
+            guard gen == loadGeneration else { return }
+            applyParsed(result.files, badOnly: result.badOnly)
+        }
+    }
+
+    private func applyParsed(_ parsed: [ImportFile], badOnly: Int) {
+        if !parsed.isEmpty {
+            state.files.append(contentsOf: parsed)
             problem = nil
             pasting = false
         } else if state.files.isEmpty {
@@ -1331,11 +1435,29 @@ private struct TypedItemRow: View {
     }
 }
 
+/// Dados pré-computados do orçamento encenado para cada linha de lançamento, sem copiar `Budget` nem reordenar potes.
+private struct ImportLineContext: Sendable {
+    var potGroups: PotGroups
+    var cats: [String: Pot]
+    var accounts: [String: Account]
+    var hasTaxCat: Bool
+
+    init(staged: Budget, potGroups: PotGroups) {
+        self.potGroups = potGroups
+        self.cats = staged.cats
+        self.accounts = staged.accounts
+        self.hasTaxCat = staged.settings.taxCat != nil
+    }
+
+    func isCard(_ id: String?) -> Bool { id.flatMap { accounts[$0] }?.isCard ?? false }
+    func accountName(_ id: String?) -> String { id.flatMap { accounts[$0]?.label } ?? "Conta removida" }
+}
+
 /// Linha de lançamento (fatura, extrato ou lista avulsa), com ícone e controles específicos do tipo.
 private struct ImportLine: View {
     var row: ImportRow
-    /// Já com as contas e os potes que vêm no lote.
-    var staged: Budget
+    /// Potes agrupados e dicionários de consulta vindos do orçamento encenado.
+    var context: ImportLineContext
     var isInvoice: Bool
     @Binding var edit: BatchRowEdit
 
@@ -1385,20 +1507,20 @@ private struct ImportLine: View {
                 switch t.kind {
                 case .expense, .refund:
                     if let parts = t.split {
-                        Text(parts.map { "\($0.cat.flatMap { staged.cats[$0]?.name } ?? "Sem pote") \(reais($0.v))" }.joined(separator: " + "))
+                        Text(parts.map { "\($0.cat.flatMap { context.cats[$0]?.name } ?? "Sem pote") \(reais($0.v))" }.joined(separator: " + "))
                             .font(.subheadline).foregroundStyle(.secondary)
                     } else {
-                        PotPicker(title: "Pote", selection: Binding { t.cat } set: { edit.catSet = true; edit.cat = $0 }, budget: staged)
+                        PotPicker(title: "Pote", selection: Binding { t.cat } set: { edit.catSet = true; edit.cat = $0 }, groups: context.potGroups)
                             .font(.subheadline)
                     }
                 case .transfer:
-                    Label(staged.isCard(t.to) ? "Pagamento: \(name(t.to))" : "Para \(name(t.to))", systemImage: staged.isCard(t.to) ? "creditcard" : "arrow.left.arrow.right")
+                    Label(context.isCard(t.to) ? "Pagamento: \(name(t.to))" : "Para \(name(t.to))", systemImage: context.isCard(t.to) ? "creditcard" : "arrow.left.arrow.right")
                         .font(.footnote).foregroundStyle(.secondary)
                 case .income:
                     if t.payback != nil {
                         Button("Não é devolução", systemImage: "person.2.slash") { edit.clearPayback = true }
                             .font(.subheadline).buttonStyle(.borderless)
-                    } else if staged.settings.taxCat != nil {
+                    } else if context.hasTaxCat {
                         Toggle("Veio da PJ", isOn: Binding { t.tax > 0 } set: { edit.pj = $0 }).font(.subheadline)
                     }
                 case .start, .adjust: EmptyView()
@@ -1412,26 +1534,26 @@ private struct ImportLine: View {
         switch t.kind {
         case .expense:
             if t.isSplit { return ("arrow.triangle.branch", .potOrange) }
-            if let c = t.cat, let p = staged.cats[c] {
+            if let c = t.cat, let p = context.cats[c] {
                 let found = PotIcon.find(PotIcon.key(c, p))
                 return (found.symbol, found.color)
             }
             return (isInvoice ? "creditcard.fill" : "cart.fill", isInvoice ? .potIndigo : .potOrange)
         case .refund: return ("arrow.uturn.backward", .good)
         case .income: return ("arrow.down.left", .good)
-        case .transfer: return (staged.isCard(t.to) ? "creditcard.fill" : "arrow.left.arrow.right", .potIndigo)
+        case .transfer: return (context.isCard(t.to) ? "creditcard.fill" : "arrow.left.arrow.right", .potIndigo)
         case .start: return ("flag.fill", .potGray)
         case .adjust: return ("slider.horizontal.3", .potGray)
         }
     }
 
-    private func name(_ id: String?) -> String { id.flatMap { staged.accounts[$0]?.label } ?? "Conta removida" }
+    private func name(_ id: String?) -> String { context.accountName(id) }
 
     private var detail: String {
         let t = row.tx, v = t.n > 1 ? Engine.parcels(t.v, t.n)[t.first - 1] : t.v
         var out = [dayShort(t.date), reais(t.kind == .expense || t.kind == .transfer ? -v : v)]
         if t.n > 1 { out.append("parcela \(t.first) de \(t.n)") }
-        if !isInvoice && !t.clr { out.append(staged.isCard(t.acc) ? "Cartão \(name(t.acc))" : name(t.acc)) }
+        if !isInvoice && !t.clr { out.append(context.isCard(t.acc) ? "Cartão \(name(t.acc))" : name(t.acc)) }
         if let note = row.skip ?? row.warn { out.append(note) }
         if !t.note.isEmpty { out.append(t.note) }
         return out.joined(separator: " · ")

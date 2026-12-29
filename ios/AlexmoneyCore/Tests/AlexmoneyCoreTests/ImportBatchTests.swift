@@ -279,3 +279,51 @@ func previousBalanceDebt() throws {
     let again = ImportBatch.plan(on: b, state: ImportBatchState(files: [f]), today: today)
     #expect(again.activeRowCount == 0)
 }
+
+@Test("plano em lote mantém correspondência de potes, estorno parcelado e edições por linha")
+func batchPlanCategoriesRefundAndEdits() throws {
+    var b = Budget()
+    b.accounts["card"] = Account(id: "card", name: "Nubank", type: .card, close: 3, due: 10, ord: 0)
+    b.cats = [
+        "hid": Pot(id: "hid", name: "Mercado", group: "Casa", ord: 0, hidden: true),
+        "mer": Pot(id: "mer", name: "Mercado", group: "Casa", ord: 1),
+        "rou": Pot(id: "rou", name: "Roupas", group: "Pessoal", ord: 2),
+    ]
+    b.put(Tx(id: "orig", acc: "card", cat: "rou", v: 60_000, date: "2026-11-10", desc: "Loja Norte", n: 6))
+
+    let f = Importer.read(#"""
+    {
+      "fatura": {"cartao":"Nubank","vencimento":"2027-01-10"},
+      "lancamentos": [
+        {"data":"2026-12-10","valor":120,"descricao":"Compra bairro","pote":"Mercado"},
+        {"data":"2026-12-12","valor":-600,"descricao":"Estorno Loja Norte"},
+        {"data":"2026-12-15","valor":50,"descricao":"Item ignorado"}
+      ]
+    }
+    """#)
+    var state = ImportBatchState(files: [f])
+    let initialPlan = ImportBatch.plan(on: b, state: state, today: today)
+    let initialFile = try #require(initialPlan.files.first)
+    #expect(initialPlan.activeRowCount == 3)
+    #expect(initialFile.rows[0].tx.cat == "mer")
+
+    var disableRow = BatchRowEdit()
+    disableRow.on = false
+    state.rowEdits[BatchRowKey(fileIndex: 0, rowId: 2)] = disableRow
+    var changePot = BatchRowEdit()
+    changePot.cat = "rou"
+    changePot.catSet = true
+    state.rowEdits[BatchRowKey(fileIndex: 0, rowId: 0)] = changePot
+
+    let plan = ImportBatch.plan(on: b, state: state, today: today)
+    let filePlan = try #require(plan.files.first)
+    #expect(plan.activeRowCount == 2)
+    #expect(filePlan.rows[0].on && filePlan.rows[0].tx.cat == "rou")
+    #expect(filePlan.rows[1].on && filePlan.rows[1].tx.kind == .refund && filePlan.rows[1].tx.n == 6 && filePlan.rows[1].tx.first == 2)
+    #expect(!filePlan.rows[2].on)
+
+    ImportBatch.commit(plan, into: &b)
+    #expect(b.tx.count == 3)
+    #expect(b.tx.values.contains { $0.desc == "Compra bairro" && $0.cat == "rou" })
+    #expect(b.tx.values.contains { $0.kind == .refund && $0.n == 6 && $0.first == 2 })
+}

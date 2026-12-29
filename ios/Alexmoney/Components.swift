@@ -397,19 +397,57 @@ struct DateRow: View {
     }
 }
 
+/// Potes pré-agrupados por grupo (visíveis e ocultos) para evitar reordenar `catList` em cada linha.
+struct PotGroups: Sendable {
+    struct GroupSection: Identifiable, Sendable {
+        var name: String
+        var pots: [Pot]
+        var id: String { name }
+    }
+
+    var sections: [GroupSection]
+
+    init(budget: Budget) {
+        let allCats = budget.catList
+        var groupOrder: [String] = []
+        var seenGroups: Set<String> = []
+        for g in budget.groups where seenGroups.insert(g).inserted { groupOrder.append(g) }
+        var byGroup: [String: [Pot]] = [:]
+        for c in allCats {
+            if seenGroups.insert(c.group).inserted { groupOrder.append(c.group) }
+            byGroup[c.group, default: []].append(c)
+        }
+        sections = groupOrder.compactMap { g in
+            guard let pots = byGroup[g], !pots.isEmpty else { return nil }
+            return GroupSection(name: g, pots: pots)
+        }
+    }
+
+    func visibleSections(including selection: String?) -> [GroupSection] {
+        sections.compactMap { section in
+            let pots = section.pots.filter { !$0.hidden || $0.id == selection }
+            return pots.isEmpty ? nil : GroupSection(name: section.name, pots: pots)
+        }
+    }
+}
+
 struct PotPicker: View {
     @Environment(AppModel.self) private var model
     var title: String
     @Binding var selection: String?
     /// Outro orçamento que não o do app, como na conferência de um arquivo.
-    var budget: Budget?
+    var budget: Budget? = nil
+    /// Potes já agrupados para evitar reordenar `catList` em cada linha.
+    var groups: PotGroups? = nil
     var body: some View {
-        let b = budget ?? model.budget
+        let resolved = groups ?? PotGroups(budget: budget ?? model.budget)
+        let sections = resolved.visibleSections(including: selection)
         Picker(title, selection: $selection) {
             Text("Sem pote").tag(String?.none)
-            ForEach(b.groupList, id: \.self) { g in
-                let pots = b.catList.filter { $0.group == g && (!$0.hidden || $0.id == selection) }
-                if !pots.isEmpty { Section(g) { ForEach(pots) { Text($0.name).tag(String?.some($0.id)) } } }
+            ForEach(sections) { section in
+                Section(section.name) {
+                    ForEach(section.pots) { Text($0.name).tag(String?.some($0.id)) }
+                }
             }
         }
     }

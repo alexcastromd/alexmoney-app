@@ -316,3 +316,58 @@ func jsonDetails() {
     #expect(p[1].tx.v == 20_000 && p[1].tx.split == [SplitPart(cat: "mer", v: 8_000), SplitPart(cat: nil, v: 12_000)] && p[1].tx.lacksPot)
     #expect(p[2].tx.tax == 15_000 && p[2].tx.taxCat == "mer" && p[3].tx.tax == 6_000)
 }
+
+@Test("propose: resolução de pote respeita ordem de catList e ignora potes ocultos")
+func proposeCategoryLookupOrder() {
+    var b = bank()
+    b.cats = [
+        "hidden_mer": Pot(id: "hidden_mer", name: "Mercado", ord: 0, hidden: true),
+        "p_first": Pot(id: "p_first", name: "Mercado", ord: 1),
+        "mercado": Pot(id: "mercado", name: "Outro", ord: 2),
+        "p_dup": Pot(id: "p_dup", name: "Mércado", ord: 3),
+        "p_id": Pot(id: "p_id", name: "Lazer", ord: 4),
+    ]
+    let rows = Importer.parseFile(#"""
+    [
+      {"data":"2026-01-10","valor":10,"descricao":"Compra A","pote":"mercado"},
+      {"data":"2026-01-11","valor":20,"descricao":"Compra B","pote":"MERCADO"},
+      {"data":"2026-01-12","valor":30,"descricao":"Compra C","pote":"p_id"},
+      {"data":"2026-01-13","valor":40,"descricao":"Compra D","pote":"hidden_mer"}
+    ]
+    """#)
+    let p = Importer.propose(b, "bb", rows, flip: true)
+    // "p_first" vem antes de "mercado" e "p_dup" em catList, e "hidden_mer" está oculto.
+    #expect(p[0].tx.cat == "p_first")
+    #expect(p[1].tx.cat == "p_first")
+    #expect(p[2].tx.cat == "p_id")
+    #expect(p[3].tx.cat == nil)
+}
+
+@Test("propose: estorno total de compra parcelada casa compra existente, do mesmo lote e ignora ambíguo ou outro cartão")
+func proposeInstallmentRefundMatching() {
+    var b = bank()
+    b.accounts["c2"] = Account(id: "c2", name: "Itaú", type: .card, close: 5, due: 12, ord: 3)
+    b.put(Tx(id: "e1", acc: "nu", cat: "rou", v: 60_000, date: "2026-01-10", desc: "Loja Alfa", n: 6))
+    b.put(Tx(id: "e2", acc: "c2", cat: "rou", v: 40_000, date: "2026-01-10", desc: "Loja Beta", n: 4))
+    b.put(Tx(id: "e3", acc: "nu", cat: "rou", v: 30_000, date: "2026-01-10", desc: "Loja Gama", n: 3))
+    b.put(Tx(id: "e4", acc: "nu", cat: "rou", v: 30_000, date: "2026-01-12", desc: "Loja Gama", n: 3))
+
+    let rows = Importer.parseFile(#"""
+    [
+      {"data":"2026-02-10","valor":-600,"descricao":"Estorno Loja Alfa"},
+      {"data":"2026-02-10","valor":-400,"descricao":"Estorno Loja Beta"},
+      {"data":"2026-02-10","valor":-300,"descricao":"Estorno Loja Gama"},
+      {"data":"2026-02-05","valor":100,"descricao":"Loja Delta","parcela":"1/5"},
+      {"data":"2026-02-12","valor":-500,"descricao":"Estorno Loja Delta"}
+    ]
+    """#)
+    let p = Importer.propose(b, "nu", rows, flip: true)
+    // Estorno da compra existente em "nu": 6 parcelas, começando na 2ª (jan -> fev).
+    #expect(p[0].tx.kind == .refund && p[0].tx.n == 6 && p[0].tx.first == 2 && p[0].warn != nil)
+    // Compra parcelada estava em outro cartão ("c2"): não casa.
+    #expect(p[1].tx.kind == .refund && p[1].tx.n == 1 && p[1].warn == nil)
+    // Duas compras compatíveis em "nu" (ambíguo): não altera n.
+    #expect(p[2].tx.kind == .refund && p[2].tx.n == 1 && p[2].warn == nil)
+    // Compra parcelada do mesmo lote em "nu": 5 parcelas, começando na 1ª.
+    #expect(p[4].tx.kind == .refund && p[4].tx.n == 5 && p[4].tx.first == 1 && p[4].warn != nil)
+}

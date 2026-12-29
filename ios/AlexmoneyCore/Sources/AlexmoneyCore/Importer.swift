@@ -420,9 +420,11 @@ public enum Importer {
     /// Aprende com o que já foi categorizado: mesmo nome → mesma categoria da última vez.
     struct Guesser {
         let exact: [String: String], past: [(name: String, cat: String)], words: [(cat: String, res: [Rx], nums: [String])]
-        init(_ b: Budget) {
+        init(_ b: Budget, txList: [Tx]? = nil, catList: [Pot]? = nil) {
+            let txs = txList ?? b.txList
+            let cats = catList ?? b.catList
             var exactMap: [String: String] = [:], looseList: [(name: String, cat: String)] = []
-            for t in b.txList.reversed() where !t.desc.isEmpty && !t.isSplit {
+            for t in txs.reversed() where !t.desc.isEmpty && !t.isSplit {
                 guard let cat = t.cat else { continue }
                 let key = nameKey(t.desc)
                 if exactMap[key] == nil {
@@ -432,7 +434,7 @@ public enum Importer {
             }
             exact = exactMap
             past = looseList
-            words = b.catList.filter { !$0.hidden }.map { c in
+            words = cats.filter { !$0.hidden }.map { c in
                 let all = c.words.split(separator: ",").map { plain(String($0)) }.filter { !$0.isEmpty }
                 return (c.id, all.filter { !digits.test($0) }.map { Rx("(^|\\W)" + NSRegularExpression.escapedPattern(for: $0)) }, all.filter { digits.test($0) })
             }
@@ -488,14 +490,14 @@ public enum Importer {
         var from = "", inv = ""
         /// Cartão já tem compras ou dívida lançada (não apenas pagamento vindo do extrato).
         var hasCharges = false
-        init(_ b: Budget, _ a: Account) {
+        init(_ b: Budget, _ a: Account, txList: [Tx]) {
             func record(_ day: Int, _ v: Int, _ n: Int, ref: String? = nil) {
                 let idx = known.count
                 known.append((day, v, n))
                 byValue[v, default: []].append(idx)
                 if let ref { refs[ref, default: []].insert(v) }
             }
-            for t in b.txList where t.acc == a.id || t.to == a.id {
+            for t in txList where t.acc == a.id || t.to == a.id {
                 if a.isCard && t.acc == a.id && (t.kind == .expense || ((t.kind == .start || t.kind == .adjust) && t.v > 0)) { hasCharges = true }
                 if t.kind == .refund { record(Dates.number(t.date), t.v, 1, ref: t.ref) }      // o banco credita de uma vez
                 else if t.isPurchase {
@@ -576,11 +578,27 @@ public enum Importer {
         _ b: Budget, _ accId: String, _ rows: [StatementRow], flip: Bool, today: String = "9999-12-31",
         aliases: [String: String] = [:], expenseTargets: Set<String> = [], paymentChoices: [Int: PaymentChoice] = [:]
     ) -> [ImportRow] {
-        let guesser = Guesser(b), open = b.accountList.filter { !$0.archived }, cards = open.filter(\.isCard)
+        let txList = b.txList, catList = b.catList
+        let guesser = Guesser(b, txList: txList, catList: catList), open = b.accountList.filter { !$0.archived }, cards = open.filter(\.isCard)
+        var catById: [String: (idx: Int, id: String)] = [:], catByName: [String: (idx: Int, id: String)] = [:]
+        for (idx, pot) in catList.enumerated() where !pot.hidden {
+            if catById[pot.id] == nil { catById[pot.id] = (idx, pot.id) }
+            let pname = plain(pot.name)
+            if catByName[pname] == nil { catByName[pname] = (idx, pot.id) }
+        }
+        func resolveCat(_ c: String) -> String? {
+            let byId = catById[c], byName = catByName[plain(c)]
+            switch (byId, byName) {
+            case let (a?, b?): return a.idx <= b.idx ? a.id : b.id
+            case let (a?, nil): return a.id
+            case let (nil, b?): return b.id
+            case (nil, nil): return nil
+            }
+        }
         var sides: [String: Side] = [:]
         func side(_ a: Account) -> Side {
             if let s = sides[a.id] { return s }
-            let s = Side(b, a)
+            let s = Side(b, a, txList: txList)
             sides[a.id] = s
             return s
         }
@@ -647,7 +665,7 @@ public enum Importer {
                 if late > 0 { r.date = Dates.dayIn(Dates.add(Dates.month(r.date), late), Dates.day(r.date)) }
             }
             let card = a.isCard, s = side(a), v = flip && r.kind == nil ? -r.v : r.v, name = plain(r.desc)
-            let cat = r.cat.flatMap { c in b.catList.first { !$0.hidden && ($0.id == c || plain($0.name) == plain(c)) }?.id }
+            let cat = r.cat.flatMap(resolveCat)
             let cleanRef = r.ref.flatMap { badRefs.contains($0) ? nil : $0 }
             var tx = Tx(kind: r.kind ?? (v < 0 ? .expense : card ? .refund : .income), acc: a.id, v: r.kind == .adjust ? r.v : abs(v), date: r.date, desc: r.desc, ref: cleanRef, clr: !r.json)
             var skip: String?, warn: String?, blocked = false, choices: [String] = [], missingTarget: String? = nil
@@ -734,6 +752,14 @@ public enum Importer {
         }
 
         // Passo 3: aplica resultado de duplicados, estorno de compra parcelada, transferência entre contas e categorias.
+        var existingInstallmentsByAcc: [String: [Tx]] = [:]
+        for t in txList where t.kind == .expense && t.n > 1 {
+            existingInstallmentsByAcc[t.acc, default: []].append(t)
+        }
+        var batchInstallmentsByAcc: [String: [Tx]] = [:]
+        for draft in drafts where draft.tx.kind == .expense && draft.tx.n > 1 && draft.skip == nil {
+            batchInstallmentsByAcc[draft.a.id, default: []].append(draft.tx)
+        }
         var out: [ImportRow] = [], used = Set<String>(), owed = Engine.receivables(b)
         out.reserveCapacity(drafts.count)
         for di in drafts.indices {
@@ -757,8 +783,8 @@ public enum Importer {
             // Estorno total de compra parcelada no mesmo cartão: anula as parcelas mês a mês mantendo o crédito inteiro na fatura.
             if card && d.tx.kind == .refund && d.tx.n == 1 && d.skip == nil {
                 let rName = cleanName(d.r.desc)
-                let existingPurchases = b.txList.filter { $0.acc == a.id && $0.kind == .expense && $0.n > 1 }
-                let batchPurchases = drafts.filter { $0.a.id == a.id && $0.tx.kind == .expense && $0.tx.n > 1 && $0.skip == nil }.map(\.tx)
+                let existingPurchases = existingInstallmentsByAcc[a.id] ?? []
+                let batchPurchases = batchInstallmentsByAcc[a.id] ?? []
                 let matches = (existingPurchases + batchPurchases).filter { p in
                     let pName = cleanName(p.desc)
                     guard !pName.isEmpty && (inside(rName, pName) || inside(pName, rName)) else { return false }
