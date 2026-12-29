@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       maquina:
-        description: 'Máquina de compilação (xcode-27 é o padrão completo; macos-26 costuma ter fila bem menor)'
+        description: 'Máquina de compilação (xcode-27 é o padrão completo; macos-26 e macos-26-intel são alternativas de fila)'
         type: choice
         default: xcode-27
         options:
           - xcode-27
           - macos-26
+          - macos-26-intel
 permissions:
   contents: read
 concurrency:
@@ -36,7 +37,7 @@ jobs:
         run: |
           rm -rf build/Build/Products/Release-iphoneos/Alexmoney.app
           EXTRA_ARGS=()
-          if [ "$MAQUINA" = "macos-26" ]; then
+          if [[ "$MAQUINA" == macos-26* ]]; then
             XCODE_26="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)"
             if [ -n "$XCODE_26" ]; then
               sudo xcode-select -s "$XCODE_26"
