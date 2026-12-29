@@ -1,0 +1,131 @@
+// Junta o que mudou neste aparelho com o que está na nuvem, a partir do último estado em comum.
+import Foundation
+
+/// O que vai para a nuvem e o que fica guardado como "último estado em comum".
+public struct SyncState: Equatable, Sendable {
+    public var budget: Budget
+    /// Quando cada item mudou pela última vez: "tipo|id" → data e hora ISO.
+    public var times: [String: String]
+    public init(budget: Budget = Budget(), times: [String: String] = [:]) { self.budget = budget; self.times = times }
+}
+
+/// Uma linha da conferência.
+public struct SyncItem: Equatable, Identifiable, Sendable {
+    public var id: String
+    public var title: String
+    public var change: String          // "novo", "mudou" ou "apagado"
+    public var value: Int?
+}
+
+public struct SyncPlan: Sendable {
+    /// Como estava neste aparelho quando a conta foi feita.
+    public var local: Budget
+    public var merged: SyncState
+    /// O que muda aqui.
+    public var incoming: [SyncItem]
+    /// O que muda na nuvem.
+    public var outgoing: [SyncItem]
+    /// Itens mudados dos dois lados: valeu o mais recente.
+    public var conflicts: Int
+    /// Versão do arquivo da nuvem em que a conta se baseou; sem arquivo, nada.
+    public var version: String?
+    public var needsUpload: Bool { version == nil || !outgoing.isEmpty }
+    public var isUpToDate: Bool { version != nil && incoming.isEmpty && outgoing.isEmpty }
+}
+
+public enum SyncMerge {
+    static func key(_ c: HistoryChange) -> String { "\(c.entity.rawValue)|\(c.id)" }
+
+    /// A data da última mudança de cada item, tirada do histórico. Sincronizar não conta como mudança da pessoa.
+    public static func times(_ history: [HistoryEvent]) -> [String: String] {
+        var out: [String: String] = [:]
+        for e in history where e.action != "sync" { for c in e.changes { out[key(c)] = e.at } }
+        return out
+    }
+
+    private static func date(_ iso: String?) -> Date {
+        iso.flatMap { ISO8601DateFormatter().date(from: $0) } ?? .distantPast
+    }
+
+    private static func copy(_ c: HistoryChange, from s: Budget, into b: inout Budget) {
+        switch c.entity {
+        case .settings: b.settings = s.settings
+        case .groups: b.groups = s.groups
+        case .account: b.accounts[c.id] = s.accounts[c.id]
+        case .pot: b.cats[c.id] = s.cats[c.id]
+        case .loan: b.loans[c.id] = s.loans[c.id]
+        case .rec: b.recs[c.id] = s.recs[c.id]
+        case .tx: b.tx[c.id] = s.tx[c.id]
+        case .assigned:
+            let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
+            if parts.count == 2 { b.assign(parts[0], parts[1], s.assigned[parts[0]]?[parts[1]] ?? 0) }
+        }
+    }
+
+    /// `base`: o último estado em comum. `remote` e `version`: o que está na nuvem, se já houver.
+    public static func plan(base: SyncState?, local: SyncState, remote: SyncState?, version: String?) throws -> SyncPlan {
+        guard let remote else {
+            return SyncPlan(local: local.budget, merged: local, incoming: [], outgoing: try items(from: Budget(), to: local.budget), conflicts: 0, version: nil)
+        }
+        // Aparelho novo, ainda sem nada: fica igual à nuvem.
+        let start = local.budget.isEmpty && local.budget.tx.isEmpty && base == nil ? remote.budget : base?.budget ?? Budget()
+        let mine = local.budget.isEmpty && base == nil ? [] : try History.diff(from: start, to: local.budget)
+        let theirs = try History.diff(from: start, to: remote.budget)
+        let l = Dictionary(mine.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
+        let r = Dictionary(theirs.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
+        var merged = start, times = remote.times, conflicts = 0
+        for k in Set(l.keys).union(r.keys) {
+            let useMine: Bool
+            if let a = l[k], let b = r[k] {
+                if a.after != b.after || a.op != b.op { conflicts += 1 }
+                useMine = date(local.times[k]) >= date(remote.times[k])
+            } else { useMine = l[k] != nil }
+            guard let change = useMine ? l[k] : r[k] else { continue }
+            copy(change, from: useMine ? local.budget : remote.budget, into: &merged)
+            if useMine { times[k] = local.times[k] }
+        }
+        return SyncPlan(local: local.budget, merged: SyncState(budget: merged, times: times),
+                        incoming: try items(from: local.budget, to: merged), outgoing: try items(from: remote.budget, to: merged),
+                        conflicts: conflicts, version: version)
+    }
+
+    static func items(from a: Budget, to b: Budget) throws -> [SyncItem] {
+        try History.diff(from: a, to: b).map { c in
+            let now = c.op == .remove ? a : b
+            var title = "", value: Int?
+            switch c.entity {
+            case .tx:
+                let t = now.tx[c.id]
+                title = t.map { $0.desc.isEmpty ? "Lançamento de \($0.date.suffix(2))/\($0.date.dropFirst(5).prefix(2))" : $0.desc } ?? "Lançamento"
+                value = t.map { $0.kind == .expense || $0.kind == .transfer ? -$0.v : $0.v }
+            case .account: title = "Conta \(now.accounts[c.id]?.name ?? "")"
+            case .pot: title = "Pote \(now.cats[c.id]?.name ?? "")"
+            case .loan: title = "Empréstimo \(now.loans[c.id]?.name ?? "")"
+            case .rec: title = "Agendado \(now.recs[c.id]?.tx.desc ?? "")"
+            case .settings: title = "Imposto e ajustes"
+            case .groups: title = "Ordem dos grupos"
+            case .assigned:
+                let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
+                if parts.count == 2 {
+                    let name = cardId(parts[1]).map { "fatura \(now.accounts[$0]?.name ?? "")" } ?? now.cats[parts[1]]?.name ?? "pote"
+                    title = "Distribuído em \(name) (\(parts[0].suffix(2))/\(parts[0].prefix(4)))"
+                    value = b.assigned[parts[0]]?[parts[1]] ?? 0
+                }
+            }
+            let change: String
+            switch c.op {
+            case .add: change = "novo"
+            case .edit: change = "mudou"
+            case .remove: change = "apagado"
+            }
+            return SyncItem(id: key(c), title: title.trimmingCharacters(in: .whitespaces), change: change, value: value)
+        }
+    }
+}
+
+extension SyncMerge {
+    /// Aplica aqui só o que veio da nuvem, sem apagar o que foi lançado enquanto a sincronização corria.
+    public static func apply(_ plan: SyncPlan, to b: inout Budget) throws {
+        for c in try History.diff(from: plan.local, to: plan.merged.budget) { copy(c, from: plan.merged.budget, into: &b) }
+    }
+}

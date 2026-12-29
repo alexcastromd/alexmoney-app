@@ -5,22 +5,44 @@ struct LogView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var sheet: Sheet?
+    /// Mês escolhido no topo; sem escolha, o atual.
+    @State private var picked: String?
+
+    private var month: String { picked ?? model.now }
+    @State private var analysing = false
 
     var body: some View {
         @Bindable var model = model
-        let days = Dictionary(grouping: rows, by: \.date).sorted { $0.key > $1.key }
+        let all = rows
+        let shown = overview ? all.filter { $0.date.hasPrefix(month) } : all
+        let days = Dictionary(grouping: shown, by: \.date).sorted { $0.key > $1.key }
         NavigationStack {
-            List { content(days) }
+            List { content(days, empty: all.isEmpty) }
             .listStyle(.plain).environment(\.defaultMinListRowHeight, 0).contentMargins(.top, 0, for: .scrollContent).contentMargins(.bottom, 24, for: .scrollContent)
             .scrollContentBackground(.hidden)
             // Ao puxar a tela para baixo, aparece a cor da faixa. As linhas têm fundo próprio.
-            .background { VStack(spacing: 0) { if overview && !days.isEmpty { Color.band.frame(height: 200) }; Color.page }.ignoresSafeArea() }
-            .overlay { if days.isEmpty { if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) } } }
+            .background { VStack(spacing: 0) { if overview && !all.isEmpty { Color.band.frame(height: 100) }; Color.page }.ignoresSafeArea() }
+            .overlay {
+                if all.isEmpty && pendingToConfirm.isEmpty && upcoming.isEmpty {
+                    if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) }
+                }
+            }
             .searchable(text: $query, prompt: "Nome, pote ou valor")
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
             .toolbar {
+                if overview && !all.isEmpty {
+                    ToolbarItem(placement: .principal) {
+                        MonthButton(month: month) { m in
+                            guard Dates.isReasonableMonth(m) else { return }
+                            withAnimation { picked = m == model.now ? nil : m }
+                        }
+                    }
+                }
+                if overview && month != model.now {
+                    ToolbarItem(placement: .topBarLeading) { Button("Hoje") { withAnimation { picked = nil } } }
+                }
                 ToolbarItem(placement: .pinned) {
                     Menu("Filtrar", systemImage: model.logFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
                         Picker("Mostrar", selection: $model.logFilter) {
@@ -33,38 +55,64 @@ struct LogView: View {
                     }
                 }
             }
+            .navigationDestination(isPresented: $analysing) { AnalysisView() }
         }
         .sheets($sheet)
+        #if DEBUG
+        .onChange(of: PhotoTour.shared.screen, initial: true) { _, name in if PhotoTour.on { analysing = name == "analise" } }
+        #endif
     }
 
-    @ViewBuilder private func content(_ days: [(key: String, value: [Tx])]) -> some View {
+    @ViewBuilder private func content(_ days: [(key: String, value: [Tx])], empty: Bool) -> some View {
+        let pending = pendingToConfirm
         if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
-        if overview && !days.isEmpty { summary }
-        if overview && !model.budget.recs.isEmpty { scheduled }
+        if overview && !empty { summary; analysis }
+        if overview && !empty && days.isEmpty && (month < model.now || (upcoming.isEmpty && pending.isEmpty)) {
+            Text("Nenhum lançamento em \(monthName(month))").foregroundStyle(Color.soft).frame(maxWidth: .infinity).padding(.top, 32).listPiece()
+        }
         ForEach(days, id: \.key) { day, txs in
             let sum = total(txs)
             SmallTitle(title: dayLong(day).capitalizedFirst + (day.hasPrefix(String(model.today.prefix(4))) ? "" : " de \(day.prefix(4))"), total: sum == 0 ? "" : (sum > 0 ? "+" : "") + num(sum)).listPiece()
             ForEach(txs) { t in row(t, first: t.id == txs.first?.id, last: t.id == txs.last?.id) }
         }
+        // O que ainda vem aparece só no próprio mês; pendentes de confirmação ficam sempre visíveis no mês atual.
+        if overview && month >= model.now && (!upcoming.isEmpty || !pending.isEmpty) { scheduled(pending: pending) }
+    }
+
+    private var pendingToConfirm: [Recurring] {
+        overview && month == model.now ? Engine.pendingConfirmations(model.budget, today: model.today, includePostponed: true) : []
+    }
+    private var upcoming: [Scheduled] {
+        Engine.scheduled(model.budget, in: month).filter { !($0.rec.ask && $0.date <= model.today) }
+    }
+
+    private var analysis: some View {
+        Card {
+            Button { analysing = true } label: {
+                HStack(spacing: 12) {
+                    Row(title: "Estatísticas", detail: "Resumo, potes e próximos meses") { Seal(symbol: "chart.bar.fill", color: .brand) }
+                    Chevron()
+                }
+                .cardRow()
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.top, 14).listPiece()
     }
 
     /// Lista inteira, sem filtro nem busca.
     private var overview: Bool { model.logFilter == .all && query.isEmpty }
 
-    /// O mês em uma olhada: o que entrou e o que saiu. A água é o que ainda não saiu.
-    @ViewBuilder private var summary: some View {
-        if let f = Engine.report(model.calc, [model.now]).flow.first {
-            Band(level: f.income > 0 ? waterLevel(f.income - f.out, of: f.income) : nil) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(monthLong(model.now).capitalizedFirst).font(.subheadline)
-                    HStack(alignment: .top, spacing: 16) {
-                        stat("Entrou", f.income, "arrow.down.left")
-                        stat("Saiu", f.out, "arrow.up.right")
-                    }
-                }
+    /// O que entrou e o que saiu no mês escolhido. A água é o que ainda não saiu.
+    private var summary: some View {
+        let f = Engine.report(model.calc, [month]).flow.first, income = f?.income ?? 0, out = f?.out ?? 0
+        return Band(level: income > 0 ? waterLevel(income - out, of: income) : nil) {
+            HStack(alignment: .top, spacing: 16) {
+                stat("Entrou", income, "arrow.down.left")
+                stat("Saiu", out, "arrow.up.right")
             }
-            .listPiece()
         }
+        .listPiece()
     }
     /// Transferências e saldos iniciais não contam no total do dia.
     private func total(_ txs: [Tx]) -> Int {
@@ -75,11 +123,11 @@ struct LogView: View {
         return sum
     }
     private func stat(_ title: String, _ v: Int, _ symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(spacing: 4) {
             HStack(spacing: 6) { Image(systemName: symbol); Text(title) }.font(.subheadline)
             Text(reais(v)).font(.title2.weight(.bold)).monospacedDigit()
         }
-        .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+        .lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity).accessibilityElement(children: .combine)
     }
 
     /// O círculo de conferido só aparece ao olhar uma conta; nas outras telas, a marca fica no toque longo e no deslizar.
@@ -87,7 +135,8 @@ struct LogView: View {
 
     private var title: String {
         switch model.logFilter {
-        case .all: "Movimentos"
+        // Com o resumo na tela, o título diz de que mês ele é.
+        case .all: query.isEmpty && !model.budget.txList.isEmpty ? monthLong(month).capitalizedFirst : "Movimentos"
         case .noPot: "Sem pote"
         case .account(let id): model.accountName(id)
         }
@@ -129,7 +178,9 @@ struct LogView: View {
     private func check(_ t: Tx) -> some View {
         Button(t.clr ? "Tirar conferido" : "Conferido com o banco", systemImage: t.clr ? "circle" : "checkmark.circle") { toggle(t) }
     }
-    private func toggle(_ t: Tx) { model.change { $0.tx[t.id]?.clr.toggle() } }
+    private func toggle(_ t: Tx) {
+        model.change(action: "reconcile", label: t.clr ? "Desmarcado como conferido" : "Marcado como conferido") { $0.tx[t.id]?.clr.toggle() }
+    }
 
     private func balance(_ id: String) -> some View {
         Card {
@@ -149,13 +200,44 @@ struct LogView: View {
         }
     }
 
-    @ViewBuilder private var scheduled: some View {
-        let list = model.budget.recList
-        SmallTitle(title: "Agendados").listPiece()
+    @ViewBuilder private func scheduled(pending: [Recurring]) -> some View {
+        SmallTitle(title: month == model.now ? "Ainda em \(monthName(month))" : "Agendados").listPiece()
         Card {
-            ForEach(list) { r in
-                Button { sheet = .recurring(r.id) } label: {
-                    TxRow(tx: r.tx, detail: "\(dayShort(r.next)), " + repeats(r.freq)).cardRow()
+            ForEach(pending) { r in
+                let isIncome = r.tx.kind == .income
+                let name = r.tx.desc.isEmpty ? (r.tx.cat.map(model.potName) ?? TxRow.title(r.tx.kind)) : r.tx.desc
+                let question = isIncome ? "Já recebeu?" : "Já pagou?"
+                VStack(alignment: .leading, spacing: 10) {
+                    Button { sheet = .recurring(r.id) } label: {
+                        TxRow(tx: r.tx, detail: "\(dayShort(r.next)), \(question)").cardRow()
+                    }
+                    .buttonStyle(.plain)
+                    HStack(spacing: 8) {
+                        Button("Sim") {
+                            try? model.change(isIncome ? "Recebimento lançado" : "Pagamento lançado") {
+                                try $0.confirmScheduled(r.id, today: model.today)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityLabel("Sim: \(name)")
+                        if r.postponed != model.today {
+                            Button("Ainda não") {
+                                model.change("Pergunto de novo amanhã") { $0.postponeScheduled(r.id, today: model.today) }
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Ainda não: \(name)")
+                        }
+                        Button("Mudar data") { sheet = .reschedule(r.id) }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Mudar data: \(name)")
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 16).padding(.bottom, 12)
+                }
+            }
+            ForEach(upcoming) { s in
+                Button { sheet = .recurring(s.rec.id) } label: {
+                    TxRow(tx: s.rec.tx, detail: "\(dayShort(s.date)), " + repeats(s.rec.freq) + (s.rec.ask ? ", pergunta antes" : "")).cardRow()
                 }
                 .buttonStyle(.plain)
             }

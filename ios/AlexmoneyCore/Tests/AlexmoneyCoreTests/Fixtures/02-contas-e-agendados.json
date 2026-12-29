@@ -1,0 +1,153 @@
+{
+  "contas": [
+    {
+      "nome": "Banco Lua conta",
+      "saldo": 900.0,
+      "data": "2026-12-01"
+    },
+    {
+      "nome": "Banco Sol conta",
+      "saldo": 1500.0,
+      "data": "2026-12-01"
+    },
+    {
+      "nome": "Banco Rio conta",
+      "saldo": 25.0,
+      "data": "2026-12-25"
+    }
+  ],
+  "cartoes": [
+    {
+      "nome": "Banco Rio",
+      "fechamento": 25,
+      "vencimento": 1,
+      "minimo": 15,
+      "juros": 8
+    },
+    {
+      "nome": "Banco Lua",
+      "fechamento": 3,
+      "vencimento": 10,
+      "juros": 12
+    },
+    {
+      "nome": "Banco Mar",
+      "fechamento": 23,
+      "vencimento": 3
+    },
+    {
+      "nome": "Banco Sol Black",
+      "fechamento": 4,
+      "vencimento": 11
+    },
+    {
+      "nome": "Banco Sol Gold",
+      "fechamento": 7,
+      "vencimento": 14
+    }
+  ],
+  "emprestimos": [
+    {
+      "nome": "Empréstimo Banco Lua",
+      "parcela": 300.0,
+      "faltam": 8,
+      "dia": 26
+    }
+  ],
+  "agendados": [
+    {
+      "descricao": "Gás vencido em 23/12",
+      "valor": 45.0,
+      "tipo": "gasto",
+      "repete": "nao",
+      "proxima": "2027-01-04"
+    },
+    {
+      "descricao": "Seguro de vida",
+      "valor": 20.0,
+      "tipo": "gasto",
+      "conta": "Banco Sol conta",
+      "repete": "mes",
+      "proxima": "2027-01-30"
+    },
+    {
+      "descricao": "Salário",
+      "valor": 4000.0,
+      "tipo": "renda",
+      "conta": "Banco Lua conta",
+      "repete": "mes",
+      "proxima": "2027-01-05"
+    },
+    {
+      "descricao": "Aluguel",
+      "valor": 1000.0,
+      "tipo": "gasto",
+      "conta": "Banco Sol conta",
+      "repete": "mes",
+      "proxima": "2027-01-10"
+    },
+    {
+      "descricao": "Marina: aluguel",
+      "valor": 1000.0,
+      "tipo": "renda",
+      "conta": "Banco Sol conta",
+      "repete": "mes",
+      "proxima": "2027-01-10"
+    },
+    {
+      "descricao": "Pedro: metade de luz, água e gás",
+      "valor": 150.0,
+      "tipo": "renda",
+      "conta": "Banco Sol conta",
+      "repete": "mes",
+      "proxima": "2027-01-08"
+    },
+    {
+      "descricao": "Marina: cartão adicional",
+      "valor": 310.0,
+      "tipo": "renda",
+      "conta": "Banco Sol conta",
+      "repete": "nao",
+      "proxima": "2027-01-11"
+    },
+    {
+      "descricao": "Telefonia Lua",
+      "valor": 70.0,
+      "tipo": "gasto",
+      "conta": "Banco Rio",
+      "repete": "mes",
+      "proxima": "2027-01-12"
+    },
+    {
+      "descricao": "Águas do Vale",
+      "valor": 90.0,
+      "tipo": "gasto",
+      "conta": "Banco Lua conta",
+      "repete": "mes",
+      "proxima": "2027-01-15"
+    },
+    {
+      "descricao": "Energia Clara",
+      "valor": 150.0,
+      "tipo": "gasto",
+      "conta": "Banco Sol conta",
+      "repete": "mes",
+      "proxima": "2027-01-20"
+    },
+    {
+      "descricao": "Gás Bom",
+      "valor": 60.0,
+      "tipo": "gasto",
+      "repete": "mes",
+      "proxima": "2027-01-23"
+    },
+    {
+      "descricao": "Antivírus",
+      "valor": 120.0,
+      "tipo": "gasto",
+      "conta": "Banco Mar",
+      "repete": "ano",
+      "proxima": "2027-03-10"
+    }
+  ]
+}

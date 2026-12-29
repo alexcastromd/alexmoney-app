@@ -16,8 +16,12 @@ struct AlexmoneyApp: App {
                     model.refreshDay()
                     if model.unreadable { model.retry() }
                     model.drainNotices()
+                    Task { await model.sync.automatic() }
                 }
-                .task { model.drainNotices() }
+                .task {
+                    model.drainNotices()
+                    await model.sync.automatic()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in model.refreshDay() }
         }
     }

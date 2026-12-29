@@ -1,190 +1,139 @@
 import AlexmoneyCore
 import SwiftUI
 
+/// O Plano: quanto há em cada pote. Distribuir abre uma folha por cima (`AssignSheet`).
 struct MonthView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var size
     @State private var path: [String] = []
     @State private var sheet: Sheet?
-    @State private var filter = Filter.all
-    @AppStorage("virada") private var turned = ""        // mês cuja virada a pessoa já viu
-    @State private var turnedDemo = false
+    @State private var closed = Set<String>()            // grupos recolhidos
+    @State private var explain = false
 
     enum Filter: String, CaseIterable { case all = "Todos", need = "Falta", has = "Sobra" }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if model.activeAccounts.isEmpty { firstAccounts } else { month }
+            VStack(spacing: 0) {
+                if model.activeAccounts.isEmpty {
+                    ScrollView { VStack(alignment: .leading, spacing: 0) { FirstAccounts(sheet: $sheet) }.padding(.bottom, 24) }
+                } else {
+                    band
+                    ScrollView { VStack(alignment: .leading, spacing: 0) { plan }.padding(.bottom, 24) }
                 }
-                .padding(.bottom, 24)
             }
             .background(Color.page)
-            .navigationTitle(monthLong(model.month).capitalizedFirst)
+            .navigationTitle("Plano")
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
+            .toolbar { if !model.activeAccounts.isEmpty { bar } }
             .navigationDestination(for: String.self) { InvoiceView(id: $0) }
-            .toolbar {
-                if model.month != model.now {
-                    ToolbarItem(placement: .topBarLeading) { Button("Hoje") { withAnimation { model.month = model.now } } }
-                }
-                #if FOTOS26
-                ToolbarItem(placement: .topBarTrailing) { Menu("Mais ações", systemImage: "ellipsis") { more } }
-                #else
-                ToolbarOverflowMenu { more }
-                #endif
-            }
         }
         .sheets($sheet)
+        .redAccounts($explain)
         #if DEBUG
         .onChange(of: PhotoTour.shared.screen, initial: true) { _, name in if PhotoTour.on { path = name == "fatura" ? ["c1"] : [] } }
         #endif
     }
 
-    @ViewBuilder private var more: some View {
-        Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
-        Button("Importar fatura ou extrato", systemImage: "square.and.arrow.down") { sheet = .importFile }
-        Button("Configurações", systemImage: "gearshape") { model.showingSettings = true }
-    }
-
-    @ViewBuilder private var firstAccounts: some View {
-        Band { Text("Primeiro, suas contas").font(.title.weight(.bold)).padding(.vertical, 24) }
-        Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar o guia" : "Montar com o guia").frame(maxWidth: .infinity) }
-            .buttonStyle(.glassProminent).controlSize(.large).padding(.horizontal, side).padding(.top, 24)
-        Card {
-            Button { sheet = .newAccount(.cash) } label: { Row(title: "Adicionar conta", detail: "Com o saldo de hoje") { Seal(symbol: "building.columns.fill", color: .potMint) }.cardRow() }
-            Button { sheet = .newAccount(.card) } label: { Row(title: "Adicionar cartão", detail: "Com o que já está na fatura") { Seal(symbol: "creditcard.fill", color: .potIndigo) }.cardRow() }
+    // ---------- barra do topo ----------
+    @ToolbarContentBuilder private var bar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button("Distribuir", systemImage: "pencil") { model.planEditing = true }
+            filterMenu
         }
-        .buttonStyle(.plain).padding(.top, 24)
-        Text("Cadastre todas antes de distribuir o dinheiro.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
+        ToolbarItem(placement: .principal) {
+            MonthButton(month: model.month) { m in withAnimation { model.month = m } }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu("Mais ações", systemImage: "ellipsis") {
+                Button("Novo pote", systemImage: "plus.circle") { sheet = .editPot(nil) }
+                Button("Organizar potes", systemImage: "arrow.up.arrow.down") { sheet = .organizePots }
+            }
+        }
+    }
+    private var filterMenu: some View {
+        @Bindable var model = model
+        return Menu("Filtrar", systemImage: model.planFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
+            Picker("Mostrar", selection: $model.planFilter) { ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) } }
+        }
     }
 
-    @ViewBuilder private var month: some View {
-        band
-        turnover
-        if !model.activeCards.isEmpty {
+    // ---------- faixa ----------
+    /// Um valor só, numa pílula de vidro do tamanho dele.
+    private var band: some View {
+        let free = model.free
+        return Band(level: free > 0 ? 0.35 : nil) {
+            Button(action: tapPill) {
+                HStack(spacing: 16) {
+                    Money(value: free)
+                    Image(systemName: free < 0 ? "exclamationmark.triangle" : "chevron.right")
+                        .font(.body.weight(.semibold)).foregroundStyle(Color.band)
+                        .frame(width: 40, height: 40).background(.white, in: .circle)
+                }
+                .padding(.leading, 22).padding(.trailing, 8).padding(.vertical, 8).contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.clear.interactive(), in: .capsule)
+            .overlay { Capsule().strokeBorder(.white.opacity(0.3), lineWidth: 1).allowsHitTesting(false) }
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("\(free < 0 ? "Falta nas contas ou a mais nos potes" : "Para distribuir"): \(reais(free))")
+            .accessibilityHint(free < 0 ? "Ver o que fazer" : "Distribuir")
+        }
+    }
+    private func tapPill() {
+        if model.free >= 0 { model.planEditing = true }
+        else if model.canFix { sheet = .fix }
+        else { explain = true }
+    }
+
+    // ---------- conteúdo ----------
+    @ViewBuilder private var plan: some View {
+        CashOverspendBanner()
+        if model.planFilter != .all {
+            Button("Mostrando: \(model.planFilter.rawValue). Ver todos") { model.planFilter = .all }.font(.footnote).frame(minHeight: 44).padding(.horizontal, inner)
+        }
+        let groups = potGroups
+        ForEach(groups, id: \.name) { group($0) }
+        if groups.isEmpty { Text("Nenhum pote neste filtro.").foregroundStyle(Color.soft).padding(.horizontal, side).padding(.top, 20) }
+        let bills = model.activeCards.compactMap { c in bill(c).map { (card: c, bill: $0) } }
+        if !bills.isEmpty {
             SmallTitle(title: "Faturas")
-            let single = model.activeCards.count == 1 || size.isAccessibilitySize
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: single ? 1 : 2), spacing: 10) {
-                ForEach(model.activeCards) { c in
-                    NavigationLink(value: c.id) { InvoiceCard(bill: bill(c)) }.buttonStyle(.plain)
+            VStack(spacing: 10) {
+                ForEach(bills, id: \.card.id) { b in
+                    NavigationLink(value: b.card.id) { InvoiceCard(bill: b.bill) }.buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, side)
         }
-        let hole = model.month >= model.now ? Engine.shortfall(model.calc, model.month) : 0
-        if hole > 0 {
-            Card {
-                Label("Cubra os potes no vermelho: sem isso, faltam \(reais(hole)) em \(monthLong(Dates.add(model.month, 1)))", systemImage: "exclamationmark.triangle.fill")
-                    .fontWeight(.semibold).foregroundStyle(Color.miss).cardRow()
-            }
-            .padding(.top, 12)
-        }
-        let loose = model.budget.tx.values.filter(\.lacksPot).count
-        if loose > 0 {
-            Card {
-                Button { model.logFilter = .noPot; model.section = .log } label: {
-                    Label(loose == 1 ? "1 lançamento sem pote" : "\(loose) lançamentos sem pote", systemImage: "exclamationmark.triangle.fill")
-                        .fontWeight(.semibold).foregroundStyle(Color.miss).frame(maxWidth: .infinity, alignment: .leading).cardRow()
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.top, 12)
-        }
-        potsHeader.padding(.horizontal, side).padding(.top, 18)
-        let groups = potGroups
-        ForEach(groups, id: \.name) { group($0) }
-        if groups.isEmpty { Text("Nenhum pote neste filtro.").foregroundStyle(Color.soft).padding(.horizontal, side).padding(.top, 20) }
-    }
-
-    private func title(_ t: String) -> some View { Text(t).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader) }
-
-    // ---------- faixa ----------
-    private var band: some View {
-        let free = model.free, cash = model.calc.months[model.month]?.cash ?? 0
-        return Band(level: free > 0 && cash > 0 ? 0.14 + min(1, Double(free) / Double(cash)) * 0.39 : 0.08) {
-            VStack(alignment: .leading, spacing: 10) {
-                MonthStrip(selection: model.month, lists: model.activeCards.map(\.list)) { m in withAnimation { model.month = m } }
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .bottom) { summary(free); Spacer(minLength: 12); distribute }
-                    VStack(alignment: .leading, spacing: 12) { summary(free); distribute }
-                }
-            }
-        }
-    }
-    private var distribute: some View { HeroButton(title: model.free < 0 ? "Corrigir" : "Distribuir") { sheet = model.free < 0 ? .fix : .distribute } }
-    private func summary(_ free: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(free < 0 ? "Distribuído a mais" : "Livre para distribuir").font(.subheadline)
-            Money(value: free)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    // ---------- virada do mês ----------
-    /// Nos primeiros dias do mês, conta como o anterior terminou. Some depois de vista.
-    @ViewBuilder private var turnover: some View {
-        let early = Dates.day(model.today) <= 10 || PhotoTour.shared.screen == "virada"
-        if early, model.month == model.now, model.isDemo ? !turnedDemo : turned != model.now, let t = Engine.turnover(model.calc, model.now) {
-            Card {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("\(monthName(Dates.add(model.now, -1)).capitalizedFirst) terminou").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
-                    fact("Sobrou nos potes e continua neles", t.kept)
-                    fact("Estouro que saiu do dinheiro livre", t.cash, bad: true)
-                    fact("Estouro que ficou no cartão", t.card, bad: true)
-                    fact("Livre para distribuir agora", max(0, model.free))
-                    Button { withAnimation { if model.isDemo { turnedDemo = true } else { turned = model.now } } } label: { Text("Entendi").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect) }
-                        .buttonStyle(.plain).foregroundStyle(Color.brand)
-                }
-                .padding(.horizontal, 16).padding(.top, 12)
-            }
-            .padding(.top, 12)
-        }
-    }
-    @ViewBuilder private func fact(_ title: String, _ v: Int, bad: Bool = false) -> some View {
-        if v > 0 {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(title).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading)
-                Text(reais(v)).fontWeight(.semibold).monospacedDigit().foregroundStyle(bad ? Color.miss : Color.primary).fixedSize()
-            }
-            .font(.subheadline).accessibilityElement(children: .combine)
-        }
     }
 
     // ---------- faturas ----------
-    private func bill(_ c: CardStatus) -> InvoiceCard.Bill {
+    /// A fatura só aparece aqui quando ainda falta separar dinheiro para ela.
+    private func bill(_ c: CardStatus) -> InvoiceCard.Bill? {
         let m = model.month, inv = c.list.first { $0.inv == m }, current = m == model.now
+        if m < model.now { return nil }
         let owe = current ? c.toPay : max(0, inv?.total ?? 0), set = model.envelope(cardKey(c.id)).avail
-        let note: String
         let late = current && c.rolled > 0 ? c.lateSince : nil
+        // Fora do mês atual a água é só o que está separado para aquela fatura.
+        let covered = current ? set : c.covered(m, reserve: set)
+        let missing = current ? c.missing : max(0, owe - covered)
+        if late == nil && missing == 0 { return nil }
+        let note: String
         if late != nil {
             let tag = c.revolving > 0 && c.unpaid == 0 ? "Rotativo" : "Atrasada"
             note = c.missing > 0 ? "\(tag), falta \(num(c.missing))" : "\(tag): \(num(c.rolled))"
         }
-        else if current { note = c.missing > 0 ? "Falta \(num(c.missing))" : c.uncovered > 0 ? "Próximas: falta \(num(c.uncovered))" : "Coberta" }
-        else if m > model.now { note = owe > 0 ? "Já comprometido" : "Nada ainda" }
-        else if let open = inv?.open, open > 0 { note = "Em aberto: \(num(open))" }
-        else { note = "Paga" }
+        else { note = "Falta \(num(missing))" }
         let due = dayShort(late ?? (current ? c.next.due : inv?.due ?? Engine.dueDate(c.card, m)))
-        return .init(name: c.card.name, due: late == nil ? due : "venceu \(due)", spoken: late == nil ? "Vence \(due)" : "Venceu \(due)", late: late != nil, total: owe, note: note, level: owe > 0 ? Double(set) / Double(owe) : 1)
+        return .init(name: c.card.name, due: late == nil ? due : "venceu \(due)", spoken: late == nil ? "Vence \(due)" : "Venceu \(due)", late: late != nil, total: owe, note: note, level: owe > 0 ? Double(covered) / Double(owe) : 1)
     }
 
     // ---------- potes ----------
-    private var potsHeader: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
-            title("Potes").frame(maxWidth: .infinity, alignment: .leading)
-            Picker("Mostrar", selection: $filter.animation()) { ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) } }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 220)
-        }
-    }
-
     private var potGroups: [(name: String, pots: [Pot])] {
         let all = model.budget.catList.filter { p in
             let env = model.envelope(p.id)
             if p.hidden && env.avail == 0 && env.spent == 0 { return false }
-            switch filter {
+            switch model.planFilter {
             case .all: return true
             case .need: return env.avail < 0 || model.need(p).need > 0
             case .has: return env.avail > 0
@@ -194,26 +143,216 @@ struct MonthView: View {
     }
 
     @ViewBuilder private func group(_ g: (name: String, pots: [Pot])) -> some View {
-        SmallTitle(title: g.name)
-        Card {
-            ForEach(g.pots) { p in
-                Button { sheet = .pot(p.id) } label: { PotRow(pot: p) }
-                    .buttonStyle(.plain)
-                    .contextMenu { actions(p, g) }
+        let open = !closed.contains(g.name)
+        GroupToggle(name: g.name, total: num(g.pots.reduce(0) { $0 + model.envelope($1.id).avail }), open: open) { closed.formSymmetricDifference([g.name]) }
+        if open {
+            Card {
+                ForEach(g.pots) { p in
+                    PlanRow(pot: p) { sheet = .pot(p.id) }
+                        .contextMenu { actions(p, g) }
+                }
             }
         }
     }
 
     @ViewBuilder private func actions(_ p: Pot, _ g: (name: String, pots: [Pot])) -> some View {
         if model.envelope(p.id).avail < 0 { Button("Cobrir", systemImage: "drop.fill") { sheet = .cover(p.id) } }
+        Button(p.pinned ? "Tirar do Início" : "Fixar no Início", systemImage: p.pinned ? "pin.slash" : "pin") { model.pin(p.id, !p.pinned) }
         Button("Editar pote", systemImage: "pencil") { sheet = .editPot(p.id) }
-        if filter == .all, let i = g.pots.firstIndex(where: { $0.id == p.id }) {
+        if model.planFilter == .all, let i = g.pots.firstIndex(where: { $0.id == p.id }) {
             if i > 0 { Button("Subir", systemImage: "arrow.up") { move(p, g.name, before: g.pots[i - 1].id) } }
             if i < g.pots.count - 1 { Button("Descer", systemImage: "arrow.down") { move(p, g.name, before: i + 2 < g.pots.count ? g.pots[i + 2].id : nil) } }
         }
     }
     private func move(_ p: Pot, _ group: String, before: String?) {
         withAnimation { model.change("Pote movido") { $0.moveCategories([p.id], to: group, before: before) } }
+    }
+}
+
+/// Distribuir o mês: uma folha por cima do Plano, com um campo em cada pote.
+struct AssignSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @State private var sheet: Sheet?
+    @State private var draft: Draft?                     // o valor que está sendo digitado
+    @State private var history: [[String: [String: Int]]] = []     // distribuições para o desfazer
+    @State private var undone: [String: [String: Int]]?
+    @State private var closed = Set<String>()
+    @State private var suggestion = AssignMode.need
+    @State private var suggesting = false
+    @State private var explain = false
+    @FocusState private var focus: String?
+
+    /// Só é gravado quando a digitação termina, e no mês em que começou.
+    private struct Draft: Equatable { var key: String; var month: String; var value: Int }
+
+    private static let suggestions: [(AssignMode, String)] = [(.need, "O que falta"), (.last, "Como no mês passado"), (.spent, "Gasto do mês passado"), (.avg, "Média de gasto"), (.zero, "Zerar")]
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                card
+                CashOverspendBanner(beforeApply: finish)
+                ScrollView { VStack(alignment: .leading, spacing: 0) { ForEach(groups, id: \.name) { group($0) } }.padding(.bottom, 24) }
+                    .scrollDismissesKeyboard(.interactively)
+            }
+            .background(Color.page)
+            .safeAreaInset(edge: .bottom) { bottom }
+            .navigationTitle("Distribuir")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Desfazer", systemImage: "arrow.uturn.backward", action: undo).disabled(history.isEmpty) }
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text("Distribuir").font(.headline)
+                        Text(subtitle).font(.caption).foregroundStyle(Color.soft).monospacedDigit()
+                    }
+                    .lineLimit(1).accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
+        .sheets($sheet)
+        .sheet(isPresented: $suggesting) { DistributeSheet(start: suggestion) }
+        .redAccounts($explain)
+        .onChange(of: focus) { commit() }
+        .onChange(of: model.budget.assigned) { old, new in
+            if new == undone { undone = nil } else { history.append(old) }
+        }
+        .onChange(of: phase) { _, new in if new != .active { finish() } }
+        .onDisappear { finish() }
+    }
+
+    private var subtitle: String {
+        let month = monthName(model.month).capitalizedFirst
+        if model.month < model.now { return month }
+        let lack = Engine.lacking(model.budget, model.calc, model.month, today: model.today)
+        return lack > 0 ? "\(month) · faltam \(num(lack))" : month
+    }
+
+    /// `all` grava mesmo o campo que ainda tem o teclado: antes de abrir outra coisa ou de fechar.
+    private func commit(all: Bool = false) {
+        guard let d = draft, all || d.key != focus else { return }
+        draft = nil
+        if d.value != model.calc.envelope(d.month, d.key).assigned {
+            model.change(action: "assign", label: "Distribuição ajustada") { $0.assign(d.month, d.key, d.value) }
+        }
+    }
+    private func finish() { focus = nil; commit(all: true) }
+    private func undo() {
+        finish()
+        guard let old = history.popLast() else { return }
+        undone = old
+        model.change(action: "undo", label: "Distribuição desfeita") { $0.assigned = old }
+    }
+
+    /// Quanto ainda há para distribuir, e o brilho com as sugestões.
+    private var card: some View {
+        let free = model.free
+        return HStack(spacing: 12) {
+            Money(value: free).frame(maxWidth: .infinity, alignment: .leading)
+            if free < 0 {
+                Button { finish(); if model.canFix { sheet = .fix } else { explain = true } } label: { round("exclamationmark.triangle") }
+                    .accessibilityLabel("Ver o que fazer")
+            } else {
+                Menu {
+                    ForEach(Self.suggestions, id: \.0) { mode, name in
+                        Button(name) { finish(); suggestion = mode; suggesting = true }
+                    }
+                } label: { round("sparkles") }
+                .accessibilityLabel("Sugerir divisão")
+            }
+        }
+        .foregroundStyle(.white).padding(.leading, 22).padding(.trailing, 12).padding(.vertical, 12)
+        .background(Color.band, in: .rect(cornerRadius: 24))
+        .padding(.horizontal, side).padding(.top, 8).padding(.bottom, 4)
+    }
+    private func round(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(Color.band)
+            .frame(width: 48, height: 48).background(.white, in: .circle)
+    }
+
+    private var groups: [(name: String, pots: [Pot])] {
+        model.budget.groupList.map { g in (name: g, pots: model.pots.filter { $0.group == g }) }.filter { !$0.pots.isEmpty }
+    }
+
+    @ViewBuilder private func group(_ g: (name: String, pots: [Pot])) -> some View {
+        let open = !closed.contains(g.name)
+        GroupToggle(name: g.name, total: nil, open: open) { finish(); closed.formSymmetricDifference([g.name]) }
+        if open {
+            Card {
+                ForEach(g.pots) { p in
+                    PlanRow(pot: p, assigned: Binding { draft?.key == p.id ? draft!.value : model.envelope(p.id).assigned }
+                                              set: { draft = Draft(key: p.id, month: model.month, value: $0) },
+                            focus: $focus) { finish(); sheet = .pot(p.id) }
+                }
+            }
+        }
+    }
+
+    /// Com o teclado aberto, os atalhos numa barra própria; sem ele, o botão de concluir.
+    private var bottom: some View {
+        Group {
+            if let key = focus, let p = model.budget.cats[key] {
+                let saved = model.envelope(key).assigned, lack = model.need(p).need
+                let last = model.calc.envelope(Dates.add(model.month, -1), key).assigned
+                HStack(spacing: 8) {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            if lack > 0 { chip("Falta \(num(lack))", key, saved + lack) }
+                            if last != 0 { chip("Mês passado \(num(last))", key, last) }
+                            chip("Zerar", key, 0)
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    Button("Pronto") { focus = nil }.buttonStyle(.glassProminent)
+                }
+                .padding(.vertical, 8)
+            } else {
+                Button { finish(); dismiss() } label: { Text("Concluir").frame(maxWidth: .infinity) }
+                    .buttonStyle(.glassProminent).controlSize(.large).padding(.top, 12).padding(.bottom, 4)
+            }
+        }
+        .padding(.horizontal, side)
+        .background(Color.card, ignoresSafeAreaEdges: .bottom)
+    }
+    private func chip(_ title: String, _ key: String, _ v: Int) -> some View {
+        Button(title) { draft = Draft(key: key, month: model.month, value: v) }.buttonStyle(.bordered)
+    }
+}
+
+/// Nome de um grupo de potes, que recolhe e abre.
+private struct GroupToggle: View {
+    var name: String
+    var total: String?
+    var open: Bool
+    var toggle: () -> Void
+    var body: some View {
+        Button { withAnimation { toggle() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold)).rotationEffect(.degrees(open ? 0 : -90))
+                Text(name).frame(maxWidth: .infinity, alignment: .leading)
+                if let total { Text(total).monospacedDigit() }
+            }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.soft)
+            .padding(.horizontal, inner - 4).padding(.top, 8).frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(.isHeader).accessibilityValue(open ? "aberto" : "recolhido")
+    }
+}
+
+extension View {
+    /// Quando são as contas que estão no vermelho, não há o que corrigir nos potes: só explicar.
+    func redAccounts(_ shown: Binding<Bool>) -> some View { modifier(RedAccounts(shown: shown)) }
+}
+private struct RedAccounts: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var shown: Bool
+    func body(content: Content) -> some View {
+        content.alert("Contas no vermelho", isPresented: $shown) { Button("OK") {} } message: {
+            Text("Falta \(reais(-model.free)) nas contas. O próximo dinheiro cobre isso primeiro; depois dá para distribuir.")
+        }
     }
 }
 
@@ -234,35 +373,61 @@ private struct InvoiceCard: View {
     }
 }
 
-/// Uma linha por pote: nome, uma nota curta e só o que está disponível. O resto fica na janela do pote.
-private struct PotRow: View {
+/// Uma linha por pote: nome, nota e o que há nele; ao distribuir, o campo do que foi distribuído. Tocar no nome abre o pote.
+private struct PlanRow: View {
+    static let field = 108.0
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var size
     var pot: Pot
+    var assigned: Binding<Int> = .constant(0)
+    /// Com foco, a linha é a de distribuir, com o campo.
+    var focus: FocusState<String?>.Binding? = nil
+    var open: () -> Void
 
     var body: some View {
-        let env = model.envelope(pot.id), full = max(pot.target?.cap ?? pot.target?.v ?? 0, env.carry + env.assigned + env.inflow)
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
-        HStack(spacing: 14) {
-            Jar(level: full > 0 ? Double(env.avail) / Double(full) : 0, color: model.color(pot.id), over: env.avail < 0, symbol: model.symbol(pot.id))
-            layout {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(pot.name).fontWeight(.medium)
-                    Text(note(env)).font(.subheadline).foregroundStyle(Color.soft)
+        let env = model.envelope(pot.id)
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            Button(action: open) {
+                HStack(spacing: 10) {
+                    Jar(level: potLevel(pot, env), color: model.color(pot.id), symbol: model.symbol(pot.id), width: 30)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(pot.name).fontWeight(.medium)
+                        if env.avail < 0 {
+                            if env.overCash > 0 {
+                                Text("Faltam \(reais(env.overCash))")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(Color.miss)
+                            }
+                            if env.overCard > 0 {
+                                Text("\(reais(env.overCard)) no cartão, já está na fatura")
+                                    .font(.footnote)
+                                    .foregroundStyle(Color.soft)
+                            }
+                        } else {
+                            Text(note(env)).font(.footnote).foregroundStyle(Color.soft)
+                        }
+                    }
+                    .lineLimit(size.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
+                    if focus == nil { Available(value: env.avail, alert: env.overCash > 0) }
                 }
-                .lineLimit(size.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity, alignment: .leading)
-                Text(num(env.avail)).fontWeight(.semibold).monospacedDigit().fixedSize()
-                    .foregroundStyle(env.avail < 0 ? Color.miss : env.avail > 0 ? Color.good : Color.soft)
-                    .accessibilityLabel("Disponível: \(reais(env.avail))")
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if let focus {
+                let typing = focus.wrappedValue == pot.id
+                MoneyInput(title: "Distribuído em \(pot.name)", value: assigned, focus: FieldFocus(state: focus, id: pot.id))
+                    .multilineTextAlignment(.trailing).font(.subheadline.weight(typing ? .bold : .semibold)).padding(.horizontal, 10).frame(width: Self.field, height: 44)
+                    .background(Color.card, in: .rect(cornerRadius: 12))
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(typing ? Color.brand : Color.soft.opacity(0.4), lineWidth: typing ? 2.5 : 1) }
+                    .contentShape(.rect).onTapGesture { focus.wrappedValue = pot.id }
             }
         }
-        .cardRow(minHeight: 56)
-        .accessibilityElement(children: .combine)
+        .padding(.horizontal, 14).padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
     }
 
     private func note(_ env: Envelope) -> String {
         let had = env.carry + env.assigned + env.inflow, use = "Gastou \(num(env.spent)) de \(num(had))"
-        if env.avail < 0 { return had > 0 ? use : "Gastou mais que o pote" }
         let n = model.need(pot)
         if n.used > 0 { return (n.need > 0 ? "Falta \(num(n.need))" : "Meta cumprida") + ", já usou \(num(n.used))" }
         if n.need > 0 { return "Falta \(num(n.need))" + (n.due.map { ", para \(monthShort($0))" } ?? "") }
@@ -281,7 +446,148 @@ extension View {
     }
 }
 
-/// Linha dos meses: o peso das faturas de cada mês, e também a navegação.
+/// O que há num pote. Estouro da conta mostra alerta; estouro só no cartão fica em cor neutra.
+struct Available: View {
+    var value: Int
+    var alert = false
+    var body: some View {
+        HStack(spacing: 5) {
+            if value < 0 && alert { Image(systemName: "exclamationmark.triangle").font(.caption2.weight(.bold)).accessibilityHidden(true) }
+            Text(num(value)).fontWeight(.semibold).monospacedDigit()
+        }
+        .lineLimit(1).fixedSize()
+        .foregroundStyle(value < 0 ? (alert ? Color.miss : Color.soft) : value == 0 ? Color.soft : Color.primary)
+        .accessibilityLabel(value < 0 ? (alert ? "Faltam \(reais(-value))" : "No cartão: \(reais(-value)), já está na fatura") : "Disponível: \(reais(value))")
+    }
+}
+
+/// Aviso quando o valor para distribuir passa do saldo das contas, com botão para cobrir só o que saiu da conta.
+private struct CashOverspendBanner: View {
+    @Environment(AppModel.self) private var model
+    var beforeApply: (() -> Void)? = nil
+    var body: some View {
+        if Engine.freeExceedsCash(model.calc, model.month) {
+            let plan = Engine.coverCashOverspend(model.budget, model.calc, model.month)
+            let total = plan.reduce(0) { $0 + $1.value }
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Parte desse dinheiro já foi gasta. Cubra os potes negativos primeiro", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.miss)
+                    if !plan.isEmpty {
+                        Button("Cobrir gastos da conta") {
+                            beforeApply?()
+                            model.change("Gastos da conta cobertos", action: "cover_cash", label: "Gastos da conta cobertos") {
+                                $0.add(plan, in: model.month)
+                            }
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.miss)
+                        .accessibilityLabel("Cobrir gastos da conta, total de \(reais(total))")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+            }
+            .padding(.top, 12)
+        }
+    }
+}
+
+private struct MonthPickerSeed: Identifiable {
+    let id = UUID()
+    let year: Int
+}
+
+/// O nome do mês no topo; tocar abre a grade para pular a qualquer mês.
+struct MonthButton: View {
+    @Environment(AppModel.self) private var model
+    var month: String
+    var note: String? = nil
+    var pick: (String) -> Void
+    @State private var picker: MonthPickerSeed?
+
+    var body: some View {
+        let safeMonth = Dates.isReasonableMonth(month) ? month : model.now
+        let shownYear = Dates.yearNumber(safeMonth)
+        let currentYear = Dates.yearNumber(model.now)
+        Button { picker = MonthPickerSeed(year: shownYear) } label: {
+            VStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    Text(monthName(safeMonth).capitalizedFirst + (shownYear == currentYear ? "" : " \(shownYear)")).font(.headline)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                }
+                if let note { Text(note).font(.caption2).monospacedDigit() }
+            }
+            .lineLimit(1).foregroundStyle(.white).frame(minWidth: 130, minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Mês: \(monthLong(safeMonth))")
+        .popover(item: $picker) { seed in
+            MonthPickerPopover(initialYear: seed.year, selectedMonth: safeMonth, currentMonth: model.now) { m in
+                picker = nil
+                pick(m)
+            }
+            .presentationCompactAdaptation(.popover)
+        }
+        .sensoryFeedback(.selection, trigger: safeMonth)
+    }
+}
+
+private struct MonthPickerPopover: View {
+    private static let minYear = 1990
+    private static let maxYear = 2150
+
+    var selectedMonth: String
+    var currentMonth: String
+    var pick: (String) -> Void
+    @State private var year: Int
+
+    init(initialYear: Int, selectedMonth: String, currentMonth: String, pick: @escaping (String) -> Void) {
+        self.selectedMonth = selectedMonth
+        self.currentMonth = currentMonth
+        self.pick = pick
+        _year = State(initialValue: min(Self.maxYear, max(Self.minYear, initialYear)))
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Button("Ano anterior", systemImage: "chevron.left") {
+                    if year > Self.minYear { year -= 1 }
+                }
+                .disabled(year <= Self.minYear)
+                .frame(width: 44, height: 44)
+                Text(String(year)).font(.headline).monospacedDigit().frame(maxWidth: .infinity)
+                Button("Próximo ano", systemImage: "chevron.right") {
+                    if year < Self.maxYear { year += 1 }
+                }
+                .disabled(year >= Self.maxYear)
+                .frame(width: 44, height: 44)
+            }
+            .labelStyle(.iconOnly)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                ForEach(1...12, id: \.self) { n in
+                    let m = Dates.makeMonth(year: year, month: n), on = m == selectedMonth
+                    Button { pick(m) } label: {
+                        Text(monthAbbr(m).capitalizedFirst).fontWeight(on ? .bold : .medium)
+                            .foregroundStyle(on ? Color.onAct : Color.primary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background { if on { Capsule().fill(Color.act) } else if m == currentMonth { Capsule().strokeBorder(Color.brand.opacity(0.5)) } }
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(monthLong(m)).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+        .foregroundStyle(Color.primary)
+        .padding(14).frame(width: 300)
+    }
+}
+
+/// Linha dos meses de um cartão: o peso de cada fatura, e também a navegação.
 struct MonthStrip: View {
     @Environment(AppModel.self) private var model
     var selection: String

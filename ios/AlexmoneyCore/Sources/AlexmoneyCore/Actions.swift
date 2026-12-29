@@ -18,25 +18,88 @@ extension Budget {
         if t.kind != .start && t.kind != .adjust && t.date > today { throw Invalid("Esta data ainda não chegou. Agende o lançamento.") }
         if !(1...48).contains(t.n) { throw Invalid("Use de 1 a 48 parcelas.") }
         if !(1...t.n).contains(t.first) { throw Invalid("A parcela inicial precisa estar dentro do total.") }
+        if t.share != 0 && (!t.isPurchase || t.isSplit || t.n > 1) { throw Invalid("Só dá para dividir com alguém um gasto à vista e de um pote só.") }
+        if t.share < 0 || t.share > t.v && t.share != 0 { throw Invalid("A parte da outra pessoa não pode passar do valor.") }
         if t.tax < 0 || t.tax > t.v && t.kind == .income { throw Invalid("O imposto não pode passar do valor recebido.") }
     }
 
-    /// Guarda o modelo de um lançamento agendado; se a data já chegou, o primeiro entra na hora.
-    public mutating func schedule(_ t: Tx, _ freq: Frequency, id: String? = nil, today: String) throws {
+    /// Guarda o modelo de um lançamento agendado; se a data já chegou e não for "perguntar antes", o primeiro entra na hora.
+    public mutating func schedule(_ t: Tx, _ freq: Frequency, id: String? = nil, ask: Bool = false, today: String) throws {
         if t.v <= 0 { throw Invalid("Informe um valor maior que zero.") }
         try validate(t, today: max(today, t.date))
         let once = freq == .once
         if !once && t.n > 1 { throw Invalid("Compra parcelada não pode repetir.") }
         if !once && t.isSplit { throw Invalid("Compra dividida não pode repetir.") }
-        if !once && id != nil && t.date <= today { throw Invalid("A próxima vez precisa ser uma data futura.") }
+        if !once && id != nil && !ask && t.date <= today { throw Invalid("A próxima vez precisa ser uma data futura.") }
         let key = id ?? Self.newId()
         var model = t
-        model.id = ""; model.date = ""; model.ref = nil; model.clr = false
+        model.id = ""; model.date = ""; model.ref = nil; model.clr = false; model.payback = nil
         if !once { model.inv = nil; model.split = nil; model.first = 1 }
         // Dia 31 aparece como 28 em fevereiro: sem trocar a data, o dia combinado continua valendo.
         let day = recs[key].flatMap { $0.next == t.date ? $0.day : nil }
-        recs[key] = Recurring(id: key, tx: model, freq: freq, day: day, next: t.date)
+        let postponed = ask && recs[key]?.next == t.date ? recs[key]?.postponed : nil
+        recs[key] = Recurring(id: key, tx: model, freq: freq, day: day, next: t.date, ask: ask, postponed: postponed)
         Engine.postDue(&self, today: today)
+    }
+
+    /// Confirma ("Sim") um agendado que pergunta antes: lança o movimento e avança (ou encerra) o agendamento.
+    public mutating func confirmScheduled(_ id: String, on date: String? = nil, today: String) throws {
+        guard let r = recs[id] else { throw Invalid("Agendamento não encontrado.") }
+        let txDate = date ?? r.next
+        if !Dates.isDate(txDate) { throw Invalid("Informe a data.") }
+        if txDate > today { throw Invalid("Esta data ainda não chegou.") }
+        var t = r.tx
+        t.id = "r-\(r.id)-\(r.next)"
+        t.date = txDate
+        try validate(t, today: today)
+        put(t)
+        if let next = Engine.nextDate(r.freq, day: r.day, after: r.next) {
+            recs[id]?.next = next
+            recs[id]?.postponed = nil
+        } else {
+            recs[id] = nil
+        }
+    }
+
+    /// Adia ("Ainda não") a pergunta para o dia seguinte, sem mexer na data prevista nem no saldo.
+    public mutating func postponeScheduled(_ id: String, today: String) {
+        guard recs[id] != nil else { return }
+        recs[id]?.postponed = today
+    }
+
+    /// Troca a próxima data ("Mudar data") sem mexer no saldo; em repetição, mantém o dia combinado dos próximos meses.
+    public mutating func rescheduleScheduled(_ id: String, to newDate: String) throws {
+        guard let r = recs[id] else { throw Invalid("Agendamento não encontrado.") }
+        guard Dates.isDate(newDate) else { throw Invalid("Informe a data.") }
+        recs[id]?.next = newDate
+        if r.freq == .once { recs[id]?.day = Dates.day(newDate) }
+        recs[id]?.postponed = nil
+    }
+
+    /// Lança o pagamento da parcela do empréstimo no pote certo, sem descontar `loan.left` (o motor já conta pelo gasto).
+    public mutating func payLoan(_ id: String, acc: String, value: Int? = nil, date: String, today: String) throws {
+        guard let loan = loans[id] else { throw Invalid("Empréstimo não encontrado.") }
+        guard Engine.loanStatus(self, loan).left > 0 else { throw Invalid("Este empréstimo já foi quitado.") }
+        guard let a = accounts[acc], !a.isCard else { throw Invalid("Escolha uma conta, não um cartão.") }
+        let amount = value ?? loan.parcel
+        guard amount > 0 else { throw Invalid("Informe um valor maior que zero.") }
+        guard Dates.isDate(date) else { throw Invalid("Informe a data.") }
+        guard date <= today else { throw Invalid("Esta data ainda não chegou.") }
+        if !loan.since.isEmpty && date < loan.since { throw Invalid("A data não pode ser anterior ao início do empréstimo.") }
+        let m = Dates.month(date)
+        guard !Engine.loanPaidThisMonth(self, loan, month: m) else { throw Invalid("A parcela deste mês já foi paga.") }
+        let t = Tx(id: "loan-\(loan.id)-\(m)", kind: .expense, acc: acc, cat: loan.cat, v: amount, date: date, desc: loan.name)
+        try validate(t, today: today)
+        put(t)
+        // Se havia agendado de gasto para o mesmo pote neste mês, avança para não lançar em dobro depois.
+        for r in recList where r.tx.kind == .expense && r.tx.cat == loan.cat && Dates.month(r.next) == m {
+            if let next = Engine.nextDate(r.freq, day: r.day, after: r.next) {
+                recs[r.id]?.next = next
+                recs[r.id]?.postponed = nil
+            } else {
+                recs[r.id] = nil
+            }
+        }
     }
 
     /// Altera um cartão ou conta. Mudar o fechamento não mexe nas faturas já fechadas.
@@ -69,16 +132,22 @@ extension Budget {
     }
 
     /// Cria ou altera um empréstimo e o pote dele. `left` vale a partir de agora.
+    /// Quando é empréstimo novo e já existe pote com o mesmo nome sem outro empréstimo ligado, reaproveita esse pote.
     public mutating func saveLoan(id: String?, name: String, parcel: Int, left: Int, rate: Double, day: Int, today: String) throws {
         if name.isEmpty || parcel <= 0 || !(1...1200).contains(left) { throw Invalid("Preencha nome, valor da parcela e quantas faltam.") }
         if rate < 0 || rate > 30 { throw Invalid("Confira os juros: use a taxa ao mês.") }
-        let old = id.flatMap { loans[$0] }, key = id ?? Self.newId(), cat = old?.cat ?? Self.newId(), group = "Dívidas", month = Dates.month(today)
+        let old = id.flatMap { loans[$0] }, key = id ?? Self.newId(), group = "Dívidas", month = Dates.month(today)
+        let linked = Set(loans.values.map(\.cat))
+        let existingPot = old == nil ? pot(named: name).flatMap { linked.contains($0.id) ? nil : $0 } : nil
+        let cat = old?.cat ?? existingPot?.id ?? Self.newId()
         // `left` vale a partir de agora: pagamentos já lançados não descontam de novo.
         var loan = Loan(id: key, name: name, cat: cat, parcel: parcel, left: old?.left ?? left, rate: rate, day: day, since: old?.since ?? today)
         loan.left = Engine.loanTotal(self, loan, left: left)
         loans[key] = loan
         var c = cats[cat] ?? Pot(id: cat, name: name, group: group, words: Importer.plain(name), ord: 60)
         c.name = name
+        c.hidden = false
+        if c.words.isEmpty { c.words = Importer.plain(name) }
         c.target = Goal(t: .month, v: parcel, since: c.target?.since ?? month)
         cats[cat] = c
         if !groups.contains(c.group) { groups.append(c.group) }
@@ -108,5 +177,20 @@ extension Budget {
         all.insert(contentsOf: moving.map { var c = $0; c.group = group; return c }, at: at)
         for (i, c) in all.enumerated() { cats[c.id]?.ord = Double(i); cats[c.id]?.group = c.group }
         if !groups.contains(group) { groups.append(group) }
+    }
+
+    /// Dá outro nome a um grupo. Se o nome já é de outro grupo, os dois viram um só.
+    public mutating func renameGroup(_ old: String, to new: String) {
+        let name = new.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty || name == old { return }
+        var order: [String] = []
+        for g in groupList.map({ $0 == old ? name : $0 }) where !order.contains(g) { order.append(g) }
+        for c in catList where c.group == old { cats[c.id]?.group = name }
+        groups = order
+    }
+
+    /// Põe os grupos na ordem pedida; os que ficaram de fora vão para o fim.
+    public mutating func reorderGroups(_ order: [String]) {
+        groups = order + groupList.filter { !order.contains($0) }
     }
 }

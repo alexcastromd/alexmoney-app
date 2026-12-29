@@ -239,15 +239,15 @@ private func apply(_ b: inout Budget, _ f: ImportFile, today: String) throws { f
 
 @Test("JSON de empréstimos: cria, atualiza pelo nome e recusa o que não dá para ler")
 func jsonLoans() throws {
-    let f = Importer.read(#"{"emprestimos":[{"nome":"FIES","parcela":"350,00","faltam":48,"juros":"0,5%","dia":15},{"nome":"Carro","parcela":900},{"nome":"Casa","parcela":900,"faltam":10,"juros":40}]}"#)
-    #expect(f.rows.isEmpty && f.bad == 2 && f.items.map(\.what) == [.loan(LoanRow(name: "FIES", parcel: 35_000, left: 48, rate: 0.5, day: 15))])
+    let f = Importer.read(#"{"emprestimos":[{"nome":"Faculdade","parcela":"350,00","faltam":48,"juros":"0,5%","dia":15},{"nome":"Carro","parcela":900},{"nome":"Casa","parcela":900,"faltam":10,"juros":40}]}"#)
+    #expect(f.rows.isEmpty && f.bad == 2 && f.items.map(\.what) == [.loan(LoanRow(name: "Faculdade", parcel: 35_000, left: 48, rate: 0.5, day: 15))])
     var b = bank()
     try apply(&b, f, today: "2026-01-15")
     let made = b.loanList[0]
     #expect(made.rate == 0.5 && made.day == 15 && b.cats[made.cat]?.target?.v == 35_000 && b.has(f.items[0]))
-    try b.apply(ImportItem(what: .loan(LoanRow(name: "fies", parcel: 36_000, left: 40))), today: "2026-02-15")
+    try b.apply(ImportItem(what: .loan(LoanRow(name: "faculdade", parcel: 36_000, left: 40))), today: "2026-02-15")
     #expect(b.loans.count == 1 && b.loanList[0].parcel == 36_000 && b.loanList[0].rate == 0.5 && Engine.loanStatus(b, b.loanList[0]).left == 40)
-    let both = Importer.read(#"{"emprestimos":[{"nome":"FIES","parcela":1,"faltam":2}],"lancamentos":[{"data":"2026-01-10","valor":5}]}"#)
+    let both = Importer.read(#"{"emprestimos":[{"nome":"Faculdade","parcela":1,"faltam":2}],"lancamentos":[{"data":"2026-01-10","valor":5}]}"#)
     #expect(both.rows.count == 1 && both.items.count == 1 && both.bad == 0)
 }
 
@@ -283,7 +283,7 @@ func jsonSetup() throws {
 func jsonSchedules() throws {
     let f = Importer.read(#"""
     {"agendados":[{"descricao":"Aluguel","valor":1800,"conta":"Nubank","tipo":"gasto","pote":"Mercado","repete":"mes","proxima":"2025-10-31"},
-      {"descricao":"Boleto","valor":90,"conta":"Banco do Brasil","proxima":"2026-02-05"},{"descricao":"Plantão","valor":1000,"tipo":"renda","conta":"Nubank","pj":true,"repete":"mes","proxima":"2026-02-10"},
+      {"descricao":"Boleto","valor":90,"conta":"Banco do Brasil","proxima":"2026-02-05"},{"descricao":"Freela","valor":1000,"tipo":"renda","conta":"Nubank","pj":true,"repete":"mes","proxima":"2026-02-10"},
       {"descricao":"Vencido","valor":90,"conta":"Banco do Brasil","proxima":"2026-01-05"},{"descricao":"X","valor":1,"conta":"Inter","proxima":"2026-02-05"},{"descricao":"Y","valor":1,"repete":"quinzena","proxima":"2026-02-05"}]}
     """#)
     #expect(f.bad == 1 && f.items.count == 5)
@@ -293,7 +293,7 @@ func jsonSchedules() throws {
     for i in f.items.suffix(2) { #expect(throws: Invalid.self) { try b.apply(i, today: "2026-02-01") } }
     func rec(_ d: String) -> Recurring { b.recList.first { $0.tx.desc == d }! }
     #expect(rec("Aluguel").next == "2026-02-28" && rec("Aluguel").day == 31 && rec("Aluguel").tx.acc == "nu" && rec("Aluguel").tx.cat == "mer")
-    #expect(rec("Boleto").freq == .once && rec("Plantão").tx.acc == "nuc" && rec("Plantão").tx.tax == 15_000 && rec("Plantão").tx.taxCat == "mer")
+    #expect(rec("Boleto").freq == .once && rec("Freela").tx.acc == "nuc" && rec("Freela").tx.tax == 15_000 && rec("Freela").tx.taxCat == "mer")
     try b.apply(f.items[0], today: "2026-02-01")
     #expect(b.recs.count == 3 && b.tx.isEmpty)
     #expect(try Backup.load(Backup.encode(b, today: "2026-02-01")) == b)

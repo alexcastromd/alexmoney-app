@@ -21,6 +21,12 @@ public enum Dates {
     /// 1 a 12.
     public static func monthNumber(_ m: String) -> Int { parts(m).m }
     public static func yearNumber(_ m: String) -> Int { parts(m).y }
+    /// Monta "YYYY-MM" garantindo ano em 1990...2150 e mês em 1...12.
+    public static func makeMonth(year: Int, month: Int) -> String {
+        let y = min(2150, max(1990, year))
+        let m = min(12, max(1, month))
+        return "\(Self.year(y))-\(pad(m))"
+    }
 
     public static func add(_ m: String, _ n: Int) -> String {
         let p = parts(m), t = p.y * 12 + p.m - 1 + n
@@ -92,11 +98,40 @@ public enum Dates {
     }
 
     public static func isMonth(_ s: String) -> Bool { s.utf8.count == 7 && isDate(s + "-01") }
+    public static func isReasonableDate(_ s: String) -> Bool {
+        guard isDate(s) else { return false }
+        let y = yearNumber(month(s))
+        return y >= 1970 && y <= 2150
+    }
+    public static func isReasonableMonth(_ s: String) -> Bool {
+        guard isMonth(s) else { return false }
+        let y = yearNumber(s)
+        return y >= 1970 && y <= 2150
+    }
 
     private static var calendar: Calendar { Calendar(identifier: .gregorian) }
     public static func from(_ date: Date) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return "\(year(c.year ?? 2000))-\(pad(c.month ?? 1))-\(pad(c.day ?? 1))"
+    }
+    /// Carimbo ISO 8601 com fuso horário explícito (ex.: "2026-12-27T11:30:05-03:00" ou "Z").
+    public static func isoTimestamp(_ date: Date = .now, timeZone: TimeZone = .current) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let base = "\(year(c.year ?? 2000))-\(pad(c.month ?? 1))-\(pad(c.day ?? 1))T\(pad(c.hour ?? 0)):\(pad(c.minute ?? 0)):\(pad(c.second ?? 0))"
+        let offset = timeZone.secondsFromGMT(for: date)
+        if offset == 0 { return base + "Z" }
+        let sign = offset >= 0 ? "+" : "-"
+        let absMin = abs(offset) / 60
+        return "\(base)\(sign)\(pad(absMin / 60)):\(pad(absMin % 60))"
+    }
+    /// Data e hora seguras para nome de arquivo (ex.: "2026-12-27-11h30").
+    public static func exportStamp(_ date: Date = .now, timeZone: TimeZone = .current) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        return "\(year(c.year ?? 2000))-\(pad(c.month ?? 1))-\(pad(c.day ?? 1))-\(pad(c.hour ?? 0))h\(pad(c.minute ?? 0))"
     }
     /// Meio-dia local, para o horário de verão nunca trocar o dia.
     public static func date(_ s: String) -> Date {

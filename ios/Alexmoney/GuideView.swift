@@ -318,7 +318,7 @@ struct GuideView: View {
             } header: { titled(name, \.loans, row.id) }
         }
         names(list.isEmpty, "Toque no que você paga", more: "Adicionar outro empréstimo") {
-            NamePicker(items: ["FIES", "Carro", "Casa", "Consignado"].map { .init(id: $0, title: $0) }, prompt: "Nome do empréstimo") { add(\.loans, .init(name: $0)) }
+            NamePicker(items: ["Faculdade", "Carro", "Casa", "Consignado"].map { .init(id: $0, title: $0) }, prompt: "Nome do empréstimo") { add(\.loans, .init(name: $0)) }
         }
     }
     private func titled<T: Identifiable & Sendable>(_ name: String, _ list: WritableKeyPath<Guide, [T]> & Sendable, _ id: String) -> some View where T.ID == String {

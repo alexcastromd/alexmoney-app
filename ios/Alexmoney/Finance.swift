@@ -15,6 +15,7 @@ struct CentsField: View {
     var title: String
     @Binding var value: Int
     var focus: FocusState<Bool>.Binding
+    var size = 54.0
     @State private var digits = ""
 
     var body: some View {
@@ -24,12 +25,12 @@ struct CentsField: View {
                 .foregroundStyle(.clear).tint(.clear).opacity(0.02).allowsHitTesting(false)
             HStack(alignment: .center, spacing: 6) {
                 Text("R$").font(.title2.weight(.semibold)).opacity(0.8)
-                Text(num(value)).font(.system(size: 54, weight: .bold)).monospacedDigit().contentTransition(.numericText(value: Double(value)))
-                if focus.wrappedValue { Capsule().frame(width: 3, height: 44).phaseAnimator([1.0, 0.1]) { $0.opacity($1) } animation: { _ in .easeInOut(duration: 0.5) } }
+                Text(num(value)).font(.system(size: size, weight: .bold)).monospacedDigit().contentTransition(.numericText(value: Double(value)))
+                if focus.wrappedValue { Capsule().frame(width: 3, height: size * 0.82).phaseAnimator([1.0, 0.1]) { $0.opacity($1) } animation: { _ in .easeInOut(duration: 0.5) } }
             }
             .lineLimit(1).minimumScaleFactor(0.4)
         }
-        .frame(maxWidth: .infinity, minHeight: 68)
+        .frame(maxWidth: .infinity, minHeight: size + 14)
         .contentShape(.rect)
         .onTapGesture { focus.wrappedValue = true }
         .accessibilityElement(children: .ignore)
@@ -91,15 +92,20 @@ struct TotalPanel: View {
     var title: String
     var value: Int
     var note = ""
+    var noteSpoken: String?
+    var hidden = false
     var color = Color.band
     var water = Color.water
     var level: Double?
     var body: some View {
-        Panel(color: color, water: water, level: level) {
+        Panel(color: color, water: water, level: hidden ? nil : level) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.medium))
-                Money(value: value)
-                if !note.isEmpty { Text(note).font(.subheadline).monospacedDigit() }
+                Money(value: value, hidden: hidden)
+                if !note.isEmpty {
+                    Text(note).font(.subheadline).monospacedDigit()
+                        .accessibilityLabel(noteSpoken ?? note)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -120,6 +126,10 @@ struct PlasticCard: View {
     var due: Int?
     var caption = ""
     var value: Int?
+    var dueText: String?
+    var dueSpoken: String? = nil
+    var future: Int?
+    var hideFuture = false
     var body: some View {
         let colors = CardColor.of(name)
         VStack(alignment: .leading, spacing: 0) {
@@ -127,18 +137,40 @@ struct PlasticCard: View {
                 Text(name.isEmpty ? "Seu cartão" : name).font(.title3.weight(.bold)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "wave.3.right").font(.title3).accessibilityHidden(true)
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
             chip
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
             if let value {
-                Text(caption).font(.footnote)
-                Text(reais(value)).font(.title2.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(dueText.map { "\(caption) · \($0)" } ?? caption)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .accessibilityLabel(dueSpoken.map { "\(caption), \($0)" } ?? dueText.map { "\(caption), \($0)" } ?? caption)
+                    Text(reais(value))
+                        .font(.title2.weight(.bold)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                }
+                if let future {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Parcelas futuras").foregroundStyle(.white.opacity(0.82))
+                        Spacer(minLength: 4)
+                        if hideFuture {
+                            Text(hiddenText).fontWeight(.semibold).accessibilityLabel(hiddenSpoken)
+                        } else {
+                            Text(reais(future)).fontWeight(.semibold).monospacedDigit()
+                        }
+                    }
+                    .font(.footnote)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .padding(.top, 6)
+                }
             }
             HStack {
                 Text(close.map { "Fecha dia \($0)" } ?? "Fechamento").frame(maxWidth: .infinity, alignment: .leading)
                 Text(due.map { "Vence dia \($0)" } ?? "Vencimento")
             }
-            .font(.footnote.weight(.medium)).padding(.top, 6)
+            .font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.8)).padding(.top, 8)
         }
         .foregroundStyle(.white).padding(20)
         .frame(maxWidth: .infinity, minHeight: 200)
@@ -186,60 +218,39 @@ extension Account {
     var label: String { isCard ? name : BankPicker.short(name) }
 }
 
-/// As iniciais do banco na cor dele. A carteira tem o próprio desenho.
+/// O desenho do banco (ou da carteira) na cor dele. Sem iniciais.
 struct BankMark: View {
     var name: String
     var side = 46.0
     var body: some View {
-        Group {
-            if name == BankPicker.wallet { Image(systemName: "wallet.bifold.fill") } else if name.isEmpty { Image(systemName: "building.columns.fill") } else { Text(initials) }
-        }
-        .font(.system(size: side * 0.4, weight: .bold)).foregroundStyle(.white)
-        .frame(width: side, height: side).background(CardColor.of(name).0, in: .rect(cornerRadius: side * 0.3)).accessibilityHidden(true)
-    }
-    /// "Banco do Brasil" é BB, "Nubank" é Nu.
-    private var initials: String {
-        let words = name.split(separator: " ").filter { $0.count > 2 }
-        return words.count > 1 ? words.prefix(2).map { String($0.prefix(1)) }.joined() : String(name.prefix(2))
+        Image(systemName: name == BankPicker.wallet ? "wallet.bifold" : "building.columns")
+            .font(.system(size: side * 0.62, weight: .semibold)).foregroundStyle(CardColor.ink(name))
+            .frame(width: side, height: side).accessibilityHidden(true)
     }
 }
 
-/// Fundo de uma conta: claro, com água na cor do banco. O cartão de crédito é escuro e tem chip.
-struct AccountBackground: View {
-    var name: String
-    var wave = 22.0
-    var body: some View {
-        let color = CardColor.of(name).0
-        ZStack(alignment: .bottom) {
-            Color.card
-            color.opacity(0.1)
-            Wave(phase: 0, height: wave / 5, length: wave * 1.6).fill(color.opacity(0.35)).frame(height: wave)
-            Wave(phase: 2.4, height: wave / 5, length: wave * 2).fill(color).frame(height: wave * 0.6)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// Uma conta em um quadradinho da tela Contas.
-struct AccountTile: View {
+/// Uma conta em uma linha da lista na tela Contas, bem diferente do cartão de crédito.
+struct AccountRow: View {
     var name: String
     var value: Int
     var note = ""
     var alert = false
+    @Environment(\.dynamicTypeSize) private var size
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 9) { BankMark(name: name, side: 30); Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75) }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(num(value)).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(value < 0 ? Color.miss : Color.primary)
-                if !note.isEmpty { Text(note).font(.caption).foregroundStyle(alert ? Color.miss : Color.soft) }
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        HStack(spacing: 12) {
+            BankMark(name: name, side: 34)
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).fontWeight(.medium).lineLimit(1)
+                    if !note.isEmpty { Text(note).font(.subheadline).foregroundStyle(alert ? Color.miss : Color.soft).monospacedDigit() }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(num(value)).fontWeight(.semibold).monospacedDigit().foregroundStyle(value < 0 ? Color.miss : Color.primary).fixedSize()
             }
-            .lineLimit(1).minimumScaleFactor(0.6)
-            Spacer(minLength: 0)
+            Chevron()
         }
-        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 26)
-        .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
-        .background { AccountBackground(name: name) }
-        .clipShape(.rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))
+        .contentShape(.rect)
         .accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue([reais(value), note].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
@@ -257,8 +268,8 @@ struct AccountPanel<Value: View>: View {
             value
             if !note.isEmpty { Text(note).font(.subheadline).monospacedDigit().foregroundStyle(Color.soft).multilineTextAlignment(.center) }
         }
-        .frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 46)
-        .background { AccountBackground(name: name, wave: 34) }
+        .frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 20)
+        .background(Color.card)
         .clipShape(.rect(cornerRadius: 26))
         .animation(.smooth, value: name)
         .heroRow()
@@ -413,37 +424,6 @@ struct Flow: Layout {
             used = max(used, x + w); x += w + spacing; line = max(line, s.height)
         }
         return (points, CGSize(width: used, height: y + line))      // a largura usada: a oferecida pode ser infinita
-    }
-}
-
-/// Opções em uma linha que rola; a escolhida fica à vista.
-struct Chips: View {
-    struct Item: Identifiable { var id: String; var name: String; var color: Color? }
-    var items: [Item]
-    var selection: String?
-    var pick: (String) -> Void
-    var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) { ForEach(items) { chip($0) } }
-            }
-            .scrollIndicators(.hidden).contentMargins(.horizontal, 4, for: .scrollContent)
-            .onChange(of: selection) { _, id in if let id { withAnimation { scroll.scrollTo(id, anchor: .center) } } }
-        }
-        .heroRow()
-        .sensoryFeedback(.selection, trigger: selection)
-    }
-    private func chip(_ item: Item) -> some View {
-        let on = item.id == selection
-        return Button { pick(item.id) } label: {
-            HStack(spacing: 8) {
-                if let c = item.color { Circle().fill(c).stroke(.white.opacity(0.7), lineWidth: 1).frame(width: 12, height: 12) }
-                Text(item.name).font(.subheadline.weight(.semibold))
-            }
-            .padding(.horizontal, 16).frame(minHeight: 44)
-            .foregroundStyle(on ? Color.onAct : Color.primary).background(on ? Color.act : Color.act.opacity(0.1), in: .capsule).contentShape(.capsule)
-        }
-        .buttonStyle(.plain).id(item.id).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
