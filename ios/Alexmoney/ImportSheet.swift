@@ -1285,7 +1285,7 @@ private struct TypedItemRow: View {
         }
     }
 
-    private func accountDetail(_ r: AccountRow) -> String {
+    private func accountDetail(_ r: AlexmoneyCore.AccountRow) -> String {
         if r.type == .cash {
             return "Saldo inicial \(reais(r.balance))" + (r.date.map { " em \(dayNumeric($0))" } ?? "")
         }
