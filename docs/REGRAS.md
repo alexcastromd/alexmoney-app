@@ -84,7 +84,7 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 ### Outros recursos
 
 - **Virada do mês:** até o dia 10, o app mostra como o mês anterior terminou: sobra que continua nos potes, estouro que saiu do livre e estouro que ficou no cartão.
-- **Metas e renda:** soma o que as metas pedem no mês e compara com a renda comum, que é o maior valor entre a média dos últimos 3 meses com renda e as rendas agendadas (semanal × 52 ÷ 12, anual ÷ 12). Meta adiada ou com data vencida não conta.
+- **Metas e renda:** soma o que as metas pedem no mês (no iPhone, também as parcelas do cartão que nenhuma meta conta) e compara com a renda comum, que é o maior valor entre a média dos últimos 3 meses com renda e as rendas agendadas (semanal × 52 ÷ 12, anual ÷ 12). Meta adiada ou com data vencida não conta.
 - **Gasto de um mês comum:** média dos últimos 3 meses com gasto; sem histórico, a soma das metas mensais.
 - **Compra dividida:** cada parte vai para o seu pote e tem as suas parcelas. As partes precisam somar o total.
 - **Agendados:** entram quando a data chega e o app é aberto. Podem se repetir ou entrar uma vez só. O identificador é fixo por data, então dois aparelhos não duplicam. Dia 31 vira o último dia nos meses curtos. Um gasto que ainda vai cair no mês conta no que falta para o pote.
@@ -120,6 +120,14 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 - A devolução é uma renda ligada ao gasto (`payback`): volta para o livre e não conta como renda nova.
 - **A receber:** o que falta de cada gasto. Sobra de uma devolução, e estornos, abatem os outros gastos da mesma pessoa.
 - Um Pix recebido no valor exato devido (ou do total da pessoa), com "Pix"/"transferência" ou o nome dela no texto, já entra marcado como devolução no extrato e nos Atalhos.
+
+- **Dinheiro de outra pessoa** (renda com `who`, opção "Pessoa"): paga o que ela deve, do mais antigo para o mais novo, e o resto fica guardado para as próximas contas dela. Não é renda, não entra no livre e aparece no Início em "Dinheiro de outras pessoas".
+
+## Débito automático e dia útil (só no iPhone)
+
+- **Débito automático do empréstimo** (`acc`, `next`): a parcela entra sozinha no vencimento ou no dia útil seguinte, uma vez por mês, a partir da próxima. O que a pessoa pagou antes não repete, e o que ela apagou não volta. Um gasto agendado no mesmo pote vale no lugar.
+- **Todo mês em dia útil** (`nth`): o agendado mensal pode cair do 1º ao 10º dia útil. Escolher uma data desfaz.
+- **Vai faltar na conta:** o Início avisa quando uma conta não terá saldo para o que sai dela em 7 dias, mesmo com o pote cheio, e oferece transferir.
 
 ## Início e Plano (só no iPhone)
 
