@@ -92,14 +92,20 @@ struct Water: View {
     var color: Color
     var wave = 5.0
     var length = 48.0
-    var moving = true
+    var moving = false
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     var body: some View {
         GeometryReader { g in
             Group {
                 if moving && !still && !PhotoTour.on {
-                    TimelineView(.animation(minimumInterval: 1 / 30)) { t in
+                    TimelineView(.animation(minimumInterval: 1 / 30, paused: scenePhase != .active || lowPower)) { t in
                         Wave(phase: t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 0.8, height: wave, length: length).fill(color)
+                    }
+                    .onAppear { lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled }
+                    .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+                        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                     }
                 } else {
                     Wave(phase: 0, height: wave, length: length).fill(color)
