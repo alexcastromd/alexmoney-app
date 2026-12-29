@@ -129,6 +129,19 @@ func cardStatus() {
     #expect(t.missing == 15_000)
 }
 
+@Test("a reserva cobre uma fatura de cada vez nos outros meses")
+func coveredByMonth() {
+    let b = mk([start(500_000), buy("nu", "mer", 90_000, "2026-01-02", n: 3)], ["2026-01": ["card:nu": 45_000]])
+    let s = Engine.cardStatus(b, Engine.compute(b, until: "2026-04"), "nu", today: "2026-01-15")!
+    let months = s.list.filter { $0.total > 0 }.map(\.inv)
+    #expect(months.count == 3)
+    #expect(months.map { s.covered($0, reserve: s.set) } == [30_000, 15_000, 0])
+    let p = mk([start(500_000), buy("nu", "mer", 100_000, "2026-01-02"), pay("nu", 40_000, "2026-01-10")])
+    let t = Engine.cardStatus(p, Engine.compute(p, until: "2026-03"), "nu", today: "2026-02-15")!
+    let old = t.list.first { $0.total > 0 }!.inv
+    #expect(old < t.next.inv && t.covered(old, reserve: 0) == 40_000)
+}
+
 @Test("renda PJ e distribuição em mês futuro")
 func incomeAndFuture() {
     let m = at(mk([income(1_000_000, "2026-01-05", tax: 100_000, "imp")]), "2026-01")
@@ -180,7 +193,7 @@ func loan() throws {
 
 @Test("empréstimo: conta parcelas pelo valor pago no mês")
 func loanByValue() {
-    let l = Loan(id: "l", name: "FIES", cat: "fin", parcel: 42_000, left: 10, since: "2026-01-01")
+    let l = Loan(id: "l", name: "Faculdade", cat: "fin", parcel: 42_000, left: 10, since: "2026-01-01")
     func paid(_ t: Tx...) -> Int { l.left - Engine.loanStatus(mk(t), l).left }
     func p(_ v: Int, _ d: String = "2026-02-10", _ kind: TxKind = .expense) -> Tx { buy("cc", "fin", v, d, kind: kind) }
     #expect(paid(p(84_000)) == 2 && paid(p(42_000), p(1000)) == 1)
@@ -366,17 +379,57 @@ func pinned() {
     #expect(b.txList.map(\.inv) == ["2026-01", nil, nil] && b.accounts["nu"]?.close == 1)
 }
 
+@Test("dinheiro curto: essencial, depois o mínimo, depois o resto da fatura")
+func essentialFirst() {
+    var mer = Pot(id: "mer", name: "Mercado", target: Goal(t: .month, v: 60_000, since: "2026-01"), essential: true)
+    var b = mk([start(200_000), start(180_000, "nu", "2026-01-02")], [:], [mer])
+    func plan() -> [Allocation] { Engine.autoAssign(b, "2026-01", today: "2026-01-06") }
+    func left() -> [LeftOut] {
+        var s = b
+        s.add(plan(), in: "2026-01")
+        return Engine.leftOut(s, Engine.compute(s, until: "2027-01"), "2026-01", today: "2026-01-06")
+    }
+    #expect(plan() == [Allocation("mer", 60_000), Allocation("card:nu", 140_000)])
+    #expect(left() == [LeftOut(key: "card:nu", value: 40_000)])
+    b.tx["t1000"]?.v = 80_000                                  // nem o mínimo (27.000) cabe inteiro
+    #expect(plan() == [Allocation("mer", 60_000), Allocation("card:nu", 20_000)])
+    #expect(left() == [LeftOut(key: "card:nu", value: 160_000, minimum: 7_000)])
+    // Sem marcar como essencial, o mercado espera a fatura.
+    mer.essential = false; b.cats["mer"] = mer
+    #expect(plan() == [Allocation("card:nu", 80_000)])
+}
+
+@Test("conta com data vem depois do mínimo e antes do resto da fatura; meta para mais tarde, depois")
+func billsBeforeRestOfInvoice() {
+    var b = mk([start(100_000), start(100_000, "nu", "2026-01-02")], [:], [
+        Pot(id: "alu", name: "Aluguel", ord: 2), Pot(id: "via", name: "Viagem", ord: 3, target: Goal(t: .by, v: 120_000, by: "2026-12", since: "2026-01")),
+    ])
+    b.recs["r"] = Recurring(id: "r", tx: Tx(acc: "cc", cat: "alu", v: 50_000), freq: .month, next: "2026-01-20")
+    #expect(Engine.autoAssign(b, "2026-01", today: "2026-01-06") == [Allocation("card:nu", 50_000), Allocation("alu", 50_000)])
+    b.tx["t1000"]?.v = 160_000
+    #expect(map(Engine.autoAssign(b, "2026-01", today: "2026-01-06")) == ["card:nu": 100_000, "alu": 50_000, "via": 10_000])
+}
+
+@Test("essencial vai e volta na cópia")
+func essentialInBackup() throws {
+    var b = mk([])
+    b.cats["mer"]?.essential = true
+    let data = try JSONEncoder().encode(b.cats["mer"]!)
+    #expect(try JSONDecoder().decode(Pot.self, from: data).essential)
+    #expect(try !JSONDecoder().decode(Pot.self, from: Data(#"{"name":"x"}"#.utf8)).essential)
+}
+
 @Test("distribuir na ordem de vencimento")
 func byDueDate() {
     var b = mk([start(0), start(40_000, "nu", "2026-01-04")], [:], [
         Pot(id: "mer", name: "Mercado", ord: 0, target: Goal(t: .month, v: 50_000, since: "2026-01")), Pot(id: "alu", name: "Aluguel", ord: 1),
-        Pot(id: "fin", name: "FIES", ord: 2, target: Goal(t: .month, v: 20_000, since: "2026-01")), Pot(id: "ipva", name: "IPVA", ord: 3, target: Goal(t: .by, v: 30_000, by: "2026-01", since: "2026-01")),
+        Pot(id: "fin", name: "Faculdade", ord: 2, target: Goal(t: .month, v: 20_000, since: "2026-01")), Pot(id: "ipva", name: "IPVA", ord: 3, target: Goal(t: .by, v: 30_000, by: "2026-01", since: "2026-01")),
     ])
     b.recs["r"] = Recurring(id: "r", tx: Tx(acc: "cc", cat: "alu", v: 100_000), freq: .month, next: "2026-01-20")
-    b.loans["l"] = Loan(id: "l", name: "FIES", cat: "fin", parcel: 20_000, left: 10, day: 15, since: "2026-01-01")
+    b.loans["l"] = Loan(id: "l", name: "Faculdade", cat: "fin", parcel: 20_000, left: 10, day: 15, since: "2026-01-01")
     func plan(_ v: Int) -> [String: Int] { b.tx["t1000"]?.v = v; return map(Engine.autoAssign(b, "2026-01", today: "2026-01-05")) }
     #expect(plan(20_000) == ["fin": 20_000])
-    #expect(plan(130_000) == ["fin": 20_000, "alu": 100_000, "ipva": 10_000])
+    #expect(plan(130_000) == ["fin": 20_000, "card:nu": 6_000, "alu": 100_000, "ipva": 4_000])    // o mínimo da fatura vem antes das contas
     #expect(plan(200_000) == ["fin": 20_000, "alu": 100_000, "ipva": 30_000, "card:nu": 40_000, "mer": 10_000])
     b.tx["t1001"]?.date = "2025-12-04"; b.tx["t1001"]?.inv = "2025-12"
     #expect(plan(40_000) == ["card:nu": 40_000])
@@ -658,14 +711,126 @@ func backupReplaces() throws {
     #expect(copy.budget() == demo)
 }
 
-@Test("a cópia leva os ajustes do iPhone e o orçamento guardado")
+@Test("a cópia leva os ajustes do iPhone sem o orçamento guardado, mas ainda lê cópia v1 antiga")
 func backupPhone() throws {
     let demo = Seed.demo(today: "2026-01-20")
     let old = try Backup.encode(Seed.starter(), today: "2026-01-19")
-    let phone = Phone(theme: "dark", turned: "2026-01", previous: String(decoding: old, as: UTF8.self))
-    let copy = try Backup(Backup.encode(demo, today: "2026-01-20", phone: phone))
-    #expect(copy.phone == phone)
+    let oldText = String(decoding: old, as: UTF8.self)
+    let phone = Phone(theme: "dark", turned: "2026-01", hideDebts: true, dueNotices: true, previous: oldText)
+    let encoded = try Backup.encode(demo, today: "2026-01-20", phone: phone)
+    let text = String(decoding: encoded, as: UTF8.self)
+    #expect(!text.contains("\"previous\""))
+    let copy = try Backup(encoded)
+    #expect(copy.phone == Phone(theme: "dark", turned: "2026-01", hideDebts: true, dueNotices: true, previous: nil))
+    #expect(copy.phone.previous == nil)
     #expect(copy.budget() == demo)
-    #expect(try Backup.load(Data(copy.phone.previous!.utf8)) == Seed.starter())
     #expect(try Backup(old).phone == Phone())
+
+    // Cópias v1 antigas que ainda tinham `iphone.previous` continuam abrindo sem erro.
+    let legacy = #"{"app":"alexmoney","date":"2026-01-20","docs":{"base":{"v":1,"cats":{"mer":{"name":"Mercado","group":"Dia a dia"}}}},"iphone":{"theme":"light","turned":"2026-01","previous":"{\"app\":\"alexmoney\",\"docs\":{\"base\":{\"v\":1,\"cats\":{}}}}"}}"#
+    let legacyCopy = try Backup(Data(legacy.utf8))
+    #expect(legacyCopy.phone.theme == "light")
+    #expect(legacyCopy.phone.previous != nil)
+    #expect(try Backup.load(Data(legacyCopy.phone.previous!.utf8)).isEmpty)
 }
+
+@Test("saldo depois das faturas usa contas menos faturas atuais; empréstimos e parcelas futuras não entram")
+func wealthUsesCurrentBillsAndLoans() throws {
+    var b = mk([
+        start(200_000),                                            // conta: 2.000,00
+        buy("nu", "mer", 120_000, "2026-01-02", n: 4),            // 4x 300,00 (300 na atual + 900 futuras)
+    ])
+    try b.saveLoan(id: nil, name: "Empréstimo", parcel: 25_000, left: 6, rate: 0, day: 15, today: "2026-01-03")
+    let calc = Engine.compute(b, until: "2026-07")
+    let w = Engine.wealth(b, calc, today: "2026-01-03")
+    #expect(w.cash == 200_000)
+    #expect(w.bills == 30_000)
+    #expect(w.loans == 150_000)
+    #expect(w.net == 170_000)                                      // 2.000 − 300 = 1.700 (empréstimos e parcelas futuras fora)
+}
+
+@Test("fatura fechada: fatura atual + parcelas futuras sempre fecha o total devido")
+func closedInvoiceIncludesNextOpenInUpcoming() throws {
+    // Cartão nu fecha dia 5, vence dia 12. Em 08/01, a fatura de jan já fechou e a de fev já está aberta.
+    let b = mk([
+        start(500_000),
+        buy("nu", "mer", 90_000, "2026-01-02", n: 3),             // 300 em jan (fechada), 300 em fev (aberta), 300 em mar (futura)
+        buy("nu", "mer", 20_000, "2026-01-07"),                   // 200 nova na fatura aberta de fev
+    ])
+    let s = try #require(Engine.cardStatus(b, at1(b), "nu", today: "2026-01-08"))
+    #expect(s.next.inv == "2026-01" && s.next.status == .closed)
+    #expect(s.toPay == 30_000)                                     // só jan
+    #expect(s.upcoming == 50_000 + 30_000)                         // fev (300 + 200) + mar (300) = 800
+    #expect(s.toPay + s.upcoming == s.totalDue)                    // 300 + 800 = 1.100
+    #expect(s.totalDue == 110_000)
+}
+
+@Test("faturas parceladas: entra ao parcelar no app, informa início, ignora compra parcelada comum e some quando acaba")
+func refinancingsLifecycle() throws {
+    var b = mk([
+        start(500_000),
+        buy("nu", "mer", 100_000, "2026-01-02"),                   // 1.000 na fatura 2026-01
+        buy("nu", "mer", 60_000, "2026-01-03", n: 6),             // compra parcelada comum: não entra
+    ])
+    let s0 = try #require(Engine.cardStatus(b, at1(b), "nu", today: "2026-01-08"))
+    #expect(Engine.refinancings(b, at1(b), today: "2026-01-08").isEmpty)
+
+    // Parcela 800,00 em 3x de 300,00 a partir de 2026-02 (2026-02, 2026-03, 2026-04).
+    try b.refinance(card: "nu", value: 80_000, parcels: 3, parcel: 30_000, status: s0, today: "2026-01-08")
+    let r1 = Engine.refinancings(b, at1(b), today: "2026-01-08")
+    #expect(r1.count == 1)
+    #expect(r1[0].cardName == "Nubank")
+    #expect(r1[0].left == 3 && r1[0].total == 3 && r1[0].done == 0)
+    #expect(r1[0].parcel == 30_000 && r1[0].balance == 90_000 && r1[0].started == "2026-02" && r1[0].ends == "2026-04")
+
+    // Em 08/02, a fatura atual é 2026-02 (com a 1ª parcela): faltam 2 depois dela.
+    let r2 = Engine.refinancings(b, at1(b), today: "2026-02-08")
+    #expect(r2.count == 1 && r2[0].left == 2 && r2[0].done == 1 && r2[0].balance == 60_000 && r2[0].started == "2026-02" && r2[0].ends == "2026-04")
+
+    // Em 08/04, a última parcela já está na fatura atual: a linha some.
+    let r3 = Engine.refinancings(b, at1(b), today: "2026-04-08")
+    #expect(r3.isEmpty)
+}
+
+@Test("cartão: fatura vencida sem pagamento ou paga parcialmente mostra o vencimento em atraso")
+func overdueCardShowsOverdueDate() throws {
+    // Cartão nu fecha dia 3, vence dia 10 (2026-12-10 é quinta-feira -> dia útil 2026-12-10).
+    let unpaid = mk([
+        start(200_000),
+        buy("nu", "mer", 100_000, "2026-12-01"),
+    ])
+    let sUnpaid = try #require(Engine.cardStatus(unpaid, Engine.compute(unpaid, until: "2027-02"), "nu", today: "2026-12-20"))
+    #expect(sUnpaid.isOverdue)
+    #expect(sUnpaid.displayDue == sUnpaid.lateSince)
+    #expect(sUnpaid.displayDue == "2026-12-10")
+    #expect(sUnpaid.displayDue != sUnpaid.next.due)
+
+    // Pago parcialmente abaixo do mínimo (atraso).
+    let belowMin = mk([
+        start(200_000),
+        buy("nu", "mer", 100_000, "2026-12-01"),
+        pay("nu", 10_000, "2026-12-10"),
+    ])
+    let sBelow = try #require(Engine.cardStatus(belowMin, Engine.compute(belowMin, until: "2027-02"), "nu", today: "2026-12-20"))
+    #expect(sBelow.isOverdue && sBelow.displayDue == "2026-12-10" && sBelow.unpaid > 0)
+
+    // Pago parcialmente no mínimo (rotativo).
+    let revolving = mk([
+        start(200_000),
+        buy("nu", "mer", 100_000, "2026-12-01"),
+        pay("nu", 20_000, "2026-12-10"),
+    ])
+    let sRev = try #require(Engine.cardStatus(revolving, Engine.compute(revolving, until: "2027-02"), "nu", today: "2026-12-20"))
+    #expect(sRev.isOverdue && sRev.displayDue == "2026-12-10" && sRev.revolving == 80_000)
+
+    // Paga por inteiro: volta a mostrar o próximo vencimento.
+    let paidFull = mk([
+        start(200_000),
+        buy("nu", "mer", 100_000, "2026-12-01"),
+        pay("nu", 100_000, "2026-12-10"),
+    ])
+    let sPaid = try #require(Engine.cardStatus(paidFull, Engine.compute(paidFull, until: "2027-02"), "nu", today: "2026-12-20"))
+    #expect(!sPaid.isOverdue)
+    #expect(sPaid.displayDue == sPaid.next.due)
+}
+

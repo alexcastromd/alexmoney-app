@@ -24,25 +24,30 @@ extension Color {
     static let potPink = Color(hex: 0xE0357A), potBrown = Color(hex: 0x94714D), potGray = Color(hex: 0x7A7D85), potTeal = Color(hex: 0x0F8F8A)
 }
 
-/// Ícones e cores. As chaves são as mesmas da versão web, para a cópia servir nos dois.
+/// Ícones e cores. A lista e a sugestão ficam em `PotIcons` (mesmas chaves da versão web).
 enum PotIcon {
-    static let all: [(key: String, symbol: String, color: Color, label: String)] = [
-        ("house", "house.fill", .potIndigo, "casa"), ("bolt", "bolt.fill", .potYellow, "raio"), ("box", "shippingbox.fill", .potBrown, "caixa"), ("cart", "cart.fill", .potGreen, "carrinho"),
-        ("fork", "fork.knife", .potOrange, "talheres"), ("car", "car.fill", .potBlue, "carro"), ("heart", "heart.fill", .potRed, "coração"), ("ticket", "ticket.fill", .potPink, "ingresso"),
-        ("shirt", "tshirt.fill", .potCyan, "camiseta"), ("play", "play.rectangle.fill", .potIndigo, "vídeo"), ("gift", "gift.fill", .potPink, "presente"), ("badge", "person.text.rectangle.fill", .potMint, "crachá"),
-        ("book", "book.fill", .potBrown, "livro"), ("doc", "doc.text.fill", .potGray, "documento"), ("plane", "airplane", .potCyan, "avião"), ("percent", "percent", .potRed, "porcentagem"),
-        ("split", "square.split.2x1.fill", .potOrange, "divisão"), ("shield", "shield.fill", .potGreen, "escudo"), ("school", "graduationcap.fill", .potBlue, "formatura"), ("paw", "pawprint.fill", .potBrown, "pata"),
-        ("bank", "building.columns.fill", .potTeal, "banco"), ("tag", "tag.fill", .potGray, "etiqueta"),
-    ]
-    private static let byId = ["alu": "house", "con": "bolt", "cas": "box", "mer": "cart", "com": "fork", "tra": "car", "sau": "heart", "laz": "ticket", "rou": "shirt", "ass": "play", "pre": "gift",
-                               "crm": "badge", "est": "book", "imp": "bank", "car": "car", "irp": "doc", "via": "plane", "jur": "percent", "par": "split", "res": "shield"]
-    static func key(_ id: String, _ p: Pot?) -> String {
-        if let k = p?.icon ?? byId[id] { return k }
-        let n = Importer.plain(p?.name ?? "")
-        for (words, k) in [(["fies", "escola", "faculd"], "school"), (["carro"], "car"), (["casa", "imovel"], "house"), (["pet", "cachorro", "gato"], "paw")] where words.contains(where: n.contains) { return k }
-        return "tag"
+    typealias Entry = (key: String, symbol: String, color: Color, label: String)
+    static let all: [Entry] = PotIcons.all.map(convert)
+    static func key(_ id: String, _ p: Pot?) -> String { PotIcons.key(id: id, pot: p) }
+    static func find(_ key: String) -> Entry { convert(PotIcons.find(key)) }
+    private static func convert(_ spec: PotIconSpec) -> Entry {
+        let color: Color
+        switch spec.color {
+        case .red: color = .potRed
+        case .orange: color = .potOrange
+        case .yellow: color = .potYellow
+        case .green: color = .potGreen
+        case .mint: color = .potMint
+        case .cyan: color = .potCyan
+        case .blue: color = .potBlue
+        case .indigo: color = .potIndigo
+        case .pink: color = .potPink
+        case .brown: color = .potBrown
+        case .gray: color = .potGray
+        case .teal: color = .potTeal
+        }
+        return (spec.key, spec.symbol, color, spec.label)
     }
-    static func find(_ key: String) -> (key: String, symbol: String, color: Color, label: String) { all.first { $0.key == key } ?? all[all.count - 1] }
 }
 
 enum CardColor {
@@ -55,6 +60,11 @@ enum CardColor {
     static func of(_ name: String) -> (Color, Color) {
         let n = Importer.plain(name), hit = known.first { $0.0.contains(where: n.contains) }
         return (Color(hex: hit?.1 ?? 0x0B7A76), Color(hex: hit?.2 ?? 0x07575A))
+    }
+    /// Cor para desenhar direto sobre o fundo da tela: os bancos quase pretos sumiriam no modo escuro.
+    static func ink(_ name: String) -> Color {
+        let n = Importer.plain(name)
+        return ["c6", "black", "xp"].contains(where: n.contains) ? .primary : of(name).0
     }
 }
 
@@ -70,7 +80,7 @@ extension AppModel {
 }
 
 // ---------- textos ----------
-private let br = Locale(identifier: "pt_BR")
+let br = Locale(identifier: "pt_BR")
 
 /// R$ 1.234,56
 func reais(_ v: Int) -> String { (Decimal(v) / 100).formatted(.currency(code: "BRL").locale(br)) }
@@ -87,6 +97,11 @@ func monthLong(_ m: String) -> String { Dates.date(m + "-01").formatted(.dateTim
 func dayShort(_ d: String) -> String { "\(Dates.day(d)) \(monthAbbr(d))" }
 func dayLong(_ d: String) -> String { Dates.date(d).formatted(.dateTime.weekday(.wide).day().month(.wide).locale(br)) }
 func dayNumeric(_ d: String) -> String { Dates.date(d).formatted(.dateTime.day(.twoDigits).month(.twoDigits).year().locale(br)) }
+func dayMonth(_ d: String) -> String { "\(pad(Dates.day(d)))/\(pad(Dates.monthNumber(d)))" }
 func monthName(_ m: String) -> String { Dates.date(m + "-01").formatted(.dateTime.month(.wide).locale(br)) }
+
+let hiddenText = "••••"
+let hiddenSpoken = "valor oculto"
+func monthNum(_ m: String) -> String { "\(m.suffix(2))/\(m.prefix(4))" }
 
 extension String { var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() } }

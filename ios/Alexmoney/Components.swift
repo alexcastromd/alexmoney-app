@@ -52,13 +52,21 @@ struct Jar: View {
 /// R$ e centavos menores que o valor.
 struct Money: View {
     var value: Int
+    var hidden = false
     var body: some View {
-        let t = num(abs(value)), small = Font.title3.weight(.semibold)
-        Text("\(Text(verbatim: value < 0 ? "-R$ " : "R$ ").font(small))\(Text(t.dropLast(3)))\(Text(t.suffix(3)).font(small))")
-            .font(.largeTitle.weight(.bold))
-            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
-            .accessibilityLabel(reais(value))
-            .contentTransition(.numericText(value: Double(value)))
+        if hidden {
+            Text(hiddenText)
+                .font(.largeTitle.weight(.bold))
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .accessibilityLabel(hiddenSpoken)
+        } else {
+            let t = num(abs(value)), small = Font.title3.weight(.semibold)
+            Text("\(Text(verbatim: value < 0 ? "-R$ " : "R$ ").font(small))\(Text(t.dropLast(3)))\(Text(t.suffix(3)).font(small))")
+                .font(.largeTitle.weight(.bold))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                .accessibilityLabel(reais(value))
+                .contentTransition(.numericText(value: Double(value)))
+        }
     }
 }
 
@@ -154,10 +162,15 @@ struct SmallTitle: View {
 struct GroupTitle: View {
     var title: String
     var total: String?
+    var hidden = false
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title).frame(maxWidth: .infinity, alignment: .leading)
-            if let total { Text(total).monospacedDigit() }
+            if hidden {
+                Text(hiddenText).accessibilityLabel(hiddenSpoken)
+            } else if let total {
+                Text(total).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+            }
         }
         .font(.title3.weight(.bold)).foregroundStyle(Color.primary).textCase(nil)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
@@ -214,6 +227,8 @@ struct Row<Icon: View>: View {
     var detail = ""
     var value = ""
     var valueColor = Color.primary
+    var detailSpoken: String?
+    var valueSpoken: String?
     @ViewBuilder var icon: Icon
     @Environment(\.dynamicTypeSize) private var size
     var body: some View {
@@ -223,11 +238,17 @@ struct Row<Icon: View>: View {
             layout {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).fontWeight(.medium)
-                    if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Color.soft) }
+                    if !detail.isEmpty {
+                        Text(detail).font(.subheadline).foregroundStyle(Color.soft)
+                            .accessibilityLabel(detailSpoken ?? detail)
+                    }
                 }
                 .lineLimit(size.isAccessibilitySize ? nil : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !value.isEmpty { Text(value).fontWeight(.semibold).monospacedDigit().foregroundStyle(valueColor).lineLimit(1).fixedSize() }
+                if !value.isEmpty {
+                    Text(value).fontWeight(.semibold).monospacedDigit().foregroundStyle(valueColor).lineLimit(1).fixedSize()
+                        .accessibilityLabel(valueSpoken ?? value)
+                }
             }
         }
         .contentShape(.rect)
@@ -263,6 +284,8 @@ struct TxRow: View {
         var p = [model.accountTag(tx.acc)]
         if tx.kind == .transfer { p.append("para \(model.accountTag(tx.to))") }
         if tx.isPurchase { p.append(tx.isSplit ? "\(tx.split!.count) potes" : model.potName(tx.cat)) }
+        if tx.share > 0 { p.append("\(tx.who.isEmpty ? "outra pessoa" : tx.who) paga \(reais(tx.share))") }
+        if tx.payback != nil { p.append("devolução") }
         if tx.n > 1 { p.append("\(tx.n)x") }
         if !tx.note.isEmpty { p.append(tx.note) }
         return p.joined(separator: ", ")
@@ -406,6 +429,13 @@ struct AccountPicker: View {
 }
 
 // ---------- janelas ----------
+/// Confirmação opcional antes de executar a ação principal de um `FormSheet`.
+struct ConfirmPrompt {
+    var title: String
+    var message: String
+    var button: String
+}
+
 /// Moldura das janelas com formulário: Fechar no alto, confirmar embaixo com o erro logo acima.
 struct FormSheet<Content: View>: View {
     var title: String
@@ -414,11 +444,14 @@ struct FormSheet<Content: View>: View {
     var dirty = false
     /// Volta um passo dentro da mesma janela, no lugar de Fechar.
     var back: (() -> Void)?
+    /// Quando informado, pede confirmação explícita antes de rodar `action`.
+    var confirmPrompt: ConfirmPrompt? = nil
     var action: () throws -> Void
     @ViewBuilder var content: Content
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var asking = false
+    @State private var confirming = false
 
     var body: some View {
         NavigationStack {
@@ -441,6 +474,12 @@ struct FormSheet<Content: View>: View {
                 }
             }
             .safeAreaInset(edge: .bottom) { if let confirm { SaveBar(title: confirm, enabled: enabled, error: error, action: submit) } }
+            .alert(confirmPrompt?.title ?? "", isPresented: $confirming) {
+                Button(confirmPrompt?.button ?? "Confirmar") { runAction() }
+                Button("Voltar e conferir", role: .cancel) {}
+            } message: {
+                Text(confirmPrompt?.message ?? "")
+            }
         }
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(dirty)
@@ -448,6 +487,10 @@ struct FormSheet<Content: View>: View {
     }
 
     private func submit() {
+        if confirmPrompt != nil { confirming = true } else { runAction() }
+    }
+
+    private func runAction() {
         error = nil
         do { try action(); dismiss() } catch let e as Invalid { withAnimation { error = e.message } } catch { self.error = "Não foi possível salvar." }
     }

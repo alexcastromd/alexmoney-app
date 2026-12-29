@@ -10,7 +10,7 @@ const answers = (more = {}) => ({ ...G.newGuide(today),
   cash: [{ id: 'a', name: 'Banco', v: '3.000,00', neg: false }, { id: 'b', name: 'Carteira', v: '', neg: false }],
   cards: [{ id: 'c', name: 'Nubank', close: '3', due: '10', prev: '', open: '500' }],
   income: [{ id: 'r', desc: 'Salário', v: '4000', day: '28', acc: 'a', pj: false }, { id: 'q', desc: 'PJ', v: '1000', day: '5', acc: '', pj: true }],
-  loans: [{ id: 'l', name: 'FIES', parcel: '420', left: '90', day: '28' }],
+  loans: [{ id: 'l', name: 'Faculdade', parcel: '420', left: '90', day: '28' }],
   pots: { alu: { v: '1800', done: true }, mer: { v: '900', done: false } }, extra: [{ id: 'x', name: 'Cachorro', v: '200', done: false }], ...more });
 
 test('guia: monta contas, fatura, renda, empréstimo e metas', () => {

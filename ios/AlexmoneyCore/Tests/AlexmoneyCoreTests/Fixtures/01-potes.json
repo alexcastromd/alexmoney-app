@@ -1,0 +1,95 @@
+{
+  "potes": [
+    {
+      "nome": "Aluguel",
+      "grupo": "Casa",
+      "palavras": "imobiliaria lar"
+    },
+    {
+      "nome": "Luz",
+      "grupo": "Casa",
+      "palavras": "energia clara",
+      "meta": {
+        "tipo": "completar",
+        "valor": 150
+      }
+    },
+    {
+      "nome": "Água",
+      "grupo": "Casa",
+      "palavras": "aguas do vale",
+      "meta": {
+        "tipo": "completar",
+        "valor": 90
+      }
+    },
+    {
+      "nome": "Gás",
+      "grupo": "Casa",
+      "palavras": "gas bom",
+      "meta": {
+        "tipo": "completar",
+        "valor": 60
+      }
+    },
+    {
+      "nome": "Celular",
+      "grupo": "Casa",
+      "palavras": "telefonia lua",
+      "meta": {
+        "tipo": "completar",
+        "valor": 70
+      }
+    },
+    {
+      "nome": "Mercado",
+      "grupo": "Dia a dia",
+      "palavras": "mercado flor, feira central"
+    },
+    {
+      "nome": "Farmácia",
+      "grupo": "Dia a dia",
+      "palavras": "farmacia modelo"
+    },
+    {
+      "nome": "Delivery",
+      "grupo": "Dia a dia",
+      "palavras": "entrega ja"
+    },
+    {
+      "nome": "Café e lanches",
+      "grupo": "Dia a dia",
+      "palavras": "cafe esquina, lanches da vila"
+    },
+    {
+      "nome": "Transporte",
+      "grupo": "Dia a dia",
+      "palavras": "posto estrela, corrida facil"
+    },
+    {
+      "nome": "Assinaturas",
+      "grupo": "Dia a dia",
+      "palavras": "musica plus, filmes plus, nuvem plus"
+    },
+    {
+      "nome": "Seguros",
+      "grupo": "Compromissos",
+      "palavras": "seguros porto feliz"
+    },
+    {
+      "nome": "Dívidas e juros",
+      "grupo": "Compromissos",
+      "palavras": "parcelamento de fatura, juros, multa, iof, prest emprestimo"
+    },
+    {
+      "nome": "Viagens",
+      "grupo": "Guardar",
+      "palavras": "viagens horizonte",
+      "meta": {
+        "tipo": "data",
+        "valor": 2400,
+        "ate": "2027-12"
+      }
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "fatura": {
+    "cartao": "Banco Rio",
+    "vencimento": "2027-01-04",
+    "total": 424.73,
+    "saldo_anterior": 0
+  },
+  "lancamentos": [
+    {
+      "data": "2026-12-01",
+      "valor": 600.0,
+      "descricao": "Saldo da fatura anterior"
+    },
+    {
+      "data": "2026-11-26",
+      "valor": 72.8,
+      "descricao": "Farmácia Modelo"
+    },
+    {
+      "data": "2026-12-06",
+      "valor": 30.0,
+      "descricao": "Recarga Telefonia Lua",
+      "parcela": "1/3"
+    },
+    {
+      "data": "2026-12-16",
+      "valor": 45.0,
+      "descricao": "Assinatura Exemplo Internacional"
+    },
+    {
+      "data": "2026-12-16",
+      "valor": 1.58,
+      "descricao": "IOF de Assinatura Exemplo Internacional"
+    },
+    {
+      "data": "2026-11-24",
+      "valor": 110.0,
+      "descricao": "Parcelamento de fatura",
+      "parcela": "5/6"
+    },
+    {
+      "data": "2026-12-01",
+      "valor": 62.0,
+      "descricao": "Parcelamento de fatura",
+      "parcela": "1/12"
+    },
+    {
+      "data": "2026-12-16",
+      "valor": -600.0,
+      "descricao": "Crédito de parcelamento de fatura"
+    },
+    {
+      "data": "2026-12-16",
+      "valor": 12.0,
+      "descricao": "Multa de atraso"
+    },
+    {
+      "data": "2026-12-16",
+      "valor": 21.35,
+      "descricao": "Juros de atraso"
+    },
+    {
+      "data": "2026-12-23",
+      "valor": 70.0,
+      "descricao": "Telefonia Lua"
+    }
+  ]
+}
