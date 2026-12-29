@@ -19,6 +19,8 @@ final class AppModel: SyncHost {
     private(set) var cards: [CardStatus] = []          // todos, inclusive encerrados
     private(set) var refinancings: [Refinancing] = []
     private(set) var coming: [String: Int] = [:]
+    /// O que vence e o que entra no próximo mês, e qual dinheiro paga cada conta.
+    private(set) var outlook = Outlook(until: "")
     private(set) var history: [HistoryEvent] = []
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
@@ -163,6 +165,7 @@ final class AppModel: SyncHost {
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
         refinancings = Engine.refinancings(budget, cards: cards)
         coming = Engine.upcoming(budget, month, today: today)
+        outlook = Engine.outlook(budget, calc, today: today)
         rescheduleNotices()
     }
 
