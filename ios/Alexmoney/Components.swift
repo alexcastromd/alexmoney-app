@@ -146,6 +146,18 @@ struct Card<Content: View>: View {
     }
 }
 
+/// Variante sob demanda de `Card` para listas longas dentro de `ScrollView`.
+struct LazyCard<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        LazyVStack(spacing: 0) { content }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .background(Color.card, in: .rect(cornerRadius: 22))
+            .padding(.horizontal, side)
+    }
+}
+
 /// Nome pequeno acima de um cartão, com o total à direita quando houver.
 struct SmallTitle: View {
     var title: String
@@ -404,11 +416,12 @@ struct PotPicker: View {
     /// Outro orçamento que não o do app, como na conferência de um arquivo.
     var budget: Budget?
     var body: some View {
-        let b = budget ?? model.budget
+        let groups = budget.map(\.groupList) ?? model.snapshot.groups
+        let allPots = budget.map(\.catList) ?? model.snapshot.pots
         Picker(title, selection: $selection) {
             Text("Sem pote").tag(String?.none)
-            ForEach(b.groupList, id: \.self) { g in
-                let pots = b.catList.filter { $0.group == g && (!$0.hidden || $0.id == selection) }
+            ForEach(groups, id: \.self) { g in
+                let pots = allPots.filter { $0.group == g && (!$0.hidden || $0.id == selection) }
                 if !pots.isEmpty { Section(g) { ForEach(pots) { Text($0.name).tag(String?.some($0.id)) } } }
             }
         }

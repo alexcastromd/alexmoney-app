@@ -19,6 +19,7 @@ final class AppModel: SyncHost {
     private(set) var cards: [CardStatus] = []          // todos, inclusive encerrados
     private(set) var refinancings: [Refinancing] = []
     private(set) var coming: [String: Int] = [:]
+    private(set) var snapshot = DerivedSnapshot()
     private(set) var history: [HistoryEvent] = []
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
@@ -70,17 +71,17 @@ final class AppModel: SyncHost {
     }
 
     var now: String { Dates.month(today) }
-    var activeCards: [CardStatus] { cards.filter { !$0.card.archived } }
-    var activeAccounts: [Account] { budget.accountList.filter { !$0.archived } }
-    var cashAccounts: [Account] { activeAccounts.filter { !$0.isCard } }
-    var pots: [Pot] { budget.catList.filter { !$0.hidden } }
+    var activeCards: [CardStatus] { snapshot.activeCards }
+    var activeAccounts: [Account] { snapshot.activeAccounts }
+    var cashAccounts: [Account] { snapshot.cashAccounts }
+    var pots: [Pot] { snapshot.visiblePots }
     var free: Int { Engine.free(calc, month) }
     /// Há dinheiro em potes para devolver quando o livre fica negativo; senão são as contas que estão no vermelho.
     var canFix: Bool { (pots.map(\.id) + activeCards.map { cardKey($0.id) }).contains { envelope($0).avail > 0 } }
     /// Dinheiro nas contas hoje, sem cartões.
-    var cashToday: Int { cashAccounts.reduce(0) { $0 + Engine.accountBalance(budget, $1.id) } }
+    var cashToday: Int { snapshot.cashToday }
     /// Saldo depois das faturas = contas − faturas atuais (empréstimos só como informação).
-    var wealth: Wealth { Engine.wealth(budget, cards: activeCards) }
+    var wealth: Wealth { snapshot.wealth }
 
     func envelope(_ key: String) -> Envelope { calc.envelope(month, key) }
     func card(_ id: String) -> CardStatus? { cards.first { $0.id == id } }
@@ -90,8 +91,7 @@ final class AppModel: SyncHost {
     func accountName(_ id: String?) -> String { id.flatMap { budget.accounts[$0]?.label } ?? "Conta removida" }
     /// Fora de Contas, o cartão se identifica quando há também uma conta do mesmo banco.
     func accountTag(_ id: String?) -> String {
-        let name = accountName(id)
-        return budget.isCard(id) && budget.accountList.contains { !$0.isCard && BankPicker.same($0.label, name) } ? "Cartão \(name)" : name
+        id.flatMap { snapshot.accountTags[$0] } ?? "Conta removida"
     }
     func potName(_ id: String?) -> String {
         guard let id, id != noCategory else { return "Sem pote" }
@@ -163,12 +163,13 @@ final class AppModel: SyncHost {
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
         refinancings = Engine.refinancings(budget, cards: cards)
         coming = Engine.upcoming(budget, month, today: today)
+        snapshot = DerivedSnapshot(budget: budget, cards: cards, today: today, revision: snapshot.revision + 1)
         rescheduleNotices()
     }
 
     /// Dados fictícios ou arquivo ilegível não mexem nos avisos já marcados.
     func rescheduleNotices() {
-        if !isDemo && !unreadable { DueNotices.schedule(Engine.reminders(budget, today: today)) }
+        if !isDemo && !unreadable { DueNotices.schedule(Engine.reminders(budget, today: today, cards: cards)) }
     }
 
     // ---------- atalhos ----------

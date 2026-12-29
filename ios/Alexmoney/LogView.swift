@@ -10,20 +10,23 @@ struct LogView: View {
 
     private var month: String { picked ?? model.now }
     @State private var analysing = false
+    @State private var scheduledCache: (revision: Int, month: String, items: [Scheduled])?
 
     var body: some View {
         @Bindable var model = model
         let all = rows
         let shown = overview ? all.filter { $0.date.hasPrefix(month) } : all
         let days = Dictionary(grouping: shown, by: \.date).sorted { $0.key > $1.key }
+        let pending = pendingToConfirm
+        let up = upcomingItems
         NavigationStack {
-            List { content(days, empty: all.isEmpty) }
+            List { content(days, empty: all.isEmpty, pending: pending, upcoming: up) }
             .listStyle(.plain).environment(\.defaultMinListRowHeight, 0).contentMargins(.top, 0, for: .scrollContent).contentMargins(.bottom, 24, for: .scrollContent)
             .scrollContentBackground(.hidden)
             // Ao puxar a tela para baixo, aparece a cor da faixa. As linhas têm fundo próprio.
             .background { VStack(spacing: 0) { if overview && !all.isEmpty { Color.band.frame(height: 100) }; Color.page }.ignoresSafeArea() }
             .overlay {
-                if all.isEmpty && pendingToConfirm.isEmpty && upcoming.isEmpty {
+                if all.isEmpty && pending.isEmpty && up.isEmpty {
                     if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) }
                 }
             }
@@ -36,12 +39,15 @@ struct LogView: View {
                     ToolbarItem(placement: .principal) {
                         MonthButton(month: month) { m in
                             guard Dates.isReasonableMonth(m) else { return }
-                            withAnimation { picked = m == model.now ? nil : m }
+                            withAnimation {
+                                picked = m == model.now ? nil : m
+                                refreshScheduledCache()
+                            }
                         }
                     }
                 }
                 if overview && month != model.now {
-                    ToolbarItem(placement: .topBarLeading) { Button("Hoje") { withAnimation { picked = nil } } }
+                    ToolbarItem(placement: .topBarLeading) { Button("Hoje") { withAnimation { picked = nil; scheduledCache = nil } } }
                 }
                 ToolbarItem(placement: .pinned) {
                     Menu("Filtrar", systemImage: model.logFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
@@ -49,7 +55,7 @@ struct LogView: View {
                             Text("Tudo").tag(AppModel.LogFilter.all)
                             Text("Sem pote").tag(AppModel.LogFilter.noPot)
                             ForEach([false, true], id: \.self) { card in
-                                Section(card ? "Cartões" : "Contas") { ForEach(model.budget.accountList.filter { $0.isCard == card }) { Text($0.label).tag(AppModel.LogFilter.account($0.id)) } }
+                                Section(card ? "Cartões" : "Contas") { ForEach(model.snapshot.accounts.filter { $0.isCard == card }) { Text($0.label).tag(AppModel.LogFilter.account($0.id)) } }
                             }
                         }
                     }
@@ -58,13 +64,13 @@ struct LogView: View {
             .navigationDestination(isPresented: $analysing) { AnalysisView() }
         }
         .sheets($sheet)
+        .onChange(of: model.snapshot.revision) { refreshScheduledCache() }
         #if DEBUG
         .onChange(of: PhotoTour.shared.screen, initial: true) { _, name in if PhotoTour.on { analysing = name == "analise" } }
         #endif
     }
 
-    @ViewBuilder private func content(_ days: [(key: String, value: [Tx])], empty: Bool) -> some View {
-        let pending = pendingToConfirm
+    @ViewBuilder private func content(_ days: [(key: String, value: [Tx])], empty: Bool, pending: [Recurring], upcoming: [Scheduled]) -> some View {
         if case .account(let id) = model.logFilter, model.budget.accounts[id]?.isCard == false { balance(id) }
         if overview && !empty { summary; analysis }
         if overview && !empty && days.isEmpty && (month < model.now || (upcoming.isEmpty && pending.isEmpty)) {
@@ -76,14 +82,23 @@ struct LogView: View {
             ForEach(txs) { t in row(t, first: t.id == txs.first?.id, last: t.id == txs.last?.id) }
         }
         // O que ainda vem aparece só no próprio mês; pendentes de confirmação ficam sempre visíveis no mês atual.
-        if overview && month >= model.now && (!upcoming.isEmpty || !pending.isEmpty) { scheduled(pending: pending) }
+        if overview && month >= model.now && (!upcoming.isEmpty || !pending.isEmpty) { scheduled(pending: pending, upcoming: upcoming) }
     }
 
     private var pendingToConfirm: [Recurring] {
-        overview && month == model.now ? Engine.pendingConfirmations(model.budget, today: model.today, includePostponed: true) : []
+        overview && month == model.now ? model.snapshot.pendingConfirmationsAll : []
     }
-    private var upcoming: [Scheduled] {
-        Engine.scheduled(model.budget, in: month).filter { !($0.rec.ask && $0.date <= model.today) }
+    private var upcomingItems: [Scheduled] {
+        if month == model.now { return model.snapshot.upcomingThisMonth }
+        if let c = scheduledCache, c.revision == model.snapshot.revision && c.month == month { return c.items }
+        return Engine.scheduled(model.budget, in: month).filter { !($0.rec.ask && $0.date <= model.today) }
+    }
+    private func refreshScheduledCache() {
+        guard let m = picked, m != model.now else { scheduledCache = nil; return }
+        let rev = model.snapshot.revision
+        if scheduledCache?.revision == rev && scheduledCache?.month == m { return }
+        let items = Engine.scheduled(model.budget, in: m).filter { !($0.rec.ask && $0.date <= model.today) }
+        scheduledCache = (revision: rev, month: m, items: items)
     }
 
     private var analysis: some View {
@@ -136,7 +151,7 @@ struct LogView: View {
     private var title: String {
         switch model.logFilter {
         // Com o resumo na tela, o título diz de que mês ele é.
-        case .all: query.isEmpty && !model.budget.txList.isEmpty ? monthLong(month).capitalizedFirst : "Movimentos"
+        case .all: query.isEmpty && !model.budget.tx.isEmpty ? monthLong(month).capitalizedFirst : "Movimentos"
         case .noPot: "Sem pote"
         case .account(let id): model.accountName(id)
         }
@@ -144,15 +159,14 @@ struct LogView: View {
 
     private var rows: [Tx] {
         let q = Importer.plain(query)
-        return model.budget.txList.reversed().filter { t in
+        return model.snapshot.transactionsReversed.filter { t in
             switch model.logFilter {
             case .all: break
             case .noPot: if !t.lacksPot { return false }
             case .account(let id): if t.acc != id && t.to != id { return false }
             }
             if q.isEmpty { return true }
-            let pots = ([t.cat] + (t.split ?? []).map(\.cat)).compactMap { $0 }.map(model.potName)
-            return Importer.plain(([t.desc, t.note, plainNum(abs(t.v)), num(abs(t.v))] + pots).joined(separator: " ")).contains(q)
+            return model.snapshot.searchText(for: t.id).contains(q)
         }
     }
 
@@ -184,8 +198,8 @@ struct LogView: View {
 
     private func balance(_ id: String) -> some View {
         Card {
-            LabeledContent("Saldo", value: reais(Engine.accountBalance(model.budget, id))).cardRow()
-            LabeledContent("Conferido", value: reais(Engine.clearedBalance(model.budget, id))).cardRow()
+            LabeledContent("Saldo", value: reais(model.snapshot.accountBalance(id))).cardRow()
+            LabeledContent("Conferido", value: reais(model.snapshot.clearedBalance(id))).cardRow()
             Button { sheet = .reconcile(id) } label: { Text("Conferir com o banco").fontWeight(.medium).foregroundStyle(Color.brand).cardRow() }.buttonStyle(.plain)
         }
         .padding(.top, 16).listPiece()
@@ -200,7 +214,7 @@ struct LogView: View {
         }
     }
 
-    @ViewBuilder private func scheduled(pending: [Recurring]) -> some View {
+    @ViewBuilder private func scheduled(pending: [Recurring], upcoming: [Scheduled]) -> some View {
         SmallTitle(title: month == model.now ? "Ainda em \(monthName(month))" : "Agendados").listPiece()
         Card {
             ForEach(pending) { r in
@@ -255,8 +269,8 @@ struct ReconcileSheet: View {
     @State private var off = Set<String>()          // o que ainda não aparece no banco
 
     var body: some View {
-        let wait = model.budget.txList.filter { !$0.clr && $0.kind != .start && $0.kind != .adjust && ($0.acc == id || $0.to == id) && $0.date <= model.today }
-        let cleared = Engine.clearedBalance(model.budget, id), seen = wait.filter { !off.contains($0.id) }
+        let wait = model.snapshot.transactions.filter { !$0.clr && $0.kind != .start && $0.kind != .adjust && ($0.acc == id || $0.to == id) && $0.date <= model.today }
+        let cleared = model.snapshot.clearedBalance(id), seen = wait.filter { !off.contains($0.id) }
         let diff = (negative ? -bank : bank) - cleared - seen.reduce(0) { $0 + Engine.effect($1, on: id) }
         FormSheet(title: "Conferir com o banco", confirm: "Concluir", dirty: typed) {
             if !typed { throw Invalid("Informe o saldo que aparece no banco.") }

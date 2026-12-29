@@ -10,9 +10,24 @@ struct AnalysisView: View {
         var id: String { rawValue }
     }
 
+    private struct SummaryKey: Equatable {
+        var revision: Int
+        var span: Int
+    }
+    private struct FutureKey: Equatable {
+        var revision: Int
+        var active: Bool
+    }
+
     @Environment(AppModel.self) private var model
     @State private var tab: SectionTab = .summary
     @State private var span = 1
+    @State private var topPlaces: [PlaceStat] = []
+    @State private var topPlacesKey: SummaryKey?
+    @State private var moneyAge: Int?
+    @State private var moneyAgeRevision: Int?
+    @State private var futureCommitment: FutureCommitment?
+    @State private var futureRevision: Int?
 
     private func months(_ n: Int) -> [String] { (0..<n).map { Dates.add(model.now, $0 - n + 1) } }
 
@@ -31,6 +46,42 @@ struct AnalysisView: View {
         .navigationTitle("Estatísticas")
         .navigationBarTitleDisplayMode(.inline)
         .bandBar()
+        .task(id: SummaryKey(revision: model.snapshot.revision, span: span)) {
+            let key = SummaryKey(revision: model.snapshot.revision, span: span)
+            guard topPlacesKey != key else { return }
+            let budget = model.budget
+            let period = months(span)
+            let result = await Task.detached(priority: .userInitiated) {
+                Engine.topPlaces(budget, months: period, limit: 6)
+            }.value
+            guard !Task.isCancelled else { return }
+            topPlaces = result
+            topPlacesKey = key
+        }
+        .task(id: model.snapshot.revision) {
+            let rev = model.snapshot.revision
+            guard moneyAgeRevision != rev else { return }
+            let budget = model.budget
+            let result = await Task.detached(priority: .userInitiated) {
+                Engine.moneyAge(budget)
+            }.value
+            guard !Task.isCancelled else { return }
+            moneyAge = result
+            moneyAgeRevision = rev
+        }
+        .task(id: FutureKey(revision: model.snapshot.revision, active: tab == .future)) {
+            guard tab == .future else { return }
+            let rev = model.snapshot.revision
+            guard futureRevision != rev else { return }
+            let budget = model.budget
+            let now = model.now
+            let result = await Task.detached(priority: .userInitiated) {
+                Engine.futureCommitment(budget, from: now, count: 6)
+            }.value
+            guard !Task.isCancelled else { return }
+            futureCommitment = result
+            futureRevision = rev
+        }
     }
 
     private func header(_ title: String, _ total: String? = nil, hidden: Bool = false) -> some View {
@@ -69,7 +120,7 @@ struct AnalysisView: View {
     @ViewBuilder private var summaryTab: some View {
         let period = months(span)
         let summary = Engine.periodSummary(model.calc, months: period)
-        let places = Engine.topPlaces(model.budget, months: period, limit: 6)
+        let places = topPlaces
 
         Band {
             VStack(alignment: .leading, spacing: 4) {
@@ -225,14 +276,14 @@ struct AnalysisView: View {
     // ---------- Futuro ----------
 
     @ViewBuilder private var futureTab: some View {
-        let future = Engine.futureCommitment(model.budget, from: model.now, count: 6)
-        let first = future.months.first
+        let future = futureCommitment
+        let first = future?.months.first
 
         Band {
             VStack(alignment: .leading, spacing: 4) {
                 Text(first.map { "Já comprometido em \(monthShort($0.month))" } ?? "Próximos 6 meses").font(.subheadline)
-                Money(value: future.firstMonthTotal, hidden: model.hideDebts)
-                if !model.hideDebts, let relief = future.relief {
+                Money(value: future?.firstMonthTotal ?? 0, hidden: model.hideDebts)
+                if !model.hideDebts, let relief = future?.relief {
                     Text("Em \(monthShort(relief.month)) cai \(reais(relief.savedPerMonth))/mês com parcelas que terminam")
                         .font(.footnote).opacity(0.92).monospacedDigit()
                 }
@@ -247,16 +298,20 @@ struct AnalysisView: View {
             if model.hideDebts {
                 Text("Valores ocultos pelo modo privacidade em Contas.")
                     .font(.subheadline).foregroundStyle(Color.soft).cardRow()
-            } else if future.months.allSatisfy({ $0.total == 0 }) {
-                Text("Sem parcelas, empréstimos ou contas agendadas nos próximos 6 meses.")
-                    .font(.subheadline).foregroundStyle(Color.soft).cardRow()
+            } else if let future {
+                if future.months.allSatisfy({ $0.total == 0 }) {
+                    Text("Sem parcelas, empréstimos ou contas agendadas nos próximos 6 meses.")
+                        .font(.subheadline).foregroundStyle(Color.soft).cardRow()
+                } else {
+                    FutureChart(months: future.months).padding(16)
+                }
             } else {
-                FutureChart(months: future.months).padding(16)
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
             }
         }
         note("Soma parcelas no cartão, empréstimos e gastos agendados (sem duplicar empréstimos).")
 
-        if !model.hideDebts && !future.months.allSatisfy({ $0.total == 0 }) {
+        if let future, !model.hideDebts && !future.months.allSatisfy({ $0.total == 0 }) {
             header("Mês a mês")
             Card {
                 ForEach(future.months) { m in
@@ -276,7 +331,7 @@ struct AnalysisView: View {
             }
         }
 
-        if !model.hideDebts && !future.ending.isEmpty {
+        if let future, !model.hideDebts && !future.ending.isEmpty {
             header("Parcelas que acabam em breve")
             Card {
                 ForEach(future.ending) { item in
@@ -342,7 +397,7 @@ struct AnalysisView: View {
     }
 
     @ViewBuilder private var age: some View {
-        let days = Engine.moneyAge(model.budget)
+        let days = moneyAge
         header("Idade do dinheiro")
         Card { Text(days.map { "\($0) \($0 == 1 ? "dia" : "dias")" } ?? "Sem dados").font(.title2.weight(.bold)).cardRow() }
         note("Quanto tempo, em média, o dinheiro fica na conta antes de ser gasto. Acima de 30, você já vive da renda do mês passado.")
@@ -351,15 +406,25 @@ struct AnalysisView: View {
 
 /// Detalhe de um pote específico (ex.: Assinaturas, Mercado, Comer fora): evolução mensal e quebra por lugar/serviço.
 private struct PotStatsDetailView: View {
+    private struct DetailKey: Equatable {
+        var revision: Int
+        var span: Int
+    }
+
     @Environment(AppModel.self) private var model
     var catId: String
-    var initialSpan: Int
-    @State private var span = 1
+    @State private var span: Int
+    @State private var detail: PotDetail?
+    @State private var loadedKey: DetailKey?
+
+    init(catId: String, initialSpan: Int) {
+        self.catId = catId
+        _span = State(initialValue: initialSpan)
+    }
 
     private func months(_ n: Int) -> [String] { (0..<n).map { Dates.add(model.now, $0 - n + 1) } }
 
     var body: some View {
-        let detail = Engine.potDetail(model.budget, model.calc, catId: catId, months: months(span), current: model.now)
         let color = model.color(catId)
 
         ScrollView {
@@ -367,14 +432,16 @@ private struct PotStatsDetailView: View {
                 Band {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(span == 1 ? monthLong(model.now).capitalizedFirst : "Últimos \(span) meses").font(.subheadline)
-                        Money(value: detail.total)
-                        HStack(spacing: 10) {
-                            Text("Média \(reais(detail.monthlyAverage))/mês").font(.footnote.weight(.semibold))
-                            if let d = detail.deltaPct {
-                                Text("\(d > 0 ? "↑" : d < 0 ? "↓" : "•") \(abs(d))% vs. média").font(.footnote).opacity(0.9)
+                        Money(value: detail?.total ?? 0)
+                        if let detail {
+                            HStack(spacing: 10) {
+                                Text("Média \(reais(detail.monthlyAverage))/mês").font(.footnote.weight(.semibold))
+                                if let d = detail.deltaPct {
+                                    Text("\(d > 0 ? "↑" : d < 0 ? "↓" : "•") \(abs(d))% vs. média").font(.footnote).opacity(0.9)
+                                }
                             }
+                            .monospacedDigit()
                         }
-                        .monospacedDigit()
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -389,39 +456,45 @@ private struct PotStatsDetailView: View {
                 .padding(.horizontal, side)
                 .padding(.top, 14)
 
-                GroupTitle(title: "Evolução nos últimos 6 meses")
-                    .padding(.horizontal, side).padding(.top, 20).padding(.bottom, 10)
-                Card {
-                    PotMonthlyChart(monthly: detail.monthly, color: color, current: model.now).padding(16)
-                }
-                if let hi = detail.highestMonth {
-                    Hint("Maior mês: \(monthLong(hi.month)) com \(reais(hi.value)).")
-                        .font(.footnote).padding(.horizontal, inner).padding(.top, 8)
-                }
+                if let detail {
+                    GroupTitle(title: "Evolução nos últimos 6 meses")
+                        .padding(.horizontal, side).padding(.top, 20).padding(.bottom, 10)
+                    Card {
+                        PotMonthlyChart(monthly: detail.monthly, color: color, current: model.now).padding(16)
+                    }
+                    if let hi = detail.highestMonth {
+                        Hint("Maior mês: \(monthLong(hi.month)) com \(reais(hi.value)).")
+                            .font(.footnote).padding(.horizontal, inner).padding(.top, 8)
+                    }
 
-                GroupTitle(title: "Onde você gastou neste pote", total: detail.places.isEmpty ? nil : "\(detail.places.count)")
-                    .padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
-                Card {
-                    ForEach(detail.places) { place in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(place.name).fontWeight(.medium).lineLimit(1)
-                                Text("\(place.count) \(place.count == 1 ? "vez" : "vezes") · média \(reais(place.average))")
-                                    .font(.footnote).foregroundStyle(Color.soft).monospacedDigit()
+                    GroupTitle(title: "Onde você gastou neste pote", total: detail.places.isEmpty ? nil : "\(detail.places.count)")
+                        .padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
+                    Card {
+                        ForEach(detail.places) { place in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(place.name).fontWeight(.medium).lineLimit(1)
+                                    Text("\(place.count) \(place.count == 1 ? "vez" : "vezes") · média \(reais(place.average))")
+                                        .font(.footnote).foregroundStyle(Color.soft).monospacedDigit()
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(num(place.total)).fontWeight(.semibold).monospacedDigit()
+                                    Text("\(reais(place.annualized))/ano").font(.caption).foregroundStyle(Color.soft).monospacedDigit()
+                                }
+                                .fixedSize()
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(num(place.total)).fontWeight(.semibold).monospacedDigit()
-                                Text("\(reais(place.annualized))/ano").font(.caption).foregroundStyle(Color.soft).monospacedDigit()
-                            }
-                            .fixedSize()
+                            .cardRow()
+                            .accessibilityElement(children: .combine)
                         }
-                        .cardRow()
-                        .accessibilityElement(children: .combine)
+                        if detail.places.isEmpty {
+                            Text("Nenhum gasto neste período").foregroundStyle(Color.soft).cardRow()
+                        }
                     }
-                    if detail.places.isEmpty {
-                        Text("Nenhum gasto neste período").foregroundStyle(Color.soft).cardRow()
-                    }
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 32)
                 }
             }
             .padding(.bottom, 24)
@@ -430,7 +503,21 @@ private struct PotStatsDetailView: View {
         .navigationTitle(model.potName(catId))
         .navigationBarTitleDisplayMode(.inline)
         .bandBar()
-        .onAppear { span = initialSpan }
+        .task(id: DetailKey(revision: model.snapshot.revision, span: span)) {
+            let key = DetailKey(revision: model.snapshot.revision, span: span)
+            guard loadedKey != key else { return }
+            let budget = model.budget
+            let calc = model.calc
+            let catId = catId
+            let period = months(span)
+            let now = model.now
+            let computed = await Task.detached(priority: .userInitiated) {
+                Engine.potDetail(budget, calc, catId: catId, months: period, current: now)
+            }.value
+            guard !Task.isCancelled else { return }
+            detail = computed
+            loadedKey = key
+        }
     }
 }
 

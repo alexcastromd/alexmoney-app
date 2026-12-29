@@ -18,7 +18,7 @@ struct MonthView: View {
                     ScrollView { VStack(alignment: .leading, spacing: 0) { FirstAccounts(sheet: $sheet) }.padding(.bottom, 24) }
                 } else {
                     band
-                    ScrollView { VStack(alignment: .leading, spacing: 0) { plan }.padding(.bottom, 24) }
+                    ScrollView { LazyVStack(alignment: .leading, spacing: 0) { plan }.padding(.bottom, 24) }
                 }
             }
             .background(Color.page)
@@ -93,7 +93,7 @@ struct MonthView: View {
             Button("Mostrando: \(model.planFilter.rawValue). Ver todos") { model.planFilter = .all }.font(.footnote).frame(minHeight: 44).padding(.horizontal, inner)
         }
         let groups = potGroups
-        ForEach(groups, id: \.name) { group($0) }
+        ForEach(groups) { group($0) }
         if groups.isEmpty { Text("Nenhum pote neste filtro.").foregroundStyle(Color.soft).padding(.horizontal, side).padding(.top, 20) }
         let bills = model.activeCards.compactMap { c in bill(c).map { (card: c, bill: $0) } }
         if !bills.isEmpty {
@@ -129,8 +129,8 @@ struct MonthView: View {
     }
 
     // ---------- potes ----------
-    private var potGroups: [(name: String, pots: [Pot])] {
-        let all = model.budget.catList.filter { p in
+    private var potGroups: [PotGroup] {
+        let all = model.snapshot.pots.filter { p in
             let env = model.envelope(p.id)
             if p.hidden && env.avail == 0 && env.spent == 0 { return false }
             switch model.planFilter {
@@ -139,14 +139,17 @@ struct MonthView: View {
             case .has: return env.avail > 0
             }
         }
-        return model.budget.groupList.map { g in (name: g, pots: all.filter { $0.group == g }) }.filter { !$0.pots.isEmpty }
+        return model.snapshot.groups.compactMap { g in
+            let pots = all.filter { $0.group == g }
+            return pots.isEmpty ? nil : PotGroup(name: g, pots: pots)
+        }
     }
 
-    @ViewBuilder private func group(_ g: (name: String, pots: [Pot])) -> some View {
+    @ViewBuilder private func group(_ g: PotGroup) -> some View {
         let open = !closed.contains(g.name)
         GroupToggle(name: g.name, total: num(g.pots.reduce(0) { $0 + model.envelope($1.id).avail }), open: open) { closed.formSymmetricDifference([g.name]) }
         if open {
-            Card {
+            LazyCard {
                 ForEach(g.pots) { p in
                     PlanRow(pot: p) { sheet = .pot(p.id) }
                         .contextMenu { actions(p, g) }
@@ -155,7 +158,7 @@ struct MonthView: View {
         }
     }
 
-    @ViewBuilder private func actions(_ p: Pot, _ g: (name: String, pots: [Pot])) -> some View {
+    @ViewBuilder private func actions(_ p: Pot, _ g: PotGroup) -> some View {
         if model.envelope(p.id).avail < 0 { Button("Cobrir", systemImage: "drop.fill") { sheet = .cover(p.id) } }
         Button(p.pinned ? "Tirar do Início" : "Fixar no Início", systemImage: p.pinned ? "pin.slash" : "pin") { model.pin(p.id, !p.pinned) }
         Button("Editar pote", systemImage: "pencil") { sheet = .editPot(p.id) }
@@ -194,7 +197,7 @@ struct AssignSheet: View {
             VStack(spacing: 0) {
                 card
                 CashOverspendBanner(beforeApply: finish)
-                ScrollView { VStack(alignment: .leading, spacing: 0) { ForEach(groups, id: \.name) { group($0) } }.padding(.bottom, 24) }
+                ScrollView { LazyVStack(alignment: .leading, spacing: 0) { ForEach(groups) { group($0) } }.padding(.bottom, 24) }
                     .scrollDismissesKeyboard(.interactively)
             }
             .background(Color.page)
@@ -273,15 +276,13 @@ struct AssignSheet: View {
             .frame(width: 48, height: 48).background(.white, in: .circle)
     }
 
-    private var groups: [(name: String, pots: [Pot])] {
-        model.budget.groupList.map { g in (name: g, pots: model.pots.filter { $0.group == g }) }.filter { !$0.pots.isEmpty }
-    }
+    private var groups: [PotGroup] { model.snapshot.visiblePotGroups }
 
-    @ViewBuilder private func group(_ g: (name: String, pots: [Pot])) -> some View {
+    @ViewBuilder private func group(_ g: PotGroup) -> some View {
         let open = !closed.contains(g.name)
         GroupToggle(name: g.name, total: nil, open: open) { finish(); closed.formSymmetricDifference([g.name]) }
         if open {
-            Card {
+            LazyCard {
                 ForEach(g.pots) { p in
                     PlanRow(pot: p, assigned: Binding { draft?.key == p.id ? draft!.value : model.envelope(p.id).assigned }
                                               set: { draft = Draft(key: p.id, month: model.month, value: $0) },

@@ -26,10 +26,10 @@ struct AccountsView: View {
         .sheets($sheet)
     }
 
-    private var money: Int { model.cashAccounts.reduce(0) { $0 + Engine.accountBalance(model.budget, $1.id) } }
+    private var money: Int { model.snapshot.cashToday }
     private var cardsCurrent: Int { model.activeCards.reduce(0) { $0 + $1.toPay } }
     private var cardsFuture: Int { model.activeCards.reduce(0) { $0 + $1.upcoming } }
-    private var loanDebt: Int { model.budget.loanList.reduce(0) { $0 + Engine.loanStatus(model.budget, $1).balance } }
+    private var loanDebt: Int { model.snapshot.totalLoanDebt }
 
     private var band: some View {
         let w = model.wealth
@@ -73,7 +73,7 @@ struct AccountsView: View {
         header("Contas", model.cashAccounts.count > 1 ? money : nil)
         Fields {
             ForEach(model.cashAccounts) { a in
-                let v = Engine.accountBalance(model.budget, a.id), wait = v - Engine.clearedBalance(model.budget, a.id)
+                let v = model.snapshot.accountBalance(a.id), wait = v - model.snapshot.clearedBalance(a.id)
                 let over = v < 0 && a.name != BankPicker.wallet
                 let checked = a.checked.map { "Conferida em \(dayShort($0))" } ?? "Ainda não conferida"
                 NavigationLink(value: a.id) {
@@ -123,12 +123,12 @@ struct AccountsView: View {
     }
 
     @ViewBuilder private var loans: some View {
-        let list = model.budget.loanList
+        let list = model.snapshot.loans
         header("Empréstimos", list.count > 1 ? -loanDebt : nil, hidden: list.count > 1 && model.hideDebts)
         Fields {
             ForEach(list) { l in
-                let s = Engine.loanStatus(model.budget, l)
-                let paidThisMonth = Engine.loanPaidThisMonth(model.budget, l, month: model.now)
+                let s = model.snapshot.loanStatus(l.id)
+                let paidThisMonth = model.snapshot.isLoanPaidThisMonth(l.id)
                 let unit = s.left == 1 ? "parcela" : "parcelas"
                 let detail = model.hideDebts ? "\(s.left) \(unit) de \(hiddenText)" : "\(s.left) \(unit) de \(num(l.parcel))"
                 let detailSpoken = model.hideDebts ? "\(s.left) \(unit) de \(hiddenSpoken)" : nil
@@ -217,7 +217,7 @@ struct AccountsView: View {
     }
 
     @ViewBuilder private var closed: some View {
-        let old = model.budget.accountList.filter(\.archived)
+        let old = model.snapshot.archivedAccounts
         if !old.isEmpty {
             header("Encerradas")
             Fields { ForEach(old) { a in Button { sheet = .account(a.id) } label: { Row(title: a.label) { AccountIcon(account: a) }.cardRow() }.buttonStyle(.plain) } }
@@ -248,8 +248,8 @@ struct AccountView: View {
     }
 
     @ViewBuilder private func content(_ a: Account) -> some View {
-        let v = Engine.accountBalance(model.budget, id), wait = v - Engine.clearedBalance(model.budget, id)
-        let list = model.budget.txList.filter { $0.acc == id || $0.to == id }
+        let v = model.snapshot.accountBalance(id), wait = v - model.snapshot.clearedBalance(id)
+        let list = model.snapshot.transactions.filter { $0.acc == id || $0.to == id }
         AccountPanel(name: a.label, note: wait != 0 ? "\(num(wait)) ainda não conferidos" : a.checked.map { "Conferida em \(dayShort($0))" } ?? "Ainda não conferida com o banco") { Money(value: v) }
             .accessibilityElement(children: .combine).padding(.horizontal, side).padding(.top, 16)
         if v < 0 && a.name != BankPicker.wallet {
@@ -403,7 +403,7 @@ private struct AccountFields: View {
                     PlasticCard(name: name, close: close, due: due, caption: "Fatura aberta", value: open > 0 ? open : nil).heroRow()
                 }
             } else if let old {
-                AccountPanel(name: name, caption: "Saldo atual") { Money(value: Engine.accountBalance(model.budget, old.id)) }
+                AccountPanel(name: name, caption: "Saldo atual") { Money(value: model.snapshot.accountBalance(old.id)) }
             } else {
                 AccountAmount(name: name, caption: from == model.today ? "Quanto tem agora" : "Quanto tinha no começo de \(dayShort(from))", value: $balance)
             }
@@ -446,7 +446,7 @@ private struct AccountFields: View {
         let name = full, today = model.today
         if name.isEmpty { throw Invalid("Dê um nome.") }
         if name != old?.name && used(name) { throw Invalid("Você já tem \(self.name). Dê outro nome.") }
-        var a = old ?? Account(id: Budget.newId(), name: name, type: type, ord: (model.budget.accountList.last?.ord ?? -1) + 1)
+        var a = old ?? Account(id: Budget.newId(), name: name, type: type, ord: (model.snapshot.accounts.last?.ord ?? -1) + 1)
         a.name = name
         if isCard {
             guard let close, let due, (1...31).contains(close), (1...31).contains(due) else { throw Invalid("Informe os dias de fechamento e vencimento, de 1 a 31.") }
@@ -471,7 +471,7 @@ private struct AccountFields: View {
     private func archive(_ a: Account) {
         if !a.archived {
             let set = model.calc.envelope(model.now, cardKey(a.id)).avail
-            let left = a.isCard ? (model.card(a.id)?.list.contains { $0.open > 0 } ?? false) || set != 0 : Engine.accountBalance(model.budget, a.id) != 0
+            let left = a.isCard ? (model.card(a.id)?.list.contains { $0.open > 0 } ?? false) || set != 0 : model.snapshot.accountBalance(a.id) != 0
             if left { archiveError = a.isCard ? "Este cartão ainda tem fatura em aberto ou dinheiro separado." : "Zere o saldo antes de encerrar."; return }
         }
         model.change(a.archived ? "Reaberta" : "Encerrada") { $0.accounts[a.id]?.archived.toggle() }
@@ -484,7 +484,7 @@ struct LoanForm: View {
     var id: String?
     var body: some View {
         let old = id.flatMap { model.budget.loans[$0] }
-        LoanFields(old: old, left: old.map { Engine.loanStatus(model.budget, $0).left })
+        LoanFields(old: old, left: old.map { model.snapshot.loanStatus($0.id).left })
     }
 }
 
@@ -511,7 +511,7 @@ private struct LoanFields: View {
     }
 
     var body: some View {
-        let paidThisMonth = old.map { Engine.loanPaidThisMonth(model.budget, $0, month: model.now) } ?? false
+        let paidThisMonth = old.map { model.snapshot.isLoanPaidThisMonth($0.id) } ?? false
         FormSheet(title: old?.name ?? "Novo empréstimo", dirty: name != (old?.name ?? "") || parcel != (old?.parcel ?? 0) || left != start || day != old?.day || rate != old?.rate) {
             try model.change("Empréstimo salvo") {
                 try $0.saveLoan(id: old?.id, name: name.trimmingCharacters(in: .whitespaces), parcel: parcel, left: left ?? 0, rate: rate ?? 0, day: min(31, max(1, day ?? 1)), today: model.today)
@@ -561,7 +561,7 @@ struct PayLoanSheet: View {
 
     var body: some View {
         let loan = model.budget.loans[id]
-        let status = loan.map { Engine.loanStatus(model.budget, $0) }
+        let status = loan.map { model.snapshot.loanStatus($0.id) }
         let chosenDate = date.isEmpty ? model.today : date
         FormSheet(title: loan.map { "Pagar \($0.name)" } ?? "Pagar parcela", confirm: "Confirmar pagamento", enabled: loan != nil && !acc.isEmpty && amount > 0) {
             guard let loan else { throw Invalid("Empréstimo não encontrado.") }

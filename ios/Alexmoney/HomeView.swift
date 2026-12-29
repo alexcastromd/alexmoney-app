@@ -109,9 +109,9 @@ struct HomeView: View {
                              symbol: "drop.fill", color: .potOrange) { sheet = .fix })
         }
         for a in model.cashAccounts {
-            let balance = Engine.accountBalance(model.budget, a.id)
+            let balance = model.snapshot.accountBalance(a.id)
             if balance >= 0 { continue }
-            let pay = model.budget.recList.first { $0.tx.kind == .income && $0.tx.acc == a.id }
+            let pay = model.snapshot.recurring.first { $0.tx.kind == .income && $0.tx.acc == a.id }
             out.append(.init(id: "cheque-\(a.id)", title: "\(a.label) no vermelho", detail: num(balance) + (pay.map { ". Entra dinheiro \(dayShort($0.next))" } ?? ""), button: "Ver",
                              symbol: "building.columns.fill", color: .potOrange) { model.section = .accounts })
         }
@@ -139,7 +139,7 @@ struct HomeView: View {
                 if neg.card.count == 1 { sheet = .pot(neg.card[0].id) } else { model.planFilter = .need; model.section = .month }
             })
         }
-        let loose = model.budget.tx.values.filter(\.lacksPot).count
+        let loose = model.snapshot.lacksPotCount
         if loose > 0 {
             out.append(.init(id: "sem-pote", title: loose == 1 ? "1 lançamento sem pote" : "\(loose) lançamentos sem pote", detail: "Escolha de onde saiu", button: "Ver",
                              symbol: "questionmark", color: .potOrange) { model.logFilter = .noPot; model.section = .log })
@@ -152,7 +152,7 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var needs: some View {
-        let pending = Engine.pendingConfirmations(model.budget, today: model.today, includePostponed: false)
+        let pending = model.snapshot.pendingConfirmations
         let list = alerts
         header("O que fazer agora")
         Card {
@@ -225,7 +225,7 @@ struct HomeView: View {
     /// Contas, empréstimos e faturas dos próximos 7 dias, e a próxima fatura de cada cartão mesmo que venha depois.
     private var dues: [Due] {
         var out: [Due] = [], cards = Set<String>()
-        for r in Engine.reminders(model.budget, today: model.today, days: 7) {
+        for r in model.snapshot.reminders {
             switch r.source {
             case .invoice(let c):
                 if cards.insert(c).inserted, let st = model.card(c) { out.append(invoice(st, date: r.due, value: r.amount)) }
@@ -239,7 +239,7 @@ struct HomeView: View {
             }
         }
         for st in model.activeCards where !cards.contains(st.id) && st.rolled == 0 && st.toPay > 0 { out.append(invoice(st, date: st.next.due, value: st.toPay)) }
-        for r in model.budget.recList where r.tx.kind == .income && r.next <= Dates.add(days: 31, to: model.today) {
+        for r in model.snapshot.recurring where r.tx.kind == .income && r.next <= Dates.add(days: 31, to: model.today) {
             if r.ask && r.next <= model.today { continue }
             let name = r.tx.desc.isEmpty ? "Dinheiro a entrar" : r.tx.desc
             out.append(.init(id: "entra-\(r.id)", date: r.next, name: name, detail: dayShort(r.next), value: r.tx.v, symbol: "arrow.down.left", color: .potGreen, income: true) { sheet = .recurring(r.id) })
@@ -258,8 +258,8 @@ struct HomeView: View {
             Card {
                 ForEach(list) { d in
                     let hide = d.loanId != nil && model.hideDebts
-                    let canPayLoan = d.loanId.flatMap { id in
-                        model.budget.loans[id].map { !Engine.loanPaidThisMonth(model.budget, $0, month: model.now) && !model.cashAccounts.isEmpty }
+                    let canPayLoan = d.loanId.map { id in
+                        model.budget.loans[id] != nil && !model.snapshot.isLoanPaidThisMonth(id) && !model.cashAccounts.isEmpty
                     } ?? false
                     HStack(spacing: 8) {
                         Button(action: d.run) {
@@ -282,7 +282,7 @@ struct HomeView: View {
     // ---------- a receber ----------
     /// O que outras pessoas ainda devem das contas que você pagou. Some quando tudo volta.
     @ViewBuilder private var receivables: some View {
-        let list = Engine.receivables(model.budget)
+        let list = model.snapshot.receivables
         if !list.isEmpty {
             header("A receber: \(reais(list.reduce(0) { $0 + $1.left }))")
             Card {
@@ -302,7 +302,7 @@ struct HomeView: View {
 
     // ---------- potes fixados ----------
     @ViewBuilder private var pins: some View {
-        let list = model.pots.filter(\.pinned)
+        let list = model.snapshot.pinnedPots
         header("Potes fixados")
         if list.isEmpty {
             Text("Para fixar um pote aqui, abra-o no Plano e toque em Fixar no Início.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)

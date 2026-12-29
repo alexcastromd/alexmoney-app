@@ -8,14 +8,10 @@ struct PotsOrganizer: View {
     @State private var renaming: String?
     @State private var name = ""
 
-    private typealias PotGroup = (name: String, pots: [Pot])
-
-    private var potGroups: [PotGroup] {
-        model.budget.groupList.map { g in (name: g, pots: model.pots.filter { $0.group == g }) }.filter { !$0.pots.isEmpty }
-    }
+    private var potGroups: [PotGroup] { model.snapshot.visiblePotGroups }
 
     var body: some View {
-        let groups = potGroups, hidden = model.budget.catList.filter(\.hidden)
+        let groups = potGroups, hidden = model.snapshot.hiddenPots
         List {
             Section {
                 ForEach(groups, id: \.name) { g in

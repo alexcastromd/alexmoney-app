@@ -10,7 +10,7 @@ struct InvoiceView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if let c = model.card(id) { content(c) } else { Text("Cartão removido").padding(20) }
             }
             .padding(.bottom, 24)
@@ -102,7 +102,7 @@ struct InvoiceView: View {
             .padding(.top, 20)
         }
         GroupTitle(title: "Compras", total: reais(i.total)).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
-        Card {
+        LazyCard {
             ForEach(i.items.reversed()) { l in
                 Button { sheet = .tx(l.tx.id) } label: {
                     TxRow(tx: l.tx, line: l, detail: dayShort(l.date) + (l.n > 1 ? ", parcela \(l.k) de \(l.n)" : ""), value: l.out).cardRow()

@@ -34,15 +34,25 @@ extension Engine {
         return out.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
 
-    public static func reminders(_ b: Budget, today: String, days: Int = 60) -> [Reminder] {
+    public static func reminders(_ b: Budget, today: String, days: Int = 60, cards: [CardStatus]? = nil) -> [Reminder] {
         let last = Dates.add(days: days, to: today)
         var out: [Reminder] = []
-        for card in b.accountList where card.isCard && !card.archived {
-            let r = invoices(b, card.id, today: today)
-            var rolled = r.rolled                              // o que já venceu vai junto na próxima
-            for i in r.list where i.due >= today && i.due <= last && i.open + rolled > 0 {
-                out.append(Reminder(id: "fatura-\(card.id)-\(i.inv)", due: i.due, name: "Fatura \(card.name)", amount: i.open + rolled, source: .invoice(card: card.id)))
-                rolled = 0
+        if let cards {
+            for st in cards where !st.card.archived {
+                var rolled = st.rolled                          // o que já venceu vai junto na próxima
+                for i in st.list where i.due >= today && i.due <= last && i.open + rolled > 0 {
+                    out.append(Reminder(id: "fatura-\(st.card.id)-\(i.inv)", due: i.due, name: "Fatura \(st.card.name)", amount: i.open + rolled, source: .invoice(card: st.card.id)))
+                    rolled = 0
+                }
+            }
+        } else {
+            for card in b.accountList where card.isCard && !card.archived {
+                let r = invoices(b, card.id, today: today)
+                var rolled = r.rolled                           // o que já venceu vai junto na próxima
+                for i in r.list where i.due >= today && i.due <= last && i.open + rolled > 0 {
+                    out.append(Reminder(id: "fatura-\(card.id)-\(i.inv)", due: i.due, name: "Fatura \(card.name)", amount: i.open + rolled, source: .invoice(card: card.id)))
+                    rolled = 0
+                }
             }
         }
         // Gasto agendado que sai de uma conta. No cartão, quem avisa é a fatura.
