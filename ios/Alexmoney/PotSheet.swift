@@ -35,8 +35,11 @@ private struct PotEditor: View {
         let previewOverCash = card == nil ? max(0, -avail) - previewOverCard : max(0, -avail)
         let pending = assigned != saved                // mover ou adiar agora descartaria o valor digitado
         let hole = card != nil ? need : lack, used = pot.map { model.need($0).used } ?? 0
+        let missing = card.map { model.card($0) == nil } ?? (pot == nil)
 
-        FormSheet(title: model.potName(key), enabled: assigned != saved, dirty: assigned != saved) {
+        FormSheet(title: model.potName(key), enabled: !missing && assigned != saved, dirty: !missing && assigned != saved) {
+            let stillMissing = card.map { model.card($0) == nil } ?? (model.budget.cats[key] == nil)
+            if stillMissing { throw Invalid(card != nil ? "Cartão não encontrado." : "Pote não encontrado.") }
             model.change("\(model.potName(key)): \(reais(assigned))") { $0.assign(m, key, assigned) }
         } content: {
             Section {
@@ -151,7 +154,7 @@ private struct PotEditor: View {
         .overlay(alignment: .bottom) { ToastView(inset: 96) }
         .sheets($nested)
         .onChange(of: saved) { _, v in assigned = v }          // cobriu, moveu ou desfez
-        .onChange(of: model.budget.cats[key] == nil && card == nil) { _, gone in if gone { dismiss() } }
+        .onChange(of: missing, initial: true) { _, gone in if gone { dismiss() } }
     }
 
     /// Arrastar anda de 10 em 10 reais; o valor exato se digita no campo.
@@ -170,9 +173,22 @@ private struct PotEditor: View {
 struct PotForm: View {
     @Environment(AppModel.self) private var model
     var id: String?
+    @State private var loaded: Pot?
+
     var body: some View {
-        let new = Pot(name: "", group: model.budget.groupList.first ?? "Geral")
-        PotFormFields(id: id, initial: id.flatMap { model.budget.cats[$0] } ?? new, now: model.now)
+        if let id {
+            if let pot = loaded ?? model.budget.cats[id] {
+                PotFormFields(id: id, initial: pot, now: model.now)
+                    .onAppear { if loaded == nil { loaded = pot } }
+            } else {
+                FormSheet(title: "Pote", confirm: nil, action: {}) {
+                    Text("Pote não encontrado.").foregroundStyle(Color.soft)
+                }
+            }
+        } else {
+            let new = Pot(name: "", group: model.budget.groupList.first ?? "Geral")
+            PotFormFields(id: nil, initial: new, now: model.now)
+        }
     }
 }
 
@@ -286,6 +302,7 @@ private struct PotFormFields: View {
     }
 
     private func save() throws {
+        if let id, model.budget.cats[id] == nil { throw Invalid("Pote não encontrado.") }
         var c = p
         c.name = c.name.trimmingCharacters(in: .whitespaces)
         if addingGroup { c.group = newGroup.trimmingCharacters(in: .whitespaces) }
