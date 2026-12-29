@@ -40,7 +40,7 @@ Cada cartão tem um pote de pagamento.
 - Estorno de compra parcelada: o que já caiu volta agora; as parcelas que ainda viriam são anuladas mês a mês. O crédito entra inteiro em uma fatura.
 - Dívida que já existia não tem dinheiro separado; é preciso distribuir para o cartão.
 
-## 5. Adaptações ao Brasil (não existem no YNAB)
+## 5. Adaptações ao Brasil
 
 - **Fatura:** compra antes do dia do fechamento entra na fatura que está fechando; no dia do fechamento ou depois, na seguinte. Dá para trocar a fatura em cada lançamento. Mudar o fechamento ou o vencimento vale da fatura aberta em diante; as compras de faturas fechadas ficam onde estavam.
 - **Parcelas:** 12x ocupa uma parcela por mês no orçamento e uma por fatura. Os centavos que sobram ficam na primeira.
@@ -48,11 +48,12 @@ Cada cartão tem um pote de pagamento.
   - No iPhone, pagar a fatura sugere também o pagamento mínimo (100% do saldo anterior em aberto + 100% de parcelas de parcelamento de fatura + o percentual do contrato sobre o restante; 15% se o cartão não informar), diferencia rotativo (mínimo pago até o vencimento) de atraso (abaixo do mínimo ou sem pagamento) e mostra estimativa visual de juros (a taxa do cartão; 15% a.m. se não informada) e IOF (0,38% + 0,0082%/dia em 30 dias), sem lançar encargos automaticamente.
 - **Dia útil (iPhone):** fatura, conta agendada ou parcela de empréstimo que vence em sábado, domingo, feriado nacional, Carnaval, Sexta-feira Santa, Corpus Christi ou 31/12 vale no dia útil seguinte (Lei 7.089/1983). Feriado estadual ou municipal não entra.
 - **Avisos (iPhone):** com "Avisar vencimentos" ligado, o iPhone avisa na véspera e no dia, às 9h: faturas em aberto, gastos agendados que saem de conta e parcelas de empréstimo ainda não pagas no mês. Cobrem os próximos 60 dias e são refeitos a cada mudança.
-- **Atalhos (iPhone):** a ação "Lançar no Alexmoney" lê o texto da notificação do banco, ou o valor e o estabelecimento da Carteira. Só lança compra, Pix ou recebimento; recusa, estorno, fatura e lembrete ficam de fora. Mesmo valor em menos de 2 minutos não entra duas vezes. Com o iPhone bloqueado, o aviso entra quando o app for aberto.
+- **Sincronização (iPhone e Mac):** um arquivo num repositório privado do GitHub, cifrado com a senha (PBKDF2 + AES-GCM). Junta o que mudou dos dois lados desde a última sincronização; no mesmo item vale a mudança mais recente. Nada é gravado sem a pessoa confirmar. Depois de restaurar cópia ou apagar tudo, o estado em comum é esquecido, para a sincronização nunca apagar por causa disso.
+- **Atalhos (iPhone):** "Lançar por texto de notificação" lê o aviso do banco; "Lançar compra da Carteira" recebe valor, estabelecimento e o cartão escolhido na lista; "Lançar gasto rápido" pergunta valor, lugar, conta e pote (e não descarta repetição). Há ainda ver o saldo para distribuir, ver o saldo de um pote e abrir o registro. Só lança compra, Pix ou recebimento; recusa, estorno, fatura e lembrete ficam de fora. Mesmo valor em menos de 2 minutos não entra duas vezes. Com o iPhone bloqueado, o aviso entra quando o app for aberto.
 - **Fatura parcelada pelo banco:** tira o valor da fatura atual e cria as parcelas novas, já com juros, nas próximas.
   - No iPhone, o dinheiro que já estava separado para esse valor passa do cartão para o pote "Parcelamento de fatura" e vai pagando as parcelas. Os juros faltam no fim. "Repetir o mês passado" não repete essa passagem.
 - **Dívida sem dinheiro separado:** dívida deste mês e dos anteriores menos a reserva do cartão. Aparece mesmo com a próxima fatura coberta.
-- **Cheque especial (iPhone):** saldo negativo em conta bancária aparece em "Em dívidas" no Patrimônio (sem mudar o patrimônio líquido), destaca "No cheque especial" na lista e na tela da conta, estima encargos em 30 dias pelo teto do Banco Central (8% a.m. + IOF PF, só visual) e oferece atalho para lançar juros.
+- **Cheque especial (iPhone):** saldo negativo em conta bancária reduz "Em contas" no Saldo depois das faturas, destaca "No cheque especial" na lista e na tela da conta, estima encargos em 30 dias pelo teto do Banco Central (8% a.m. + IOF PF, só visual) e oferece atalho para lançar juros.
 - **Renda PJ:** uma porcentagem vai direto para o pote de impostos e conta como distribuída na meta dele. Mudar a porcentagem não altera recebimentos antigos.
 - **Empréstimos:** saldo estimado pela tabela Price com as parcelas que faltam. As pagas são contadas pelo total do mês dividido pela parcela: atrasadas pagas juntas contam todas, multa pequena não conta, estorno desconta. O que passa das parcelas já vencidas é amortização: sai inteiro do saldo, sem juros, e encurta o prazo.
 - **Conta no campo:** vezes e dividir vêm antes de mais e menos; `/2` usa o valor atual.
@@ -65,11 +66,18 @@ Cada cartão tem um pote de pagamento.
 - **Juntar X até uma data:** (X − já juntado no período) ÷ meses que restam, incluindo este. Conta o que foi distribuído, não o saldo, para que pagar uma parte antes não reabra a meta. O pote mostra quanto já saiu; com "Repor o que sair antes da data", a meta passa a olhar o saldo. Se repete todo ano, o período novo começa no mês seguinte ao vencimento e aproveita o saldo que sobrou. Trocar uma data que já passou recomeça a contagem.
 - Se o pote estourou, falta pelo menos o valor do estouro.
 
-**Distribuir** segue esta ordem, sem passar do dinheiro livre:
+**Distribuir** segue esta ordem, sem passar do dinheiro livre. No iPhone:
 
-1. Potes no vermelho.
-2. O que tem data, na ordem em que vence: agendados do mês, empréstimos pelo dia, faturas pelo vencimento e metas com data no fim do mês delas. Fatura vencida em aberto vem antes de todas.
-3. As outras metas.
+1. O que já saiu da conta além do que o pote tinha.
+2. Potes essenciais, marcados pela pessoa: a meta, os agendados do mês e o que estiver no vermelho.
+3. O mínimo de cada dívida: a parcela do empréstimo e o pagamento mínimo da fatura (que inclui o saldo vencido inteiro), por data.
+4. As outras contas, por vencimento: agendados e metas com data neste mês.
+5. O que estourou no cartão e o resto das faturas, pelo vencimento.
+6. As outras metas: primeiro as com data mais à frente.
+
+O que não couber aparece em "Fica de fora", com quanto falta para o mínimo da fatura. Nenhum pote começa marcado como essencial.
+
+A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, empréstimos, faturas inteiras e metas com data), com fatura vencida na frente; e as outras metas.
 
 **Cobrir** e **Corrigir** tiram dinheiro nesta ordem, sempre do maior saldo para o menor: potes sem meta, potes com meta e, por último, os que já têm compromisso (imposto, empréstimo, meta com data, reserva com total). Corrigir aparece quando o livre fica negativo e preserva os agendados do mês.
 
@@ -80,6 +88,7 @@ Cada cartão tem um pote de pagamento.
 - **Gasto de um mês comum:** média dos últimos 3 meses com gasto; sem histórico, a soma das metas mensais.
 - **Compra dividida:** cada parte vai para o seu pote e tem as suas parcelas. As partes precisam somar o total.
 - **Agendados:** entram quando a data chega e o app é aberto. Podem se repetir ou entrar uma vez só. O identificador é fixo por data, então dois aparelhos não duplicam. Dia 31 vira o último dia nos meses curtos. Um gasto que ainda vai cair no mês conta no que falta para o pote.
+  - No iPhone, cada agendado pode ficar como **"Lançar sozinho"** (padrão, inclusive para os que já existiam) ou **"Perguntar antes"** (`ask`). No segundo caso, na data ele não mexe no saldo nem na fatura e pergunta **"Já pagou?"** ou **"Já recebeu?"** com **Sim**, **Ainda não** (oculta do Início só naquele dia, `postponed`) e **Mudar data** (em repetição, muda só aquela vez). O saldo só muda depois do **Sim**.
 - **Distribuir:** "O que falta" nunca passa do dinheiro livre. As opções por mês passado, gasto ou média podem passar, e a tela avisa.
 - **Sem pote:** o aviso conta os lançamentos de todos os meses, também estornos e partes de compras divididas.
 - **Adiar meta:** a meta não pede dinheiro naquele mês; estouros e agendados continuam pedindo.
@@ -88,7 +97,7 @@ Cada cartão tem um pote de pagamento.
 
 - **Importar, transferências:** Pix, TED ou transferência de mesmo valor em duas contas suas, com até 3 dias de diferença, vira uma transferência só.
 - **Importar fatura em JSON (só no iPhone):** a parcela com a data da compra original anda para o mês dela, e a soma é conferida com o total. "Parcelamento de fatura" vem desmarcado se o cartão já tem lançamentos, para a dívida não contar em dobro.
-- **Importar contas, potes e agendados (só no iPhone):** o que tem o mesmo nome é atualizado, não duplicado; saldo de conta e dinheiro guardado de pote existente não mudam. Agendado com data que passou começa na próxima vez, sem lançar as antigas.
+- **Importar contas, potes e agendados (só no iPhone):** o que tem o mesmo nome é atualizado, não duplicado; saldo de conta não muda. Pote existente atualiza só grupo, ícone válido e ordem (sem mudar gastos, distribuição, saldo, meta ou palavras), inclusive o pote de um empréstimo sem perder a ligação. Agendado com data que passou começa na próxima vez, sem lançar as antigas.
 - **Lançar por texto:** o nome do lugar fica como foi escrito. Valor digitado à mão não é trocado pela frase.
 
 ### Começar no meio do mês
@@ -98,22 +107,37 @@ Cada cartão tem um pote de pagamento.
 - Pagamento de fatura feito antes do começo do cartão entra como gasto, sem abater a dívida informada depois.
 - Para ver o mês inteiro: conta com a data e o saldo do dia 1, cartão sem valor inicial, e importar extrato e faturas.
 
-## 7. Diferenças em relação ao YNAB
+## 7. Crédito no cartão e ajustes
 
-- Cartão com crédito a favor (você pagou a mais): o YNAB soma esse crédito ao dinheiro livre e trata o cartão como conta comum até o crédito acabar. Aqui o crédito abate as próximas faturas e não vira dinheiro livre; a reserva que sobrar aparece como "separados a mais", e você decide quando tirar.
-- **Distribuir** segue a ordem de vencimento, com as faturas na mesma fila das outras contas. O YNAB deixa os cartões por último.
+- Cartão com crédito a favor (você pagou a mais): o crédito abate as próximas faturas e não vira dinheiro livre; a reserva que sobrar aparece como "separados a mais", e você decide quando tirar.
+- **Distribuir** segue a ordem de vencimento, com as faturas na mesma fila das outras contas.
 - Ajuste em cartão muda a dívida, sem mexer no dinheiro livre.
 
-## 8. Fontes
+## Contas divididas com outra pessoa (só no iPhone)
 
-Central de ajuda do YNAB, lida em dezembro de 2026:
+- Um gasto à vista, de um pote só, pode ter uma parte que outra pessoa devolve (`share`, `who`). A conta ou o cartão levam o valor inteiro; o pote conta só a sua parte.
+- A outra parte sai do livre para distribuir até voltar. No cartão, ela também fica separada para a fatura.
+- A devolução é uma renda ligada ao gasto (`payback`): volta para o livre e não conta como renda nova.
+- **A receber:** o que falta de cada gasto. Sobra de uma devolução, e estornos, abatem os outros gastos da mesma pessoa.
+- Um Pix recebido no valor exato devido (ou do total da pessoa), com "Pix"/"transferência" ou o nome dela no texto, já entra marcado como devolução no extrato e nos Atalhos.
 
-- [Underfunded Logic](https://support.ynab.com/en_us/underfunded-a-guide-BJwPhQO09)
-- [Target Types](https://support.ynab.com/en_us/getting-started-with-targets-ryAEP08xC)
-- [When the Month Rolls Over](https://support.ynab.com/en_us/when-the-month-rolls-over-a-guide-rkyyd6qC9)
-- [Credit Cards with a Positive Balance](https://support.ynab.com/en_us/credit-cards-with-a-positive-balance-an-overview-By_H6uzJo)
-- [Especificação da API](https://api.ynab.com/papi/open_api_spec.yaml), campos `goal_*`: valor do mês calculado sobre o que foi distribuído no período e os meses restantes, incluindo o atual
+## Início e Plano (só no iPhone)
 
-O YNAB não publica a fórmula exata do valor mensal da meta com data. A divisão em partes iguais daqui segue a descrição desses campos.
+- **Faltam** (no Plano, só ao distribuir): soma do que os potes pedem no mês (metas, agendados e o que está no vermelho) mais, no mês atual, o que falta separar para as faturas. Meses passados não mostram.
+- **Potes negativos (separação conta vs. cartão):** tanto no Plano quanto no aviso do Início, o gasto no cartão acima do pote aparece em cor neutra (**"R$ X no cartão, já está na fatura"**) e o gasto que saiu da conta aparece em alerta (**"Faltam R$ X"**). No caso misto, os dois avisos aparecem juntos.
+- **Para distribuir maior que o saldo das contas:** explica **"Parte desse dinheiro já foi gasta. Cubra os potes negativos primeiro"** e oferece um botão para cobrir apenas os gastos que saíram da conta (`overCash`), sem cobrir `overCard`.
+- **Nas contas hoje** (no Início): saldo das contas, sem os cartões.
+- **Para distribuir negativo:** se algum pote tem dinheiro, o Plano oferece corrigir; se nenhum tem, são as contas que estão no vermelho e o app só explica.
+- **A seguir** (no Início): os vencimentos dos próximos 7 dias, a próxima fatura de cada cartão e o dinheiro agendado para entrar em até 31 dias.
+- **Empréstimos — botão "Paguei":** em Contas, na edição do empréstimo e em "A seguir", registra o pagamento da parcela como gasto no pote do empréstimo (somente a partir de conta bancária) e desconta exatamente 1 parcela sem contar duas vezes (o motor já calcula pelo gasto no pote). Bloqueia pagamento repetido no mesmo mês e avança eventual agendado recorrente daquele pote no mês.
+- **Agendados** (em Movimentos): aparecem no mês em que caem, do atual em diante. Os que perguntam antes (`ask`) ficam visíveis no mês atual com **Sim**, **Ainda não** (quando ainda não foram adiados no dia) e **Mudar data**, inclusive após o vencimento.
+- **Faturas no Plano:** só quando ainda falta separar dinheiro ou há atraso.
+- **Pote fixado:** aparece no Início. Vai na cópia como `pinned`; a web não usa esse campo.
 
-Lidas só em resumos de busca: [Credit Card Refunds and Returns](https://support.ynab.com/en_us/credit-card-refunds-and-returns-H1J7qDWkj) e [Handling Credit Cards](https://support.ynab.com/en_us/handling-credit-cards-overview-ry7cNub1s).
+## Contas e dívidas (só no iPhone)
+
+- **Saldo depois das faturas:** `contas − faturas atuais` (no lugar de "Patrimônio"). No topo da tela Contas aparecem `Em contas` e `Faturas atuais`. Empréstimos, parcelas futuras dos cartões e faturas parceladas aparecem só como informação e não entram nesse saldo.
+- **Cartões (Fatura atual, Parcelas futuras e atraso):** `Fatura atual` mostra o valor a pagar agora (`toPay`). Quando há fatura vencida e não paga por inteiro, o cartão e a tela da fatura mostram **`venceu em dd/MM`** (igual ao Início e ao Plano) em vez do próximo vencimento. `Parcelas futuras` soma tudo o que está em aberto nas faturas depois da fatura atual — inclusive a fatura seguinte que já abriu quando a atual fechou (`Fatura atual + Parcelas futuras = total devido no cartão`).
+- **Faturas parceladas:** seção informativa abaixo de Empréstimos em Contas, com uma linha por parcelamento de fatura (criado pelo app ou importado), mostrando quantas parcelas faltam depois da fatura atual, quando começou (**"Desde MM/AAAA"**), o mês final, o saldo restante e a barra de progresso; no título, o peso mensal (`R$ X por mês`). Compras parceladas comuns não entram, e a linha some quando acaba. Não soma no saldo depois das faturas.
+- **Ocultar dívidas (botão de olho no topo de Contas):** esconde na tela, com `••••` (e `valor oculto` no VoiceOver), Empréstimos, Faturas parceladas (incluindo o peso mensal) e Parcelas futuras dos cartões, removendo as barras de progresso. **Saldo depois das faturas**, contas e faturas atuais continuam visíveis. Vale em todas as telas (inclusive Início e Análise), fica salvo no aparelho e não muda cálculos, avisos, exportação nem distribuição.
+

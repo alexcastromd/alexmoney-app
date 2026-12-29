@@ -30,6 +30,9 @@ private struct PotEditor: View {
         let goal = card != nil ? status.map { $0.toPay + spent } ?? 0 : pot?.target?.cap ?? pot?.target?.v ?? 0
         let need = card != nil ? status?.missing ?? 0 : pot.map { model.need($0).need } ?? 0
         let lack = max(0, -env.avail), avail = base + assigned - env.spent, free = model.free - (assigned - saved), left = need - (assigned - saved)
+        let cardSpent = env.cardOut.reduce(0) { $0 + max(0, $1.v) }
+        let previewOverCard = card == nil ? min(max(0, -avail), cardSpent) : 0
+        let previewOverCash = card == nil ? max(0, -avail) - previewOverCard : max(0, -avail)
         let pending = assigned != saved                // mover ou adiar agora descartaria o valor digitado
         let hole = card != nil ? need : lack, used = pot.map { model.need($0).used } ?? 0
 
@@ -38,11 +41,24 @@ private struct PotEditor: View {
         } content: {
             Section {
                 HStack(alignment: .bottom, spacing: 24) {
-                    Jar(level: Double(avail) / Double(max(goal, base + assigned, 1)), color: model.color(key), over: avail < 0, symbol: model.symbol(key), width: 112, moving: true)
+                    Jar(level: Double(avail) / Double(max(goal, base + assigned, 1)), color: model.color(key), over: previewOverCash > 0, symbol: model.symbol(key), width: 112, moving: true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(avail < 0 ? "Gastou a mais" : card != nil ? "Separado" : "Disponível").foregroundStyle(Color.soft)
-                        Text(reais(abs(avail))).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
-                            .foregroundStyle(avail < 0 ? Color.miss : Color.primary).contentTransition(.numericText(value: Double(avail)))
+                        if previewOverCash > 0 {
+                            Text("Faltam").foregroundStyle(Color.miss)
+                            Text(reais(previewOverCash)).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
+                                .foregroundStyle(Color.miss).contentTransition(.numericText(value: Double(avail)))
+                            if previewOverCard > 0 {
+                                Text("\(reais(previewOverCard)) no cartão, já está na fatura").font(.footnote).foregroundStyle(Color.soft)
+                            }
+                        } else if previewOverCard > 0 {
+                            Text("No cartão, já está na fatura").foregroundStyle(Color.soft)
+                            Text(reais(previewOverCard)).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
+                                .foregroundStyle(Color.primary).contentTransition(.numericText(value: Double(avail)))
+                        } else {
+                            Text(card != nil ? "Separado" : "Disponível").foregroundStyle(Color.soft)
+                            Text(reais(abs(avail))).font(.title.weight(.bold)).lineLimit(1).minimumScaleFactor(0.5)
+                                .foregroundStyle(Color.primary).contentTransition(.numericText(value: Double(avail)))
+                        }
                         Group {
                             Text(goal > 0 ? "\(card != nil ? "Fatura" : "Meta"): \(reais(goal))" : "Sem meta")
                             if card == nil && env.spent > 0 && base + assigned > 0 { Text("Gastou \(num(env.spent)) de \(num(base + assigned))") } else { Text("\(card != nil ? "Pago" : "Gasto no mês"): \(num(env.spent))") }
@@ -69,7 +85,10 @@ private struct PotEditor: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     if free < 0 { Hint("Passa do dinheiro livre em \(reais(-free)).", alert: true) } else { Hint("Continuam livres \(reais(free)) em \(monthName(m)).") }
-                    if avail < 0 && card == nil { Hint(env.overCash > 0 ? "Se não cobrir, sai do dinheiro do mês que vem." : "Se não cobrir, vai faltar para pagar a fatura.", alert: true) }
+                    if card == nil {
+                        if previewOverCash > 0 { Hint("Faltam \(reais(previewOverCash)). Se não cobrir, sai do dinheiro do mês que vem.", alert: true) }
+                        if previewOverCard > 0 { Hint("\(reais(previewOverCard)) no cartão, já está na fatura.", alert: false) }
+                    }
                 }
             }
 
@@ -107,7 +126,7 @@ private struct PotEditor: View {
                 Section("Gastos do mês") {
                     ForEach(lines) { l in
                         Button { nested = .tx(l.tx.id) } label: {
-                            TxRow(tx: l.tx, line: l, detail: "\(dayShort(l.date)), \(model.accountName(l.tx.acc))" + (l.n > 1 ? ", parcela \(l.k) de \(l.n)" : ""), value: -l.out)
+                            TxRow(tx: l.tx, line: l, detail: "\(dayShort(l.date)), \(model.accountName(l.tx.acc))" + (l.n > 1 ? ", parcela \(l.k) de \(l.n)" : ""), value: -l.own)
                         }
                         .buttonStyle(.plain)
                     }
@@ -123,6 +142,8 @@ private struct PotEditor: View {
                         }
                         .disabled(pending)
                     }
+                    Button(pot.pinned ? "Tirar do Início" : "Fixar no Início", systemImage: pot.pinned ? "pin.slash" : "pin") { model.pin(key, !pot.pinned) }
+                        .disabled(pending)
                     Button("Editar pote", systemImage: "pencil") { nested = .editPot(key) }
                 }
             }
@@ -171,6 +192,7 @@ private struct PotFormFields: View {
     @State private var addingGroup = false
     @State private var removeError: String?
     @Environment(\.dismiss) private var dismiss
+    private let startBy: String
 
     init(id: String?, initial: Pot, now: String) {
         self.id = id
@@ -178,7 +200,9 @@ private struct PotFormFields: View {
         self.p = initial
         self.kind = initial.target?.t
         self.value = initial.target?.v ?? 0
-        self.by = initial.target?.by ?? Dates.add(now, 6)
+        let by = initial.target?.by ?? Dates.add(now, 6)
+        self.startBy = by
+        self.by = by
         self.yearly = initial.target?.rep != nil
         self.refill = initial.target?.bal ?? false
         self.capped = initial.target?.cap != nil
@@ -186,7 +210,7 @@ private struct PotFormFields: View {
     }
 
     var body: some View {
-        FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0) || refill != (initial.target?.bal ?? false), action: save) {
+        FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0) || refill != (initial.target?.bal ?? false) || (kind == .by && (by != startBy || yearly != (initial.target?.rep != nil))) || (addingGroup && !newGroup.isEmpty), action: save) {
             let look = PotIcon.find(PotIcon.key(id ?? "", p)), env = id.map { model.envelope($0) } ?? Envelope()
             let full = max(kind == nil ? 0 : kind == .month && capped ? cap : value, env.carry + env.assigned + env.inflow)
             let level = full > 0 ? max(0, Double(env.avail) / Double(full)) : 0
@@ -238,6 +262,9 @@ private struct PotFormFields: View {
                     Toggle("Repor o que sair antes da data", isOn: $refill)
                 }
             } footer: { if let kind { Text(help(kind)) } }
+            Section {
+                Toggle("Essencial", isOn: $p.essential)
+            } footer: { Text("Com pouco dinheiro, a divisão põe este pote antes das dívidas, como mercado, moradia e saúde.") }
             Section {
                 TextRow(title: "Palavras", symbol: "text.magnifyingglass", text: $p.words, prompt: "padaria, feira")
                 TextRow(title: "Anotação", symbol: "note.text", text: $p.note)
@@ -335,6 +362,8 @@ struct CoverSheet: View {
 struct DistributeSheet: View {
     @Environment(AppModel.self) private var model
     var fixing = false
+    /// A sugestão escolhida no brilho da folha de distribuir.
+    var start = AssignMode.need
     @State private var mode = AssignMode.need
     @State private var plan: [Step] = []
 
@@ -342,7 +371,7 @@ struct DistributeSheet: View {
 
     private let names: [AssignMode: String] = [.need: "O que falta", .last: "Como no mês passado", .spent: "Gasto do mês passado", .avg: "Média de gasto", .zero: "Zerar"]
     private let help: [AssignMode: String] = [
-        .need: "Primeiro os potes no vermelho, depois o que vence antes: agendados, empréstimos, faturas e metas com data. As outras metas vêm no fim. Nunca passa do dinheiro livre.", .last: "Repete o que você distribuiu no mês passado.",
+        .need: "Primeiro o que já saiu da conta a mais, depois os essenciais, o mínimo de cada dívida e as outras contas por vencimento. O resto das faturas e as outras metas vêm no fim. Nunca passa do dinheiro livre.", .last: "Repete o que você distribuiu no mês passado.",
         .spent: "Distribui o que cada pote gastou no mês passado.", .avg: "Usa a média de gasto dos últimos 3 meses.", .zero: "Tira tudo o que foi distribuído neste mês.",
     ]
 
@@ -361,21 +390,56 @@ struct DistributeSheet: View {
             if fixing {
                 Section {} footer: { Text("Você distribuiu mais do que tem. Estes potes são os que fazem menos falta; mude o que quiser.") }
             } else {
-                Section {
-                    Chips(items: AssignMode.allCases.map { .init(id: $0.rawValue, name: names[$0]!) }, selection: mode.rawValue) { mode = AssignMode(rawValue: $0) ?? .need }
-                } footer: {
+                Section {} header: { Text(names[mode]!) } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(help[mode]!)
                         if model.usualIncome > 0 && model.goalTotal > model.usualIncome { Hint("Suas metas pedem \(reais(model.goalTotal)) por mês e costumam entrar \(reais(model.usualIncome)). Vale diminuir alguma.", alert: true) }
                     }
                 }
             }
-            if plan.isEmpty { Section { Text(fixing ? "Nenhum pote tem dinheiro para devolver. Quando entrar renda, ela cobre a diferença." : "Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa.").foregroundStyle(Color.soft) } }
+            let missed = !fixing && mode == .need ? leftOut(changes) : []
+            if !fixing && mode == .need { essentials }
+            if plan.isEmpty { Section { Text(fixing ? "Nenhum pote tem dinheiro para devolver. Quando entrar renda, ela cobre a diferença." : missed.isEmpty ? "Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa." : "Não há dinheiro livre para distribuir.").foregroundStyle(Color.soft) } }
             steps(out: false, "Entra nos potes")
             steps(out: true, "Sai dos potes")
+            if !missed.isEmpty {
+                Section {
+                    ForEach(missed) { l in
+                        HStack(spacing: 12) {
+                            Seal(symbol: model.symbol(l.key), color: model.color(l.key))
+                            VStack(alignment: .leading) {
+                                Text(model.potName(l.key))
+                                if l.minimum > 0 { Text("\(reais(l.minimum)) abaixo do mínimo").font(.footnote).foregroundStyle(Color.miss) }
+                            }
+                            Spacer()
+                            Text(reais(l.value)).monospacedDigit().foregroundStyle(Color.soft)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                } header: { Text("Fica de fora") } footer: { Text("O que faltar de uma fatura no vencimento paga juros.") }
+            }
         }
-        .onAppear(perform: rebuild)
-        .onChange(of: mode) { withAnimation { rebuild() } }
+        .onAppear { mode = start; rebuild() }
+    }
+
+    private var essentials: some View {
+        let marked = model.pots.filter(\.essential)
+        return Section {
+            DisclosureGroup(marked.isEmpty ? "Marcar potes essenciais" : "Essenciais: \(marked.map(\.name).formatted(.list(type: .and).locale(br)))") {
+                ForEach(model.pots) { p in
+                    Toggle(p.name, isOn: Binding { p.essential } set: { on in
+                        model.essential(p.id, on)
+                        withAnimation { rebuild() }
+                    })
+                }
+            }
+        } footer: { Text("Essencial recebe a meta dele antes das dívidas. Sem meta, só o que está agendado ou no vermelho.") }
+    }
+
+    private func leftOut(_ changes: [Allocation]) -> [LeftOut] {
+        var b = model.budget
+        b.add(changes, in: model.month)
+        return Engine.leftOut(b, Engine.compute(b, until: Dates.add(model.month, 12)), model.month, today: model.today)
     }
 
     @ViewBuilder private func steps(out: Bool, _ title: String) -> some View {

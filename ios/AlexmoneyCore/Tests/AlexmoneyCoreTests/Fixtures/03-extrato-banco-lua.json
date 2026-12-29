@@ -1,0 +1,47 @@
+{
+  "extrato": {
+    "conta": "Banco Lua conta",
+    "saldo_inicial": 900.0,
+    "saldo_final": 3159.5
+  },
+  "lancamentos": [
+    {
+      "data": "2026-12-18",
+      "valor": -90.0,
+      "descricao": "Débito automático Águas do Vale"
+    },
+    {
+      "data": "2026-12-15",
+      "valor": -100.0,
+      "descricao": "Pagamento cartão crédito Banco Lua",
+      "tipo": "transferencia",
+      "para": "Banco Lua"
+    },
+    {
+      "data": "2026-12-14",
+      "valor": -1000.0,
+      "descricao": "Pix enviado João Exemplo"
+    },
+    {
+      "data": "2026-12-10",
+      "valor": -250.0,
+      "descricao": "Pagamento de boleto Banco Mar",
+      "tipo": "gasto"
+    },
+    {
+      "data": "2026-12-04",
+      "valor": 4000.0,
+      "descricao": "Líquido de vencimento"
+    },
+    {
+      "data": "2026-12-02",
+      "valor": -300.0,
+      "descricao": "Prest emprestimo Parc 004/012"
+    },
+    {
+      "data": "2026-12-01",
+      "valor": -0.5,
+      "descricao": "IOF"
+    }
+  ]
+}

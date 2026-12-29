@@ -1,0 +1,86 @@
+{
+  "fatura": {
+    "cartao": "Banco Sol Black",
+    "vencimento": "2026-12-11",
+    "total": 1950.0,
+    "saldo_anterior": 0
+  },
+  "lancamentos": [
+    {
+      "data": "2026-11-14",
+      "valor": 800.0,
+      "descricao": "Saldo financiado da fatura anterior"
+    },
+    {
+      "data": "2026-11-06",
+      "valor": 210.35,
+      "descricao": "Mercado Flor"
+    },
+    {
+      "data": "2026-11-09",
+      "valor": 64.9,
+      "descricao": "Farmácia Modelo"
+    },
+    {
+      "data": "2026-11-12",
+      "valor": -64.9,
+      "descricao": "Farmácia Modelo"
+    },
+    {
+      "data": "2026-11-13",
+      "valor": 64.9,
+      "descricao": "Farmácia Modelo"
+    },
+    {
+      "data": "2026-11-20",
+      "valor": 48.75,
+      "descricao": "Entrega Já"
+    },
+    {
+      "data": "2026-10-10",
+      "valor": 150.0,
+      "descricao": "Loja Horizonte",
+      "parcela": "2/6"
+    },
+    {
+      "data": "2026-11-18",
+      "valor": 120.0,
+      "descricao": "Tênis Veloz",
+      "parcela": "1/3",
+      "observacao": "Cartão adicional Marina"
+    },
+    {
+      "data": "2026-11-25",
+      "valor": 340.0,
+      "descricao": "Viagens Horizonte",
+      "observacao": "Cartão adicional Marina"
+    },
+    {
+      "data": "2026-11-28",
+      "valor": 29.9,
+      "descricao": "Filmes Plus",
+      "observacao": "Cartão adicional Marina"
+    },
+    {
+      "data": "2026-10-13",
+      "valor": 95.0,
+      "descricao": "Parcelamento de fatura",
+      "parcela": "2/12"
+    },
+    {
+      "data": "2026-12-03",
+      "valor": 70.4,
+      "descricao": "Juros do rotativo"
+    },
+    {
+      "data": "2026-12-03",
+      "valor": 16.0,
+      "descricao": "Multa por atraso"
+    },
+    {
+      "data": "2026-12-03",
+      "valor": 4.7,
+      "descricao": "IOF de financiamento"
+    }
+  ]
+}

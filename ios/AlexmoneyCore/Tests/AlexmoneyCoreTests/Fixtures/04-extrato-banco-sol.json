@@ -1,0 +1,63 @@
+{
+  "extrato": {
+    "conta": "Banco Sol conta",
+    "saldo_inicial": 1500.0,
+    "saldo_final": 674.63
+  },
+  "lancamentos": [
+    {
+      "data": "2026-12-23",
+      "valor": -40.0,
+      "descricao": "Pagamento mínimo Banco Sol Gold",
+      "tipo": "gasto"
+    },
+    {
+      "data": "2026-12-22",
+      "valor": -150.0,
+      "descricao": "Débito automático Energia Clara"
+    },
+    {
+      "data": "2026-12-21",
+      "valor": 0.03,
+      "descricao": "Rendimentos aplicação automática"
+    },
+    {
+      "data": "2026-12-14",
+      "valor": 1000.0,
+      "descricao": "Pix recebido João Exemplo"
+    },
+    {
+      "data": "2026-12-12",
+      "valor": -1500.0,
+      "descricao": "Pagamento de fatura Black",
+      "tipo": "transferencia",
+      "para": "Banco Sol Black"
+    },
+    {
+      "data": "2026-12-11",
+      "valor": -200.0,
+      "descricao": "Pagamento de boleto Banco Rio",
+      "tipo": "gasto"
+    },
+    {
+      "data": "2026-12-10",
+      "valor": -1000.0,
+      "descricao": "Pagamento Pix QR Code Imobiliária Lar"
+    },
+    {
+      "data": "2026-12-10",
+      "valor": 1000.0,
+      "descricao": "Pix recebido Marina Exemplo"
+    },
+    {
+      "data": "2026-12-08",
+      "valor": 150.0,
+      "descricao": "Pix recebido Pedro Exemplo"
+    },
+    {
+      "data": "2026-12-05",
+      "valor": -85.4,
+      "descricao": "Compra débito Posto Estrela"
+    }
+  ]
+}

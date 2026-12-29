@@ -50,18 +50,45 @@ public struct StatementRow: Equatable, Sendable {
     public init(date: String, v: Int, desc: String, ref: String? = nil) { self.date = date; self.v = v; self.desc = desc; self.ref = ref }
 }
 
+/// Um item do arquivo que foi recusado ao ler, com o motivo para mostrar na tela.
+public struct RejectedItem: Equatable, Identifiable, Sendable {
+    public var id: Int
+    public var title: String
+    public var reason: String
+    public var fileName: String?
+    public init(id: Int = 0, title: String, reason: String, fileName: String? = nil) {
+        self.id = id; self.title = title; self.reason = reason; self.fileName = fileName
+    }
+}
+
 /// O que veio no arquivo: lançamentos, itens como contas e potes e, no JSON, de que documento eles saíram.
 public struct ImportFile: Equatable, Sendable {
     public enum Source: Equatable, Sendable { case invoice, statement }
     public var rows: [StatementRow] = []
     public var items: [ImportItem] = []
+    /// Distribuição de dinheiro nos potes e reservas de cartões por mês.
+    public var distributions: [DistributionRow] = []
+    /// Ordem dos grupos informada no bloco `"grupos"`.
+    public var groupOrder: [String] = []
+    /// Itens que não deu para ler (com título e motivo).
+    public var rejected: [RejectedItem] = []
     /// Itens que não deu para ler.
     public var bad = 0
+    /// Erro estrutural no arquivo inteiro (ex.: JSON truncado ou mistura de fatura e extrato).
+    public var error: String?
     public var source: Source?
     /// Nome do cartão ou da conta do documento.
     public var account: String?
     /// Total do documento menos a soma dos itens. Zero: nada faltou na conversão. Nulo: o arquivo não trouxe o total.
     public var gap: Int?
+    /// Extrato: saldo inicial informado. Fatura: saldo anterior informado.
+    public var startBalance: Int?
+    public var prevBalance: Int?
+    /// Fatura: mês de vencimento (YYYY-MM) e data completa, quando informada.
+    public var invoiceMonth: String?
+    public var invoiceDue: String?
+    /// Nome do arquivo, quando carregado de disco.
+    public var fileName: String?
     public init(rows: [StatementRow] = []) { self.rows = rows }
 }
 
@@ -74,6 +101,12 @@ public struct ImportRow: Identifiable, Sendable {
     public var on: Bool
     /// Não pode entrar nem se a pessoa marcar.
     public var blocked: Bool
+    /// Cartões candidatos quando um pagamento de fatura sem "tipo" pode ser de mais de um cartão.
+    public var choices: [String] = []
+    /// Nome da conta/cartão de destino que faltou em uma transferência.
+    public var missingTarget: String? = nil
+    /// Índice do arquivo no lote.
+    public var fileIndex: Int = 0
 }
 
 public enum Importer {
@@ -144,7 +177,7 @@ public enum Importer {
         while i < u.count {
             let c = u[i]
             if quoted {
-                if c != "\"" { cell.append(c) } else if i + 1 < u.count && u[i + 1] == "\"" { cell.append(c); i += 1 } else { quoted = false }
+                if c != "\"" { if c != "\r" { cell.append(c) } } else if i + 1 < u.count && u[i + 1] == "\"" { cell.append(c); i += 1 } else { quoted = false }
             } else if c == "\"" { quoted = true } else if c == sep { endCell() } else if c == "\n" { endCell(); rows.append(row); row = [] } else if c != "\r" { cell.append(c) }
             i += 1
         }
@@ -168,7 +201,7 @@ public enum Importer {
                 func at(_ i: Int?) -> String? { i.flatMap { $0 < c.count ? c[$0].trimmingCharacters(in: .whitespacesAndNewlines) : nil } }
                 let v = a != nil ? money(at(a)) : (money(at(cr)) ?? 0) - abs(money(at(db)) ?? 0)
                 guard let date = toDate(at(d)), let v, v != 0 else { return nil }
-                var desc = at(t) ?? ""
+                var desc = spaces.replace((at(t) ?? "").replacingOccurrences(of: "\n", with: " "), " ").trimmingCharacters(in: .whitespaces)
                 if let x = at(p), parcelCell.test(x) { desc += " (\(x))" }
                 return balance.test(plain(desc)) ? nil : StatementRow(date: date, v: v, desc: desc, ref: at(id).flatMap { $0.isEmpty ? nil : $0 })
             }
@@ -211,7 +244,7 @@ public enum Importer {
             all = Dictionary(raw.map { (plain($0.key).replacingOccurrences(of: "_", with: " "), $0.value) }, uniquingKeysWith: { $1 })
         }
         func text(_ keys: String...) -> String? { keys.lazy.compactMap { all[$0]?.string }.first }
-        func flag(_ key: String) -> Bool { if case .flag(let b)? = all[key] { b } else { ["sim", "true"].contains(plain(all[key]?.string ?? "")) } }
+        func flag(_ key: String) -> Bool { if case .flag(let b)? = all[key] { return b } else { return ["sim", "true"].contains(plain(all[key]?.string ?? "")) } }
         /// Reais em centavos.
         func cents(_ keys: String...) -> Int? {
             guard let x = keys.lazy.compactMap({ all[$0] }).first(where: { $0.string != nil }) else { return nil }
@@ -224,24 +257,60 @@ public enum Importer {
     static func parseJSON(_ text: String) -> ImportFile {
         var f = ImportFile()
         let body = jsonTail.replace(jsonHead.replaceFirst(text, ""), "")
-        guard let root = try? JSONDecoder().decode(JSONValue.self, from: Data(body.utf8)) else { return f }
-        var items: [JSONValue] = []
-        if case .list(let l) = root { items = l }
-        guard let o = Fields(root) else {
-            f.rows = items.compactMap(jsonRow); f.bad = items.count - f.rows.count
+        guard let root = try? JSONDecoder().decode(JSONValue.self, from: Data(body.utf8)) else {
+            f.error = "O arquivo JSON está incompleto ou com erro de formato."
             return f
         }
-        let invoice = Fields(o.all["fatura"]), statement = invoice == nil ? Fields(o.all["extrato"]) : nil, head = invoice ?? statement
+        var items: [JSONValue] = []
+        if case .list(let l) = root { items = l }
+        func readRows(_ list: [JSONValue]) -> (rows: [StatementRow], rejected: [RejectedItem]) {
+            var rows: [StatementRow] = [], rej: [RejectedItem] = []
+            for (idx, item) in list.enumerated() {
+                switch readJsonRow(item) {
+                case .success(let r): rows.append(r)
+                case .failure(let e):
+                    let title = Fields(item)?.text("descricao", "desc", "title", "description", "nome") ?? "Lançamento #\(idx + 1)"
+                    rej.append(RejectedItem(id: rej.count, title: title, reason: e.message))
+                }
+            }
+            return (rows, rej)
+        }
+        guard let o = Fields(root) else {
+            let r = readRows(items)
+            f.rows = r.rows; f.rejected = r.rejected; f.bad = r.rejected.count
+            return f
+        }
+        let invoice = Fields(o.all["fatura"]), statement = Fields(o.all["extrato"])
+        if invoice != nil && statement != nil {
+            f.error = "O arquivo mistura fatura e extrato na mesma lista. Separe em dois arquivos."
+            return f
+        }
+        let head = invoice ?? statement
         let extra = Importer.items(o)
-        let list = o.all.keys.sorted().lazy.filter { !itemKeys.contains($0) }.compactMap { k -> [JSONValue]? in if case .list(let l)? = o.all[k] { l } else { nil } }.first
-        items = list ?? (head == nil && extra.items.isEmpty && extra.bad == 0 ? [root] : [])
-        f.rows = items.compactMap(jsonRow)
+        let dist = Importer.distributions(o)
+        let grp = Importer.groups(o)
+        let list = o.all.keys.sorted().lazy.filter { !itemKeys.contains($0) && !distributionKeys.contains($0) && !groupKeys.contains($0) }.compactMap { k -> [JSONValue]? in if case .list(let l)? = o.all[k] { return l } else { return nil } }.first
+        items = list ?? (head == nil && extra.items.isEmpty && extra.rejected.isEmpty && !dist.found && !grp.found ? [root] : [])
+        let r = readRows(items)
+        f.rows = r.rows
         f.items = extra.items
-        f.bad = items.count - f.rows.count + extra.bad
+        f.distributions = dist.rows
+        f.groupOrder = grp.groups
+        var allRejected = r.rejected + extra.rejected + dist.rejected + grp.rejected
+        for i in allRejected.indices { allRejected[i].id = i }
+        f.rejected = allRejected
+        f.bad = allRejected.count
         guard let head else { return f }
         f.source = invoice == nil ? .statement : .invoice
         f.account = head.text("cartao", "conta")
         let due = head.text("vencimento", "mes"), inv = due.flatMap { invoiceMonth.test($0) ? $0 : toDate($0).map(Dates.month) }
+        if invoice != nil {
+            f.invoiceMonth = inv
+            f.invoiceDue = due.flatMap(toDate)
+            f.prevBalance = head.cents("saldo anterior")
+        } else {
+            f.startBalance = head.cents("saldo inicial")
+        }
         for i in f.rows.indices {
             if f.rows[i].acc.map(plain) == f.account.map(plain) { f.rows[i].acc = nil }     // vale a conta escolhida na tela
             if invoice != nil && f.rows[i].inv == nil { f.rows[i].inv = inv; f.rows[i].invDue = due.flatMap(toDate) }
@@ -256,13 +325,20 @@ public enum Importer {
             if r.kind == .transfer && r.acc != nil && r.to.map(plain) == own { return sum + abs(r.v) }
             return r.acc != nil ? sum : sum + r.v
         }
-        if invoice != nil { f.gap = head.cents("total").map { $0 - (head.cents("saldo anterior") ?? 0) - sum } }
-        else if let from = head.cents("saldo inicial"), let to = head.cents("saldo final") { f.gap = to - from - sum }
+        if invoice != nil { f.gap = head.cents("total").map { $0 - (f.prevBalance ?? 0) - sum } }
+        else if let from = f.startBalance, let to = head.cents("saldo final") { f.gap = to - from - sum }
         return f
     }
 
-    private static func jsonRow(_ item: JSONValue) -> StatementRow? {
-        guard let o = Fields(item), let date = toDate(o.text("data", "date")), var v = o.cents("valor", "value", "amount"), v != 0 else { return nil }
+    private static func readJsonRow(_ item: JSONValue) -> Result<StatementRow, Invalid> {
+        guard let o = Fields(item) else { return .failure(Invalid("Item inválido no JSON.")) }
+        guard let rawDate = o.text("data", "date") else { return .failure(Invalid("Falta a data.")) }
+        guard let date = toDate(rawDate) else { return .failure(Invalid("Data inválida (\(rawDate)).")) }
+        let rawVal = o.text("valor", "value", "amount")
+        guard var v = o.cents("valor", "value", "amount") else {
+            return .failure(Invalid(rawVal.map { "Valor inválido (\($0))." } ?? "Falta o valor."))
+        }
+        if v == 0 { return .failure(Invalid("Valor precisa ser diferente de zero.")) }
         let kind = o.text("tipo", "type", "kind").flatMap { kinds[plain($0)] }
         if let kind { v = kind == .expense || kind == .transfer ? -abs(v) : abs(v) }
         var row = StatementRow(date: date, v: v, desc: o.text("descricao", "desc", "title", "description", "nome") ?? "", ref: o.text("id"))
@@ -270,21 +346,28 @@ public enum Importer {
         row.acc = o.text("conta", "cartao", "account"); row.to = o.text("para", "to"); row.cat = o.text("pote", "categoria", "category")
         let nth = o.text("parcela"), of = nth.flatMap { parcelOf($0) }
         if let total = o.text("parcelas") {
-            guard let n = Int(total), (1...48).contains(n), let first = of?.k ?? (nth == nil ? 1 : Int(nth ?? "")), (1...n).contains(first) else { return nil }
+            guard let n = Int(total), (1...48).contains(n), let first = of?.k ?? (nth == nil ? 1 : Int(nth ?? "")), (1...n).contains(first) else {
+                return .failure(Invalid("Parcelas inválidas."))
+            }
             row.n = n; row.first = first
         } else if let of {                                 // "3/10" sem o total de parcelas: o valor é o de uma
-            if abs(v) * of.n > maxAmount { return nil }
+            if abs(v) * of.n > maxAmount { return .failure(Invalid("Valor total das parcelas muito alto.")) }
             row.n = of.n; row.first = of.k; row.each = true
         }
         if case .list(let l)? = o.all["dividir"] {              // as partes precisam somar o valor do item
             let parts = l.compactMap { Fields($0) }.compactMap { p in p.cents("valor").map { SplitPart(cat: p.text("pote"), v: abs($0) * (row.each ? row.n ?? 1 : 1)) } }
-            if parts.count != l.count || parts.reduce(0, { $0 + $1.v }) != abs(v) * (row.each ? row.n ?? 1 : 1) { return nil }
+            if parts.count != l.count || parts.reduce(0, { $0 + $1.v }) != abs(v) * (row.each ? row.n ?? 1 : 1) {
+                return .failure(Invalid("As partes da divisão não somam o valor total."))
+            }
             if parts.count > 1 { row.split = parts } else if row.cat == nil { row.cat = parts.first?.cat }
         }
         row.note = o.text("observacao") ?? ""
         row.pj = o.flag("pj"); row.tax = o.cents("imposto").map(abs)
-        if let inv = o.text("fatura") { if !invoiceMonth.test(inv) { return nil }; row.inv = inv }
-        return row
+        if let inv = o.text("fatura") {
+            if !invoiceMonth.test(inv) { return .failure(Invalid("Mês da fatura inválido (\(inv)).")) }
+            row.inv = inv
+        }
+        return .success(row)
     }
 
     /// Lê o arquivo e conta os itens que não deu para entender.
@@ -305,11 +388,24 @@ public enum Importer {
 
     // ---------- nomes e categorias ----------
     private static let parcel = Rx("(?:parcela|parc\\.?)?\\s*\\(?\\b(\\d{1,2})\\s*(?:/|de)\\s*(\\d{1,2})\\b\\)?", ci: true), symbols = Rx("[\\d*#./-]+")
+    private static let parcelUnitAfter = Rx("^\\s*(?:noites?|dias?|diarias?|horas?|hs?|semanas?|mes(?:es)?|anos?|polegadas?|pol\\.?|mm|cm|m|km|kg|g|mg|ml|l|litros?|metros?|pecas?|un(?:idades?)?|pessoas?|adultos?|criancas?|quartos?|ingressos?|vagas?|lugares?|andares?|gb|tb|mb|v|w|hp|\"|'')\\b", ci: true)
+    private static let wordAfter = Rx("^\\s*[\\p{L}]", ci: true)
     /// `date`: "05/12" sem a palavra parcela, perto de 5 de dezembro, é a data da compra.
+    /// Sem "parcela"/"parc", ignora medidas/quantidades ("3/4 polegada", "2 de 3 noites").
     public static func parcelOf(_ desc: String, date: String? = nil) -> (k: Int, n: Int)? {
-        guard let hit = parcel.first(desc), let k = Int(hit.groups[1] ?? ""), let n = Int(hit.groups[2] ?? ""), k >= 1, n >= 2, k <= n, n <= 48 else { return nil }
-        if let date, hit.text.contains("/"), !hit.text.lowercased().contains("parc"), n == Int(date.dropFirst(5).prefix(2)), abs(k - Dates.day(date)) <= 3 { return nil }
-        return (k, n)
+        for hit in parcel.all(desc) {
+            guard let k = Int(hit.groups[1] ?? ""), let n = Int(hit.groups[2] ?? ""), k >= 1, n >= 2, k <= n, n <= 48 else { continue }
+            let explicit = hit.text.lowercased().contains("parc")
+            if !explicit {
+                if let date, hit.text.contains("/"), n == Int(date.dropFirst(5).prefix(2)), abs(k - Dates.day(date)) <= 3 { continue }
+                let after = plain(String(desc[hit.range.upperBound...]))
+                if parcelUnitAfter.test(after) { continue }
+                // "2 de 3 noites", "1 de 4 dias": sem a palavra "parcela", "X de Y" seguido de texto não é parcela.
+                if !hit.text.contains("/"), wordAfter.test(after) { continue }
+            }
+            return (k, n)
+        }
+        return nil
     }
     static func cleanName(_ desc: String) -> String {
         spaces.replace(symbols.replace(parcel.replaceFirst(plain(desc), " "), " "), " ").trimmingCharacters(in: .whitespaces)
@@ -323,41 +419,88 @@ public enum Importer {
 
     /// Aprende com o que já foi categorizado: mesmo nome → mesma categoria da última vez.
     struct Guesser {
-        let past: [(name: String, cat: String)], words: [(cat: String, res: [Rx], nums: [String])]
+        let exact: [String: String], past: [(name: String, cat: String)], words: [(cat: String, res: [Rx], nums: [String])]
         init(_ b: Budget) {
-            past = b.txList.reversed().compactMap { t in t.desc.isEmpty || t.isSplit ? nil : t.cat.map { (nameKey(t.desc), $0) } }
+            var exactMap: [String: String] = [:], looseList: [(name: String, cat: String)] = []
+            for t in b.txList.reversed() where !t.desc.isEmpty && !t.isSplit {
+                guard let cat = t.cat else { continue }
+                let key = nameKey(t.desc)
+                if exactMap[key] == nil {
+                    exactMap[key] = cat
+                    if key.count > 3 { looseList.append((key, cat)) }
+                }
+            }
+            exact = exactMap
+            past = looseList
             words = b.catList.filter { !$0.hidden }.map { c in
                 let all = c.words.split(separator: ",").map { plain(String($0)) }.filter { !$0.isEmpty }
                 return (c.id, all.filter { !digits.test($0) }.map { Rx("(^|\\W)" + NSRegularExpression.escapedPattern(for: $0)) }, all.filter { digits.test($0) })
             }
         }
+        func guessByWords(_ desc: String) -> String? {
+            let name = nameKey(desc), full = marks.replace(plain(desc), " ")
+            if name.isEmpty { return nil }
+            return words.first { w in w.res.contains { $0.test(name) } || w.nums.contains { inside(full, $0) } }?.cat
+        }
         func guess(_ desc: String) -> String? {
             let name = nameKey(desc), full = marks.replace(plain(desc), " ")
             if name.isEmpty { return nil }
-            var loose: String?
-            for p in past {
-                if p.name == name { return p.cat }
-                if loose == nil && p.name.count > 3 && (inside(name, p.name) || inside(p.name, name)) { loose = p.cat }
-            }
-            return loose ?? words.first { w in w.res.contains { $0.test(name) } || w.nums.contains { inside(full, $0) } }?.cat
+            if let hit = exact[name] { return hit }
+            for p in past where inside(name, p.name) || inside(p.name, name) { return p.cat }
+            return words.first { w in w.res.contains { $0.test(name) } || w.nums.contains { inside(full, $0) } }?.cat
         }
     }
     public static func guessCat(_ b: Budget, _ desc: String) -> String? { Guesser(b).guess(desc) }
 
     private static let refinanced = Rx("parcelamento.*(fatura|rotativo)|fatura parcelada")
-    private static let payment = Rx("pagamento|pagto|pgto"), cardPayment = Rx("fatura|cartao de credito|pagto cartao|pgto cartao")
+    /// Diz se a descrição representa um parcelamento de fatura (e não uma compra parcelada comum).
+    public static func isRefinanced(_ desc: String) -> Bool { refinanced.test(plain(desc)) }
+    private static let refinancedCredit = Rx("(credito|estorno|abatimento).*parcelamento|parcelamento.*(credito|estorno)|fatura parcelada")
+    private static let prevBalanceDesc = Rx("saldo.*(fatura anterior|anterior|financiado)")
+    private static let payment = Rx("pagamento|pagto|pgto")
+    private static let cardPayment = Rx("fatura|cartao (?:de )?credito|pagamento (?:de )?cartao|pagto cartao|pgto cartao")
+    private static let utilityBill = Rx("\\b(telefonia|telefone|celular|energia|eletrica|agua|saneamento|gas|internet|banda larga|fibra|tv|assinatura|condominio|aluguel|escola|faculdade|mensalidade|plano|saude|seguro|vivo|claro|tim|oi|enel|light|cemig|copel|celesc|sabesp|sanepar|cedae|comgas|naturgy)\\b")
     private static let billWords = Rx("\\b(pagamento|pagto|pgto|pag|fatura|credito|debito|automatico|aut|conta|pix|de|da|do|em)\\b"), moved = Rx("\\b(pix|transf\\w*|ted|doc|tev)\\b")
+    private static let cardNoise = Rx("^(banco|bank|cartao|credito|debito|conta|de|da|do|dos|das)$")
+    private static let transferNoise = Rx("^(pix|enviado|enviada|recebido|recebida|transferencia|transf|ted|doc|tev|de|da|do|dos|das|para|por|via|pelo|pela|entre|contas?|proprias?|mesma|titularidade|qr|code|pagamento|pagto|pgto|em|na|no)$")
+
+    /// Escolha da pessoa quando um pagamento de fatura sem "tipo" pode ser de mais de um cartão.
+    public enum PaymentChoice: Equatable, Sendable { case card(String), expense }
+
+    /// Palavras da contraparte em uma transferência/Pix (ex.: "Pix enviado Ana Exemplo" -> ["ana", "exemplo"]).
+    private static func counterparty(_ desc: String) -> [String] {
+        cleanName(desc).split(separator: " ").map(String.init).filter { $0.count > 1 && !transferNoise.test($0) }
+    }
+    /// Duas descrições de transferência falam da mesma pessoa/parte quando não há conflito de nomes.
+    /// Retorna `nil` se incompatíveis (ex.: "Ana Exemplo" vs "Carlos Exemplo"); `true` se ambos têm nome compatível; `false` se ao menos um é genérico.
+    private static func sameCounterparty(_ a: [String], _ b: [String]) -> Bool? {
+        if a.isEmpty || b.isEmpty { return false }
+        let sa = Set(a), sb = Set(b)
+        return (sa.isSubset(of: sb) || sb.isSubset(of: sa)) ? true : nil
+    }
 
     /// O que já se sabe de uma conta: identificadores, lançamentos e onde o saldo inicial começa a valer.
     private struct Side {
-        var refs = Set<String>(), known: [(day: Int, v: Int, n: Int)] = [], from = "", inv = ""
+        var refs: [String: Set<Int>] = [:]
+        var known: [(day: Int, v: Int, n: Int)] = []
+        var byValue: [Int: [Int]] = [:]
+        var consumed: Set<Int> = []
+        var from = "", inv = ""
+        /// Cartão já tem compras ou dívida lançada (não apenas pagamento vindo do extrato).
+        var hasCharges = false
         init(_ b: Budget, _ a: Account) {
+            func record(_ day: Int, _ v: Int, _ n: Int, ref: String? = nil) {
+                let idx = known.count
+                known.append((day, v, n))
+                byValue[v, default: []].append(idx)
+                if let ref { refs[ref, default: []].insert(v) }
+            }
             for t in b.txList where t.acc == a.id || t.to == a.id {
-                if let r = t.ref { refs.insert(r) }
-                if t.kind == .refund { known.append((Dates.number(t.date), t.v, 1)) }      // o banco credita de uma vez
+                if a.isCard && t.acc == a.id && (t.kind == .expense || ((t.kind == .start || t.kind == .adjust) && t.v > 0)) { hasCharges = true }
+                if t.kind == .refund { record(Dates.number(t.date), t.v, 1, ref: t.ref) }      // o banco credita de uma vez
                 else if t.isPurchase {
-                    for l in Engine.expand(t, b.accounts) { known.append((Dates.number(l.date), -l.out, l.n)) }
-                } else { known.append((Dates.number(t.date), Engine.effect(t, on: a.id), 1)) }
+                    for l in Engine.expand(t, b.accounts) { record(Dates.number(l.date), -l.out, l.n, ref: t.ref) }
+                } else { record(Dates.number(t.date), Engine.effect(t, on: a.id), 1, ref: t.ref) }
                 if t.kind == .start {                       // o que veio antes deste dia já está no valor informado
                     from = max(from, t.date)
                     if a.isCard { inv = max(inv, t.inv ?? Engine.invoiceOf(a, t.date)) }
@@ -366,9 +509,73 @@ public enum Importer {
         }
     }
 
+    private enum CardMatch { case none, one(String), many([String]) }
+
+    /// Reconhece qual cartão está sendo pago por qualquer palavra que o diferencie.
+    /// Com dois ou mais cartões empatados, pergunta em vez de escolher o primeiro.
+    private static func matchCard(_ cards: [Account], name: String, desc: String, potWordHit: Bool) -> CardMatch {
+        guard !cards.isEmpty else { return .none }
+        let fullHits = cards.filter { inside(name, plain($0.name)) }
+        if fullHits.count == 1 { return .one(fullHits[0].id) }
+        if fullHits.count > 1 { return .many(fullHits.map(\.id)) }
+        // Conta de consumo (ex.: "Pagamento fatura Telefonia Lua") sem "cartao" nem nome completo do cartão: não vira transferência para cartão.
+        if !name.contains("cartao") && (potWordHit || utilityBill.test(name)) { return .none }
+        let wordsByCard: [(card: Account, words: [String])] = cards.map { c in
+            let all = plain(c.name).split(separator: " ").map(String.init).filter { $0.count > 1 }
+            let core = all.filter { !cardNoise.test($0) }
+            return (c, core.isEmpty ? all : core)
+        }
+        // Palavras que aparecem em mais de um cartão valem menos que a palavra que diferencia (ex.: Black vs Gold).
+        var freq: [String: Int] = [:]
+        for item in wordsByCard { for w in Set(item.words) { freq[w, default: 0] += 1 } }
+        var best = 0, winners: [Account] = []
+        for item in wordsByCard {
+            let hits = item.words.filter { inside(name, $0) }
+            if hits.isEmpty { continue }
+            let score = hits.reduce(0) { $0 + (freq[$1] == 1 ? 10 : 1) }
+            if score > best { best = score; winners = [item.card] }
+            else if score == best { winners.append(item.card) }
+        }
+        if winners.count == 1 { return .one(winners[0].id) }
+        if winners.count > 1 { return .many(winners.map(\.id)) }
+        // "PGTO FATURA VIVO" é uma conta de consumo: sem o nome do cartão, só vale se a frase não falar de mais ninguém.
+        let alone = name.contains("cartao") || billWords.replace(cleanName(desc), "").trimmingCharacters(in: .whitespaces).isEmpty
+        guard alone else { return .none }
+        return cards.count == 1 ? .one(cards[0].id) : .many(cards.map(\.id))
+    }
+
+    /// Verdadeiro se o arquivo já traz um lançamento de saldo da fatura anterior (para não duplicar com `saldo_anterior`).
+    public static func hasPrevBalanceItem(_ rows: [StatementRow]) -> Bool {
+        rows.contains { prevBalanceDesc.test(plain($0.desc)) }
+    }
+
+    /// Mês efetivo da fatura considerando vencimento deslocado por fim de semana/feriado.
+    public static func effectiveInvoice(_ card: Account, inv: String?, due: String?) -> String? {
+        guard var inv else { return nil }
+        if let due, Engine.dueDate(card, Dates.add(inv, -1)) == due { inv = Dates.add(inv, -1) }
+        return inv
+    }
+
+    /// Gera um lançamento de dívida para `saldo_anterior` positivo quando a fatura anterior ainda não está no app.
+    public static func previousBalanceRow(_ b: Budget, cardId: String, file: ImportFile, today: String) -> StatementRow? {
+        guard file.source == .invoice, let prev = file.prevBalance, prev > 0, let card = b.accounts[cardId], card.isCard else { return nil }
+        guard !hasPrevBalanceItem(file.rows), let inv = effectiveInvoice(card, inv: file.invoiceMonth, due: file.invoiceDue) else { return nil }
+        let existing = Engine.invoices(b, cardId, today: today).list
+        if existing.contains(where: { $0.inv < inv && !$0.items.isEmpty }) { return nil }
+        let prevInv = Dates.add(inv, -1)
+        var row = StatementRow(date: min(today, Engine.closeDate(card, prevInv)), v: prev, desc: "Saldo da fatura anterior", ref: "saldo_anterior:\(prevInv)")
+        row.json = true; row.kind = .adjust; row.inv = prevInv
+        return row
+    }
+
+    private struct PairKey: Hashable { var kind: TxKind; var v: Int }
+
     /// Transforma linhas do arquivo em lançamentos propostos, marcando os que já existem.
     /// flip: gastos vêm como valores positivos (CSV do Nubank). Não vale para linhas de JSON com "tipo".
-    public static func propose(_ b: Budget, _ accId: String, _ rows: [StatementRow], flip: Bool, today: String = "9999-12-31") -> [ImportRow] {
+    public static func propose(
+        _ b: Budget, _ accId: String, _ rows: [StatementRow], flip: Bool, today: String = "9999-12-31",
+        aliases: [String: String] = [:], expenseTargets: Set<String> = [], paymentChoices: [Int: PaymentChoice] = [:]
+    ) -> [ImportRow] {
         let guesser = Guesser(b), open = b.accountList.filter { !$0.archived }, cards = open.filter(\.isCard)
         var sides: [String: Side] = [:]
         func side(_ a: Account) -> Side {
@@ -377,8 +584,57 @@ public enum Importer {
             sides[a.id] = s
             return s
         }
-        func named(_ name: String) -> Account? { open.first { $0.id == name || plain($0.name) == plain(name) } }
-        var out: [ImportRow] = [], used = Set<String>()
+        func named(_ name: String, preferCard: Bool? = nil) -> Account? {
+            let p = plain(name)
+            if let preferCard, let id = aliases["\(preferCard ? "card" : "cash"):\(p)"], let a = b.accounts[id], !a.archived { return a }
+            if let id = aliases[p], let a = b.accounts[id], !a.archived { return a }
+            if let preferCard, let a = open.first(where: { $0.isCard == preferCard && ($0.id == name || plain($0.name) == p) }) { return a }
+            return open.first { $0.id == name || plain($0.name) == p }
+        }
+
+        // Detecta identificadores repetidos no mesmo arquivo para lançamentos distintos (ex.: FITID bugado no OFX).
+        var refSig: [String: (date: String, v: Int)] = [:], badRefs = Set<String>()
+        for line in rows {
+            guard let ref = line.ref, !ref.isEmpty else { continue }
+            if let prev = refSig[ref] {
+                if prev.v != line.v || prev.date != line.date { badRefs.insert(ref) }
+            } else { refSig[ref] = (line.date, line.v) }
+        }
+
+        // Crédito de parcelamento no mesmo arquivo: o parcelamento novo entra marcado (parcela já projetada continua "já lançado").
+        let hasRefinanceCredit = rows.contains { r in
+            let rv = flip && r.kind == nil ? -r.v : r.v
+            let isCredit = r.kind == .refund || (r.kind == nil && rv > 0)
+            return isCredit && refinancedCredit.test(plain(r.desc))
+        }
+
+        // Índice O(1) para parear transferências/Pix entre contas próprias.
+        var transferPool: [PairKey: [Tx]] = [:]
+        for t in b.tx.values where (t.kind == .income || t.kind == .expense) && t.tax == 0 && !t.isSplit && b.accounts[t.acc]?.type == .cash {
+            if moved.test(plain(t.desc)) { transferPool[PairKey(kind: t.kind, v: t.v), default: []].append(t) }
+        }
+
+        // Passo 1: prepara cada linha candidata antes de casar duplicados globalmente por menor distância de data.
+        struct Draft {
+            var index: Int
+            var r: StatementRow
+            var a: Account
+            var own: Account?
+            var v: Int
+            var name: String
+            var cat: String?
+            var tx: Tx
+            var skip: String?
+            var warn: String?
+            var blocked: Bool
+            var choices: [String]
+            var missingTarget: String?
+            var sum: Int
+            var day: Int
+        }
+
+        var drafts: [Draft] = []
+        drafts.reserveCapacity(rows.count)
         for (i, line) in rows.enumerated() {
             var r = line
             let own = r.acc == nil ? b.accounts[accId] : named(r.acc ?? "")
@@ -392,22 +648,42 @@ public enum Importer {
             }
             let card = a.isCard, s = side(a), v = flip && r.kind == nil ? -r.v : r.v, name = plain(r.desc)
             let cat = r.cat.flatMap { c in b.catList.first { !$0.hidden && ($0.id == c || plain($0.name) == plain(c)) }?.id }
-            var tx = Tx(kind: r.kind ?? (v < 0 ? .expense : card ? .refund : .income), acc: a.id, v: abs(v), date: r.date, desc: r.desc, ref: r.ref, clr: !r.json)
-            var skip: String?, warn: String?, blocked = false
+            let cleanRef = r.ref.flatMap { badRefs.contains($0) ? nil : $0 }
+            var tx = Tx(kind: r.kind ?? (v < 0 ? .expense : card ? .refund : .income), acc: a.id, v: r.kind == .adjust ? r.v : abs(v), date: r.date, desc: r.desc, ref: cleanRef, clr: !r.json)
+            var skip: String?, warn: String?, blocked = false, choices: [String] = [], missingTarget: String? = nil
+            if let origRef = r.ref, badRefs.contains(origRef) {
+                warn = "o banco repetiu o identificador \"\(origRef)\" em lançamentos diferentes; confira antes de importar"
+            }
             if card && tx.kind == .expense {                // "3/10" na descrição: o valor é o da parcela
                 if let n = r.n { tx.n = n; tx.first = r.first; if r.each { tx.v *= n } } else if let p = parcelOf(r.desc, date: r.date) { tx.n = p.n; tx.first = p.k; tx.v *= p.n }
             }
             if card { tx.inv = r.inv }
             if card && r.kind == nil && v > 0 && payment.test(name) { blocked = true; skip = "pagamento: lance pela conta" }
-            if !card && tx.kind == .expense && cat == nil && cardPayment.test(name) {
-                // "PGTO FATURA VIVO" é uma conta de consumo: sem o nome do cartão, só vale se a frase não falar de mais ninguém.
-                let said = cards.first { name.contains(plain($0.name).split(separator: " ").first ?? "\u{0}") }
-                let alone = name.contains("cartao") || billWords.replace(cleanName(r.desc), "").trimmingCharacters(in: .whitespaces).isEmpty
-                if let to = said ?? (alone ? cards.first : nil) { tx.kind = .transfer; tx.to = to.id }
+            if !card && r.kind == nil && tx.kind == .expense && cat == nil && cardPayment.test(name) {
+                switch matchCard(cards, name: name, desc: r.desc, potWordHit: guesser.guessByWords(r.desc) != nil) {
+                case .one(let id): tx.kind = .transfer; tx.to = id
+                case .many(let ids):
+                    if let choice = paymentChoices[i] {
+                        if case .card(let id) = choice { tx.kind = .transfer; tx.to = id }
+                    } else {
+                        choices = ids; skip = "escolha qual cartão esta fatura paga"
+                    }
+                case .none: break
+                }
             }
-            if r.kind == .transfer { tx.to = r.to.flatMap { named($0)?.id } }
+            if r.kind == .transfer {
+                if let toName = r.to {
+                    if let found = named(toName, preferCard: cardPayment.test(name) ? true : nil) {
+                        tx.to = found.id
+                    } else if expenseTargets.contains(plain(toName)) {
+                        tx.kind = .expense; tx.to = nil; warn = "lançado como gasto (sem \"\(toName)\" no app)"
+                    } else {
+                        missingTarget = toName
+                    }
+                }
+            }
             // Começo no meio do mês: a dívida do cartão e o saldo da conta já incluem o que veio antes.
-            if !s.from.isEmpty && r.date < s.from {
+            if !s.from.isEmpty && r.date < s.from && tx.kind != .adjust {
                 if !card { skip = "antes do saldo inicial" } else {
                     let gone = Dates.diff(tx.inv ?? Engine.invoiceOf(a, r.date), s.inv) + 1
                     if gone > 0 && tx.n > 1 && tx.first + gone <= tx.n {      // só as parcelas que ainda vão cair
@@ -417,48 +693,132 @@ public enum Importer {
                         warn = "as anteriores já estão no valor inicial do cartão"
                     } else if gone > 0 { skip = skip ?? "já está no valor inicial do cartão" }
                 }
-            } else if r.date == s.from { warn = "mesmo dia do saldo inicial" }
+            } else if r.date == s.from && tx.kind != .adjust { warn = warn ?? "mesmo dia do saldo inicial" }
             if tx.kind == .transfer, let to = tx.to.flatMap({ b.accounts[$0] }), to.isCard, r.date < side(to).from {
                 tx.kind = .expense; tx.to = nil; warn = "fatura de antes do começo no app"   // não abate a dívida informada depois
             }
             let many = tx.n > 1, one = many ? Engine.parcels(tx.v, tx.n)[tx.first - 1] : tx.v
-            let sum = v < 0 || tx.kind == .expense || tx.kind == .transfer ? -one : one, day = Dates.number(tx.date)
-            let hit = s.known.indices.filter { i in           // entre os que combinam, o de data mais próxima
-                let k = s.known[i], loose = many && k.n > 1
-                return abs(k.v - sum) <= (loose ? 2 : 0) && abs(k.day - day) <= (loose ? 35 : 3)
-            }.min { (abs(s.known[$0].day - day), $0) < (abs(s.known[$1].day - day), $1) }
-            if let hit { sides[a.id]?.known.remove(at: hit) }       // cada lançamento existente só "consome" uma linha
-            if hit != nil || r.ref.map({ s.refs.contains($0) }) == true { skip = "já lançado" }
-            else if card && tx.kind == .expense && skip == nil && !s.known.isEmpty && refinanced.test(name) { skip = "se a dívida já está no app, use Parcelei a fatura no cartão" }
-            // Dinheiro que saiu de uma conta sua e entrou em outra: junta os dois lançamentos em uma transferência.
-            if !card && own != nil && r.kind == nil && skip == nil && (tx.kind == .income || tx.kind == .expense) && moved.test(name) {
-                let other: TxKind = tx.kind == .income ? .expense : .income, day = Dates.number(r.date)
-                func far(_ t: Tx) -> Int { abs(Dates.number(t.date) - day) }
-                let pair = b.tx.values.filter { t -> Bool in
-                    if used.contains(t.id) || t.kind != other || t.v != tx.v || t.tax != 0 || t.isSplit { return false }
-                    if t.acc == a.id || b.accounts[t.acc]?.type != .cash || far(t) > 3 { return false }
-                    return moved.test(plain(t.desc))
-                }.min { (far($0), $0.id) < (far($1), $1.id) }
-                if let pair {
-                    used.insert(pair.id)
-                    warn = "transferência entre \(b.accounts[pair.acc]?.name ?? "") e \(a.name): junta com o que já estava lançado"
-                    // Com o id do que já existia, gravar troca aquele lançamento em vez de criar outro.
-                    tx = Tx(id: pair.id, kind: .transfer, acc: other == .expense ? pair.acc : a.id, to: other == .expense ? a.id : pair.acc, v: tx.v, date: pair.date, desc: tx.desc, ref: pair.ref ?? tx.ref, clr: tx.clr)
+            let sum = tx.kind == .adjust ? tx.v : (tx.kind == .refund ? tx.v : (v < 0 || tx.kind == .expense || tx.kind == .transfer ? -one : one))
+            drafts.append(Draft(index: i, r: r, a: a, own: own, v: v, name: name, cat: cat, tx: tx, skip: skip, warn: warn, blocked: blocked, choices: choices, missingTarget: missingTarget, sum: sum, day: Dates.number(tx.date)))
+        }
+
+        // Passo 2: pareia duplicados por conta priorizando a menor distância de data (exato primeiro), em O(N).
+        var matchedDrafts = Set<Int>()
+        var draftsByAcc: [String: [Int]] = [:]
+        for di in drafts.indices where !drafts[di].blocked && drafts[di].own != nil {
+            draftsByAcc[drafts[di].a.id, default: []].append(di)
+        }
+        for (aid, dIndices) in draftsByAcc {
+            guard var s = sides[aid], !s.known.isEmpty else { continue }
+            var candidates: [(dist: Int, draftIdx: Int, knownIdx: Int)] = []
+            for di in dIndices {
+                let d = drafts[di], many = d.tx.n > 1
+                let vRange = many ? (d.sum - 2)...(d.sum + 2) : d.sum...d.sum
+                for val in vRange {
+                    guard let kList = s.byValue[val] else { continue }
+                    for ki in kList {
+                        let k = s.known[ki], loose = many && k.n > 1
+                        if !loose && val != d.sum { continue }
+                        let dist = abs(k.day - d.day)
+                        if dist <= (loose ? 35 : 3) { candidates.append((dist, di, ki)) }
+                    }
                 }
             }
-            if tx.kind == .transfer && (card || tx.to == nil || tx.to == tx.acc) { blocked = true; skip = card ? "transferência precisa sair de uma conta" : "conta de destino não encontrada" }
-            if tx.kind == .income && card { blocked = true; skip = "renda não entra em cartão" }
-            if (tx.kind == .income || tx.kind == .transfer) && r.date > today { blocked = true; skip = "data futura" }
-            if own == nil { skip = "não achei a conta \"\(r.acc ?? "")\"" }
-            tx.note = r.note
-            if tx.kind == .income && r.pj {
-                tx.tax = b.settings.taxCat == nil ? 0 : min(tx.v, r.tax ?? b.companyTax(tx.v))
-                tx.taxCat = tx.tax > 0 ? b.settings.taxCat : nil
-                if tx.tax == 0 { warn = warn ?? "escolha o pote do imposto em Configurações para separar o da PJ" }
+            candidates.sort { ($0.dist, $0.draftIdx, $0.knownIdx) < ($1.dist, $1.draftIdx, $1.knownIdx) }
+            for c in candidates {
+                if matchedDrafts.contains(c.draftIdx) || s.consumed.contains(c.knownIdx) { continue }
+                matchedDrafts.insert(c.draftIdx)
+                s.consumed.insert(c.knownIdx)
             }
-            if tx.isPurchase, let split = r.split { tx.split = split.map { p in SplitPart(cat: p.cat.flatMap { b.pot(named: $0)?.id }, v: p.v) } }
-            else if tx.isPurchase { tx.cat = cat ?? guesser.guess(r.desc) }
-            out.append(ImportRow(id: i, tx: tx, skip: skip, warn: skip == nil ? warn : nil, on: skip == nil, blocked: blocked))
+            sides[aid] = s
+        }
+
+        // Passo 3: aplica resultado de duplicados, estorno de compra parcelada, transferência entre contas e categorias.
+        var out: [ImportRow] = [], used = Set<String>(), owed = Engine.receivables(b)
+        out.reserveCapacity(drafts.count)
+        for di in drafts.indices {
+            var d = drafts[di]
+            let a = d.a, card = a.isCard, s = side(a)
+            let refHit: Bool
+            if let ref = d.tx.ref, let prevVals = s.refs[ref] {
+                if prevVals.contains(d.sum) { refHit = true }
+                else {
+                    refHit = false
+                    d.tx.ref = nil
+                    d.warn = "o banco repetiu o identificador \"\(ref)\" em outro lançamento; confira antes de importar"
+                }
+            } else { refHit = false }
+
+            if matchedDrafts.contains(di) || refHit { d.skip = "já lançado"; d.choices = [] }
+            else if card && d.tx.kind == .expense && d.skip == nil && s.hasCharges && !hasRefinanceCredit && refinanced.test(d.name) {
+                d.skip = "se a dívida já está no app, use Parcelei a fatura no cartão"
+            }
+
+            // Estorno total de compra parcelada no mesmo cartão: anula as parcelas mês a mês mantendo o crédito inteiro na fatura.
+            if card && d.tx.kind == .refund && d.tx.n == 1 && d.skip == nil {
+                let rName = cleanName(d.r.desc)
+                let existingPurchases = b.txList.filter { $0.acc == a.id && $0.kind == .expense && $0.n > 1 }
+                let batchPurchases = drafts.filter { $0.a.id == a.id && $0.tx.kind == .expense && $0.tx.n > 1 && $0.skip == nil }.map(\.tx)
+                let matches = (existingPurchases + batchPurchases).filter { p in
+                    let pName = cleanName(p.desc)
+                    guard !pName.isEmpty && (inside(rName, pName) || inside(pName, rName)) else { return false }
+                    let lines = Engine.expand(p, b.accounts)
+                    let remainingTotal = lines.reduce(0) { $0 + $1.out }
+                    return p.v == d.tx.v || remainingTotal == d.tx.v
+                }
+                if matches.count == 1, let p = matches.first {
+                    let remaining = max(1, p.n - p.first + 1)
+                    d.tx.n = remaining
+                    d.tx.first = min(remaining, max(1, Dates.diff(Dates.month(p.date), Dates.month(d.tx.date)) + 1))
+                    d.warn = "estorno de compra parcelada: anula as \(remaining) parcelas mês a mês"
+                }
+            }
+
+            // Dinheiro que saiu de uma conta sua e entrou em outra: junta os dois lançamentos em uma transferência.
+            if !card && d.own != nil && d.r.kind == nil && d.skip == nil && (d.tx.kind == .income || d.tx.kind == .expense) && moved.test(d.name) {
+                let other: TxKind = d.tx.kind == .income ? .expense : .income, day = Dates.number(d.r.date)
+                let myParty = counterparty(d.r.desc)
+                func far(_ t: Tx) -> Int { abs(Dates.number(t.date) - day) }
+                let rawCandidates = (transferPool[PairKey(kind: other, v: d.tx.v)] ?? []).compactMap { t -> (tx: Tx, exact: Bool, dist: Int)? in
+                    if used.contains(t.id) || t.acc == a.id { return nil }
+                    let dist = far(t)
+                    if dist > 3 { return nil }
+                    guard let match = sameCounterparty(myParty, counterparty(t.desc)) else { return nil }
+                    return (t, match, dist)
+                }
+                let sorted = rawCandidates.sorted {
+                    if $0.exact != $1.exact { return $0.exact && !$1.exact }
+                    return ($0.dist, $0.tx.id) < ($1.dist, $1.tx.id)
+                }
+                let ambiguous = sorted.count >= 2 && sorted[0].exact == sorted[1].exact && sorted[0].dist == sorted[1].dist && !sorted[0].exact
+                if !ambiguous, let pair = sorted.first?.tx {
+                    used.insert(pair.id)
+                    d.warn = "transferência entre \(b.accounts[pair.acc]?.name ?? "") e \(a.name): junta com o que já estava lançado"
+                    // Com o id do que já existia, gravar troca aquele lançamento em vez de criar outro.
+                    d.tx = Tx(id: pair.id, kind: .transfer, acc: other == .expense ? pair.acc : a.id, to: other == .expense ? a.id : pair.acc, v: d.tx.v, date: pair.date, desc: d.tx.desc, ref: pair.ref ?? d.tx.ref, clr: d.tx.clr)
+                }
+            }
+
+            if d.tx.kind == .transfer && (card || d.tx.to == nil || d.tx.to == d.tx.acc) { d.blocked = true; d.skip = card ? "transferência precisa sair de uma conta" : "conta de destino não encontrada" }
+            if d.tx.kind == .income && card { d.blocked = true; d.skip = "renda não entra em cartão" }
+            if (d.tx.kind == .income || d.tx.kind == .transfer) && d.r.date > today { d.blocked = true; d.skip = "data futura" }
+            if d.own == nil { d.skip = "não achei a conta \"\(d.r.acc ?? "")\"" }
+            d.tx.note = d.r.note
+            if d.tx.kind == .income && !d.r.pj && d.skip == nil, let due = Engine.payback(owed, value: d.tx.v, date: d.tx.date, text: d.r.desc) {
+                d.tx.payback = due.id
+                d.warn = "devolução de \(due.tx.who.isEmpty ? "quem dividiu com você" : due.tx.who)"
+                var left = d.tx.v                                     // uma dívida não é paga duas vezes pelo mesmo arquivo
+                for i in owed.indices where owed[i].id == due.id || owed[i].tx.who == due.tx.who { let use = min(left, owed[i].left); owed[i].left -= use; left -= use }
+                owed.removeAll { $0.left == 0 }
+            }
+            if d.tx.kind == .income && d.r.pj {
+                d.tx.tax = b.settings.taxCat == nil ? 0 : min(d.tx.v, d.r.tax ?? b.companyTax(d.tx.v))
+                d.tx.taxCat = d.tx.tax > 0 ? b.settings.taxCat : nil
+                if d.tx.tax == 0 { d.warn = d.warn ?? "escolha o pote do imposto em Configurações para separar o da PJ" }
+            }
+            if d.tx.isPurchase, let split = d.r.split { d.tx.split = split.map { p in SplitPart(cat: p.cat.flatMap { b.pot(named: $0)?.id }, v: p.v) } }
+            else if d.tx.isPurchase { d.tx.cat = d.cat ?? guesser.guess(d.r.desc) }
+            out.append(ImportRow(id: d.index, tx: d.tx, skip: d.skip, warn: d.skip == nil ? d.warn : nil, on: d.skip == nil, blocked: d.blocked, choices: d.choices, missingTarget: d.missingTarget))
         }
         return out
     }
