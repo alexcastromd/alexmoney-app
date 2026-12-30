@@ -141,3 +141,80 @@ func payLoanSingleDeductionAndGuards() throws {
     #expect(m.rta + pots + m.overCard == m.cash)
     #expect(calc.envelope("2026-03", loan.cat).avail == 0)
 }
+
+@Test("empréstimo Paguei com pagamento parcial gera IDs únicos e preserva todos os lançamentos")
+func payLoanPartialPaymentsGenerateUniqueIds() throws {
+    var b = mk([start(200_000)])
+    try b.saveLoan(id: nil, name: "Empréstimo", parcel: 100_000, left: 2, rate: 0, day: 15, today: "2026-03-01")
+    let loan = try #require(b.loanList.first)
+    b.assign("2026-03", loan.cat, 100_000)
+    try b.schedule(Tx(acc: "cc", cat: loan.cat, v: 100_000, date: "2026-03-15", desc: "Empréstimo"), .month, ask: true, today: "2026-03-01")
+    let recId = try #require(b.recList.first?.id)
+
+    // Primeiro pagamento parcial (< 50% da parcela): mantém o ID base e ainda permite complementar no mês.
+    try b.payLoan(loan.id, acc: "cc", value: 40_000, date: "2026-03-10", today: "2026-03-20")
+    #expect(b.tx["loan-\(loan.id)-2026-03"]?.v == 40_000)
+    #expect(b.tx["loan-\(loan.id)-2026-03"]?.cat == loan.cat)
+    #expect(!Engine.loanPaidThisMonth(b, loan, month: "2026-03"))
+    #expect(Engine.accountBalance(b, "cc") == 160_000)
+    #expect(Engine.loanStatus(b, loan).left == 2)
+    #expect(b.recs[recId]?.next == "2026-04-15")
+
+    // Segundo pagamento no mesmo mês: usa sufixo -2 sem sobrescrever o primeiro lançamento.
+    try b.payLoan(loan.id, acc: "cc", value: 60_000, date: "2026-03-15", today: "2026-03-20")
+    #expect(b.tx["loan-\(loan.id)-2026-03"]?.v == 40_000)
+    #expect(b.tx["loan-\(loan.id)-2026-03-2"]?.v == 60_000)
+    #expect(b.tx["loan-\(loan.id)-2026-03-2"]?.cat == loan.cat)
+    #expect(Engine.accountBalance(b, "cc") == 100_000)
+    let status = Engine.loanStatus(b, loan)
+    #expect(status.left == 1)
+    #expect(status.balance == 100_000)
+    #expect(Engine.loanPaidThisMonth(b, loan, month: "2026-03"))
+    // O agendado continua em abril (não avança novamente).
+    #expect(b.recs[recId]?.next == "2026-04-15")
+
+    // Terceiro pagamento no mesmo mês é recusado agora que o total atingiu >= 50%.
+    #expect(throws: Invalid.self) { try b.payLoan(loan.id, acc: "cc", value: 10_000, date: "2026-03-18", today: "2026-03-20") }
+
+    // A conta continua fechando.
+    let calc = Engine.compute(b, until: "2026-03")
+    let m = try #require(calc.months["2026-03"])
+    let pots = m.cats.values.reduce(0) { $0 + $1.avail }
+    #expect(m.rta + pots + m.overCard == m.cash)
+    #expect(calc.envelope("2026-03", loan.cat).avail == 0)
+}
+
+@Test("empréstimo Paguei suporta três parciais no mês e estorno seguido de novo pagamento")
+func payLoanMultiplePartialPaymentsAndRefund() throws {
+    var b = mk([start(300_000)])
+    try b.saveLoan(id: nil, name: "Curso", parcel: 100_000, left: 3, rate: 0, day: 15, today: "2026-03-01")
+    let loan = try #require(b.loanList.first)
+
+    // Três pagamentos parciais (20%, 20%, 60%) recebem IDs distintos e somam corretamente.
+    try b.payLoan(loan.id, acc: "cc", value: 20_000, date: "2026-03-05", today: "2026-03-20")
+    #expect(!Engine.loanPaidThisMonth(b, loan, month: "2026-03"))
+    try b.payLoan(loan.id, acc: "cc", value: 20_000, date: "2026-03-10", today: "2026-03-20")
+    #expect(!Engine.loanPaidThisMonth(b, loan, month: "2026-03"))
+    try b.payLoan(loan.id, acc: "cc", value: 60_000, date: "2026-03-15", today: "2026-03-20")
+
+    #expect(b.tx["loan-\(loan.id)-2026-03"]?.v == 20_000)
+    #expect(b.tx["loan-\(loan.id)-2026-03-2"]?.v == 20_000)
+    #expect(b.tx["loan-\(loan.id)-2026-03-3"]?.v == 60_000)
+    #expect(Engine.accountBalance(b, "cc") == 200_000)
+    #expect(Engine.loanPaidThisMonth(b, loan, month: "2026-03"))
+    #expect(Engine.loanStatus(b, loan).left == 2)
+    #expect(throws: Invalid.self) { try b.payLoan(loan.id, acc: "cc", value: 10_000, date: "2026-03-18", today: "2026-03-20") }
+
+    // Estorno seguido de novo pagamento no mesmo mês não sobrescreve o lançamento original.
+    try b.payLoan(loan.id, acc: "cc", value: 100_000, date: "2026-04-10", today: "2026-04-20")
+    #expect(Engine.loanPaidThisMonth(b, loan, month: "2026-04"))
+    b.put(Tx(id: "estorno-abr", kind: .refund, acc: "cc", cat: loan.cat, v: 100_000, date: "2026-04-12", desc: "Estorno Curso"))
+    #expect(!Engine.loanPaidThisMonth(b, loan, month: "2026-04"))
+
+    try b.payLoan(loan.id, acc: "cc", value: 100_000, date: "2026-04-15", today: "2026-04-20")
+    #expect(b.tx["loan-\(loan.id)-2026-04"]?.v == 100_000)
+    #expect(b.tx["loan-\(loan.id)-2026-04-2"]?.v == 100_000)
+    #expect(Engine.loanPaidThisMonth(b, loan, month: "2026-04"))
+    #expect(Engine.accountBalance(b, "cc") == 100_000)
+    #expect(Engine.loanStatus(b, loan).left == 1)
+}

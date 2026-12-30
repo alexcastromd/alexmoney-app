@@ -138,12 +138,15 @@ public enum Importer {
 
     public static func decode(_ data: Data) -> String { String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252) ?? "" }
 
-    private static let isoDate = Rx("^(\\d{4})-?(\\d{2})-?(\\d{2})"), brDate = Rx("^(\\d{1,2})/(\\d{1,2})/(\\d{4}|\\d{2})\\b")
+    private static let isoDate = Rx("^([0-9]{4})-?([0-9]{2})-?([0-9]{2})"), brDate = Rx("^([0-9]{1,2})/([0-9]{1,2})/([0-9]{4}|[0-9]{2})\\b")
     static func toDate(_ text: String?) -> String? {
         let s = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var out: String?
-        if let g = isoDate.first(s)?.groups { out = "\(g[1]!)-\(g[2]!)-\(g[3]!)" }
-        else if let g = brDate.first(s)?.groups { out = "\(g[3]!.count == 2 ? "20" + g[3]! : g[3]!)-\(pad(Int(g[2]!)!))-\(pad(Int(g[1]!)!))" }
+        if let g = isoDate.first(s)?.groups, g.count > 3, let y = g[1], let m = g[2], let d = g[3] {
+            out = "\(y)-\(m)-\(d)"
+        } else if let g = brDate.first(s)?.groups, g.count > 3, let ds = g[1], let ms = g[2], let y = g[3], let d = Int(ds), let m = Int(ms) {
+            out = "\(y.count == 2 ? "20" + y : y)-\(pad(m))-\(pad(d))"
+        }
         return out.flatMap { Dates.isDate($0) ? $0 : nil }
     }
 

@@ -386,7 +386,7 @@ private struct InvoiceCard: View {
             HStack(spacing: 8) { if bill.late { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }; Text(bill.note).minimumScaleFactor(0.75).frame(maxWidth: .infinity, alignment: .leading); Text(bill.due).fixedSize().accessibilityLabel(bill.spoken) }.font(.footnote.weight(.medium))
         }
         .lineLimit(1).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 12)
-        .background { Water(level: bill.level, color: colors.0, wave: 3, length: 32, moving: false).background(colors.1) }
+        .background { Water(level: bill.level, color: colors.0, wave: 3, length: 32).background(colors.1) }
         .clipShape(.rect(cornerRadius: 18)).contentShape(.rect(cornerRadius: 18))
         .accessibilityElement(children: .combine)
     }
