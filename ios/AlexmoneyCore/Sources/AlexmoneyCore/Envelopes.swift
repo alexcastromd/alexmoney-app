@@ -69,16 +69,30 @@ extension Engine {
 
     /// Sugestão para o primeiro mês: a meta mensal do pote, a parcela do empréstimo ou a média dos últimos três meses.
     public static func envelopeSuggestion(_ b: Budget, _ month: String) -> [String: Int] {
+        var byMonth: [String: [String: Int]] = [
+            Dates.add(month, -1): [:],
+            Dates.add(month, -2): [:],
+            Dates.add(month, -3): [:],
+        ]
+        for t in b.tx.values where t.isPurchase {
+            for l in expand(t, b.accounts) where byMonth[l.month] != nil && countsInEnvelopes(b, l.cat) && !(l.n > 1 && Importer.isRefinanced(t.desc)) {
+                byMonth[l.month]?[l.cat, default: 0] += l.own
+            }
+        }
         var past: [String: Int] = [:], months = 0
-        for i in 1...3 {
-            let spent = envelopeSpent(b, Dates.add(month, -i))
+        for raw in byMonth.values {
+            let spent = raw.filter { $0.value != 0 }
             if spent.isEmpty { continue }
             months += 1
             for (k, v) in spent { past[k, default: 0] += v }
         }
+        var loansByCat: [String: Int] = [:]
+        for l in b.loanList where loanStatus(b, l).left > 0 {
+            loansByCat[l.cat, default: 0] += l.parcel
+        }
         var out: [String: Int] = [:]
         for p in b.catList where !p.hidden && countsInEnvelopes(b, p.id) {
-            let loan = b.loanList.filter { $0.cat == p.id && loanStatus(b, $0).left > 0 }.reduce(0) { $0 + $1.parcel }
+            let loan = loansByCat[p.id] ?? 0
             let goal = p.target.flatMap { $0.t == .by ? nil : $0.v } ?? 0
             let v = max(loan, goal > 0 ? goal : max(0, past[p.id] ?? 0) / max(1, months))
             if v > 0 { out[p.id] = v }

@@ -28,6 +28,7 @@ final class AppModel: SyncHost {
     private(set) var accountGaps: [AccountGap] = []
     private(set) var advances: [Advance] = []
     @ObservationIgnored private var planned: (budget: Budget, today: String)?
+    @ObservationIgnored private var envelopeCache: [String: EnvelopeSummary] = [:]
     private(set) var history: [HistoryEvent] = []
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
@@ -54,7 +55,12 @@ final class AppModel: SyncHost {
     /// "pote" ou "envelope", conforme o modo.
     var potWord: String { envelopesMode ? "envelope" : "pote" }
     var noPotName: String { "Sem \(potWord)" }
-    func envelopeSummary(_ m: String) -> EnvelopeSummary { Engine.envelopes(budget, m, today: today) }
+    func envelopeSummary(_ m: String) -> EnvelopeSummary {
+        if let cached = envelopeCache[m] { return cached }
+        let summary = Engine.envelopes(budget, m, today: today)
+        envelopeCache[m] = summary
+        return summary
+    }
     /// Quanto resta no pote (ou no envelope) para escolher ao registrar.
     func available(_ m: String, _ id: String) -> Int { envelopesMode ? envelopeSummary(m).remaining(id) : calc.envelope(m, id).avail }
     var planFilter = MonthView.Filter.all
@@ -212,6 +218,7 @@ final class AppModel: SyncHost {
         coming = Engine.upcoming(budget, month, today: today)
         // Refazer o plano custa mais que o resto: trocar de mês na tela não muda nada nele.
         if planned?.budget != budget || planned?.today != today {
+            envelopeCache = [:]
             accountGaps = Engine.accountGaps(budget, today: today)
             advances = Engine.advances(budget)
             incomeAhead = Engine.incomeAhead(budget, today: today)
@@ -358,7 +365,11 @@ final class AppModel: SyncHost {
         refreshDay()
         if unreadable { load() }
         guard let p = budget.cats[id] else { return "Não achei esse pote." }
-        if envelopesMode && envelopeSummary(now).values[id] == nil { return "\(p.name) não tem envelope neste mês." }
+        if envelopesMode {
+            let summary = envelopeSummary(now)
+            if summary.values[id] == nil { return "\(p.name) não tem envelope neste mês." }
+            return "\(p.name): \(reais(summary.remaining(id)))."
+        }
         return "\(p.name): \(reais(available(now, id)))."
     }
 
