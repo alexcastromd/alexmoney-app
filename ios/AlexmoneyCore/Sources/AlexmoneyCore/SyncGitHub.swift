@@ -200,6 +200,8 @@ public struct SyncGitHub: Sendable {
         r.setValue("Alexmoney", forHTTPHeaderField: "User-Agent")
         let data: Data, response: URLResponse
         do { (data, response) = try await session.data(for: r) }
+        catch is CancellationError { throw CancellationError() }
+        catch let error as URLError where error.code == .cancelled && Task.isCancelled { throw CancellationError() }
         catch { throw SyncError("Sem conexão com o GitHub.") }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 { throw SyncError("O GitHub recusou a chave. Ela pode ter vencido.") }
