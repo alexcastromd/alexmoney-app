@@ -77,6 +77,18 @@ extension Budget {
         recs[id]?.postponed = nil
     }
 
+    /// Resolve um ID único para lançamento de parcela de empréstimo no mês sem sobrescrever lançamentos existentes.
+    func nextLoanTxId(loanId: String, month: String) -> String {
+        let baseId = "loan-\(loanId)-\(month)"
+        var txId = baseId
+        var seq = 2
+        while tx[txId] != nil {
+            txId = "\(baseId)-\(seq)"
+            seq += 1
+        }
+        return txId
+    }
+
     /// Lança o pagamento da parcela do empréstimo no pote certo, sem descontar `loan.left` (o motor já conta pelo gasto).
     public mutating func payLoan(_ id: String, acc: String, value: Int? = nil, date: String, today: String) throws {
         guard let loan = loans[id] else { throw Invalid("Empréstimo não encontrado.") }
@@ -89,13 +101,7 @@ extension Budget {
         if !loan.since.isEmpty && date < loan.since { throw Invalid("A data não pode ser anterior ao início do empréstimo.") }
         let m = Dates.month(date)
         guard !Engine.loanPaidThisMonth(self, loan, month: m) else { throw Invalid("A parcela deste mês já foi paga.") }
-        let baseId = "loan-\(loan.id)-\(m)"
-        var txId = baseId
-        var seq = 2
-        while tx[txId] != nil {
-            txId = "\(baseId)-\(seq)"
-            seq += 1
-        }
+        let txId = nextLoanTxId(loanId: loan.id, month: m)
         let t = Tx(id: txId, kind: .expense, acc: acc, cat: loan.cat, v: amount, date: date, desc: loan.name)
         try validate(t, today: today)
         put(t)

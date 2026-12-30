@@ -156,3 +156,61 @@ func limitAndParcels() {
     #expect(Engine.parcelTotal(b, "2026-02") == 20_000)
     #expect(Engine.parcelTotal(b, "2026-04") == 0)
 }
+
+@Test("débito automático: não sobrescreve pagamento parcial manual e usa ID sequencial")
+func loanDebitDoesNotOverwritePartialPayment() throws {
+    var b = Budget()
+    b.accounts["contaA"] = Account(id: "contaA", name: "Conta A", type: .cash)
+    b.accounts["contaB"] = Account(id: "contaB", name: "Conta B", type: .cash)
+    b.put(start(0, "contaA", "2026-05-01"))
+    b.put(start(0, "contaB", "2026-05-01"))
+    let id = try b.saveLoan(id: "L1", name: "Empréstimo A", parcel: 100_000, left: 6, rate: 0, day: 15, today: "2026-05-01")
+    try b.setLoanDebit(id, acc: "contaA", today: "2026-05-01")
+
+    // Pagamento parcial manual de R$ 400,00 (< 50% da parcela) pela Conta B.
+    try b.payLoan("L1", acc: "contaB", value: 40_000, date: "2026-05-05", today: "2026-05-05")
+    #expect(b.tx["loan-L1-2026-05"]?.acc == "contaB")
+    #expect(b.tx["loan-L1-2026-05"]?.v == 40_000)
+
+    // No vencimento, o débito automático na Conta A não deve sobrescrever o pagamento parcial.
+    Engine.postDue(&b, today: "2026-05-15")
+    #expect(b.tx["loan-L1-2026-05"]?.acc == "contaB")
+    #expect(b.tx["loan-L1-2026-05"]?.v == 40_000)
+    #expect(b.tx["loan-L1-2026-05-2"]?.acc == "contaA")
+    #expect(b.tx["loan-L1-2026-05-2"]?.v == 100_000)
+    #expect(Engine.accountBalance(b, "contaB") == -40_000)
+    #expect(Engine.accountBalance(b, "contaA") == -100_000)
+
+    // Repetir postDue após o vencimento permanece idempotente.
+    Engine.postDue(&b, today: "2026-05-20")
+    #expect(b.tx["loan-L1-2026-05-3"] == nil)
+    #expect(Engine.accountBalance(b, "contaB") == -40_000)
+    #expect(Engine.accountBalance(b, "contaA") == -100_000)
+}
+
+@Test("débito automático: após múltiplos pagamentos parciais pequenos usa próximo ID sequencial sem colisão")
+func loanDebitAfterMultiplePartialPaymentsUsesNextSequentialId() throws {
+    var b = Budget()
+    b.accounts["contaA"] = Account(id: "contaA", name: "Conta A", type: .cash)
+    b.accounts["contaB"] = Account(id: "contaB", name: "Conta B", type: .cash)
+    b.put(start(0, "contaA", "2026-05-01"))
+    b.put(start(0, "contaB", "2026-05-01"))
+    let id = try b.saveLoan(id: "L2", name: "Empréstimo B", parcel: 100_000, left: 6, rate: 0, day: 15, today: "2026-05-01")
+    try b.setLoanDebit(id, acc: "contaA", today: "2026-05-01")
+
+    try b.payLoan("L2", acc: "contaB", value: 20_000, date: "2026-05-03", today: "2026-05-03")
+    try b.payLoan("L2", acc: "contaB", value: 20_000, date: "2026-05-08", today: "2026-05-08")
+
+    Engine.postDue(&b, today: "2026-05-15")
+    #expect(b.tx["loan-L2-2026-05"]?.acc == "contaB")
+    #expect(b.tx["loan-L2-2026-05"]?.v == 20_000)
+    #expect(b.tx["loan-L2-2026-05-2"]?.acc == "contaB")
+    #expect(b.tx["loan-L2-2026-05-2"]?.v == 20_000)
+    #expect(b.tx["loan-L2-2026-05-3"]?.acc == "contaA")
+    #expect(b.tx["loan-L2-2026-05-3"]?.v == 100_000)
+    #expect(Engine.accountBalance(b, "contaB") == -40_000)
+    #expect(Engine.accountBalance(b, "contaA") == -100_000)
+
+    Engine.postDue(&b, today: "2026-05-20")
+    #expect(b.tx["loan-L2-2026-05-4"] == nil)
+}
