@@ -92,9 +92,6 @@ struct MonthView: View {
         if model.planFilter != .all {
             Button("Mostrando: \(model.planFilter.rawValue). Ver todos") { model.planFilter = .all }.font(.footnote).frame(minHeight: 44).padding(.horizontal, inner)
         }
-        let groups = potGroups
-        ForEach(groups) { group($0) }
-        if groups.isEmpty { Text("Nenhum pote neste filtro.").foregroundStyle(Color.soft).padding(.horizontal, side).padding(.top, 20) }
         let bills = model.activeCards.compactMap { c in bill(c).map { (card: c, bill: $0) } }
         if !bills.isEmpty {
             SmallTitle(title: "Faturas")
@@ -105,6 +102,27 @@ struct MonthView: View {
             }
             .padding(.horizontal, side)
         }
+        let groups = potGroups, owed = onCard
+        ForEach(groups) { group($0) }
+        if !owed.isEmpty { cardOnly(owed) }
+        if groups.isEmpty && owed.isEmpty { Text("Nenhum pote neste filtro.").foregroundStyle(Color.soft).padding(.horizontal, side).padding(.top, 20) }
+    }
+
+    /// Gastou no cartão sem dinheiro no pote: não falta na conta, e o valor já está na fatura.
+    private func isOnCard(_ p: Pot) -> Bool {
+        let env = model.envelope(p.id)
+        return env.overCard > 0 && env.overCash == 0
+    }
+    private var onCard: [Pot] { model.planFilter == .has ? [] : model.snapshot.pots.filter(isOnCard) }
+    @ViewBuilder private func cardOnly(_ pots: [Pot]) -> some View {
+        SmallTitle(title: "Sem dinheiro no pote", total: "Vai para a fatura")
+        LazyCard {
+            ForEach(pots) { p in
+                PlanRow(pot: p) { sheet = .pot(p.id) }
+                    .contextMenu { actions(p, PotGroup(name: p.group, pots: [])) }
+            }
+        }
+        Text("“De” é a meta do pote, não dinheiro separado.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
     }
 
     // ---------- faturas ----------
@@ -133,6 +151,7 @@ struct MonthView: View {
         let all = model.snapshot.pots.filter { p in
             let env = model.envelope(p.id)
             if p.hidden && env.avail == 0 && env.spent == 0 { return false }
+            if isOnCard(p) { return false }          // tem seção própria
             switch model.planFilter {
             case .all: return true
             case .need: return env.avail < 0 || model.need(p).need > 0
@@ -401,7 +420,7 @@ private struct PlanRow: View {
                                     .foregroundStyle(Color.miss)
                             }
                             if env.overCard > 0 {
-                                Text("\(reais(env.overCard)) no cartão, já está na fatura")
+                                Text(cardNote(env))
                                     .font(.footnote)
                                     .foregroundStyle(Color.soft)
                             }
@@ -410,7 +429,12 @@ private struct PlanRow: View {
                         }
                     }
                     .lineLimit(size.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
-                    if focus == nil { Available(value: env.avail, alert: env.overCash > 0) }
+                    if focus == nil {
+                        if env.overCard > 0 && env.overCash == 0 {
+                            Text(num(env.overCard)).fontWeight(.semibold).monospacedDigit().foregroundStyle(Color.soft).lineLimit(1).fixedSize()
+                                .accessibilityLabel("Vai para a fatura: \(reais(env.overCard))")
+                        } else { Available(value: env.avail, alert: env.overCash > 0) }
+                    }
                 }
                 .contentShape(.rect)
             }
@@ -427,9 +451,15 @@ private struct PlanRow: View {
         .padding(.horizontal, 14).padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
     }
 
+    private func cardNote(_ env: Envelope) -> String {
+        if env.overCash > 0 { return "\(reais(env.overCard)) no cartão, já está na fatura" }
+        return "Gastou \(num(env.spent))" + (Engine.limit(pot).map { " de \(num($0))" } ?? "") + ", no cartão"
+    }
     private func note(_ env: Envelope) -> String {
-        let had = env.carry + env.assigned + env.inflow, use = "Gastou \(num(env.spent)) de \(num(had))"
+        let had = env.carry + env.assigned + env.inflow, limit = Engine.limit(pot)
+        let use = "Gastou \(num(env.spent)) de \(num(limit ?? had))"
         let n = model.need(pot)
+        if limit != nil && env.spent > 0 && env.avail > 0 { return use + (n.need > 0 ? ", falta \(num(n.need))" : "") }
         if n.used > 0 { return (n.need > 0 ? "Falta \(num(n.need))" : "Meta cumprida") + ", já usou \(num(n.used))" }
         if n.need > 0 { return "Falta \(num(n.need))" + (n.due.map { ", para \(monthShort($0))" } ?? "") }
         if env.spent > 0 { return env.avail > 0 ? use : "Pago" }

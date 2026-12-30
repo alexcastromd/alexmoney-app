@@ -84,7 +84,7 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 ### Outros recursos
 
 - **Virada do mês:** até o dia 10, o app mostra como o mês anterior terminou: sobra que continua nos potes, estouro que saiu do livre e estouro que ficou no cartão.
-- **Metas e renda:** soma o que as metas pedem no mês e compara com a renda comum, que é o maior valor entre a média dos últimos 3 meses com renda e as rendas agendadas (semanal × 52 ÷ 12, anual ÷ 12). Meta adiada ou com data vencida não conta.
+- **Metas e renda:** soma o que as metas pedem no mês (no iPhone, também as parcelas do cartão que nenhuma meta conta) e compara com a renda comum, que é o maior valor entre a média dos últimos 3 meses com renda e as rendas agendadas (semanal × 52 ÷ 12, anual ÷ 12). Meta adiada ou com data vencida não conta.
 - **Gasto de um mês comum:** média dos últimos 3 meses com gasto; sem histórico, a soma das metas mensais.
 - **Compra dividida:** cada parte vai para o seu pote e tem as suas parcelas. As partes precisam somar o total.
 - **Agendados:** entram quando a data chega e o app é aberto. Podem se repetir ou entrar uma vez só. O identificador é fixo por data, então dois aparelhos não duplicam. Dia 31 vira o último dia nos meses curtos. Um gasto que ainda vai cair no mês conta no que falta para o pote.
@@ -121,14 +121,33 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 - **A receber:** o que falta de cada gasto. Sobra de uma devolução, e estornos, abatem os outros gastos da mesma pessoa.
 - Um Pix recebido no valor exato devido (ou do total da pessoa), com "Pix"/"transferência" ou o nome dela no texto, já entra marcado como devolução no extrato e nos Atalhos.
 
+- **Dinheiro de outra pessoa** (renda com `who`, opção "Pessoa"): paga o que ela deve, do mais antigo para o mais novo, e o resto fica guardado para as próximas contas dela. Não é renda, não entra no livre e aparece no Início em "Dinheiro de outras pessoas".
+
+## Débito automático e dia útil (só no iPhone)
+
+- **Débito automático do empréstimo** (`acc`, `next`): a parcela entra sozinha no vencimento ou no dia útil seguinte, uma vez por mês, a partir da próxima. O que a pessoa pagou antes não repete, e o que ela apagou não volta. Um gasto agendado no mesmo pote vale no lugar.
+- **Todo mês em dia útil** (`nth`): o agendado mensal pode cair do 1º ao 10º dia útil. Escolher uma data desfaz.
+- **Vai faltar na conta:** o Início avisa quando uma conta não terá saldo para o que sai dela em 7 dias, mesmo com o pote cheio, e oferece transferir.
+
 ## Início e Plano (só no iPhone)
 
 - **Faltam** (no Plano, só ao distribuir): soma do que os potes pedem no mês (metas, agendados e o que está no vermelho) mais, no mês atual, o que falta separar para as faturas. Meses passados não mostram.
-- **Potes negativos (separação conta vs. cartão):** tanto no Plano quanto no aviso do Início, o gasto no cartão acima do pote aparece em cor neutra (**"R$ X no cartão, já está na fatura"**) e o gasto que saiu da conta aparece em alerta (**"Faltam R$ X"**). No caso misto, os dois avisos aparecem juntos.
+- **Potes negativos (separação conta vs. cartão):** no Plano, o pote que só passou no cartão fica em **"Sem dinheiro no pote"**, no fim, com o valor que vai para a fatura e sem sinal de menos (**"Gastou X de Y, no cartão"**, em que Y é a meta mensal). O gasto que saiu da conta aparece em alerta (**"Faltam R$ X"**), no grupo do pote. No caso misto, os dois avisos aparecem juntos.
 - **Para distribuir maior que o saldo das contas:** explica **"Parte desse dinheiro já foi gasta. Cubra os potes negativos primeiro"** e oferece um botão para cobrir apenas os gastos que saíram da conta (`overCash`), sem cobrir `overCard`.
 - **Nas contas hoje** (no Início): saldo das contas, sem os cartões.
 - **Para distribuir negativo:** se algum pote tem dinheiro, o Plano oferece corrigir; se nenhum tem, são as contas que estão no vermelho e o app só explica.
-- **A seguir** (no Início): os vencimentos dos próximos 7 dias, a próxima fatura de cada cartão e o dinheiro agendado para entrar em até 31 dias.
+- **A seguir** (no Início): tudo o que vence e o que está agendado para entrar em 31 dias, em ordem de data, com o dinheiro que paga cada conta (`Engine.outlook`).
+  - Cada conta usa primeiro o dinheiro do próprio pote (na fatura, o separado para o cartão), depois o livre e, por fim, o que vai entrar. O mesmo dinheiro nunca paga duas contas, e o que está em outros potes não é usado.
+  - No mesmo dia, o dinheiro entra antes de a conta sair. O que ficou sem dinheiro é completado pela próxima entrada, antes das contas seguintes; se isso só acontece depois do vencimento, a linha diz **"completa em"**.
+  - Renda à espera de confirmação ("Já recebeu?") não conta. É só previsão: nada é distribuído antes de entrar.
+  - Parcela de empréstimo vencida no mês e não paga continua na lista. Compra agendada no cartão só conta depois de lançada.
+  - Com um plano salvo, a previsão segue o plano: o que foi destinado aos potes não paga contas.
+- **Planejar o próximo dinheiro** (no Início, com renda agendada nos próximos 31 dias): abre o "Distribuir" antes de o dinheiro cair e guarda o destino (`settings.plan`; vai na cópia, e a web não usa).
+  - Vale para o mês em que o primeiro dinheiro cai e soma tudo o que está agendado para entrar nele. A sugestão usa o orçamento como estará nesse dia, com as contas até lá lançadas; assim, o gasto no cartão do mês que terminou vai para a fatura e não volta para o pote.
+  - Salvar não muda saldo, livre nem potes. Quando o dinheiro entra, o Início pede para distribuir, e só o toque distribui.
+  - Se vier menos, o corte segue a ordem do Distribuir, do fim para o começo. Se vier mais, a diferença fica livre. O que não coube espera outra renda do mesmo mês; sem ela, o plano acaba. Plano de mês que passou não vale.
+  - Renda de outra pessoa (`who`) não entra.
+- **Com qual dinheiro e De onde vem** (na fatura atual): quanto já tem dinheiro, quanto depende do que vai entrar e quanto falta; e quanto é fatura anterior em aberto, parcela de antes, compra nova, crédito e pagamento. As partes somam o valor a pagar (`Engine.makeup`).
 - **Empréstimos — botão "Paguei":** em Contas, na edição do empréstimo e em "A seguir", registra o pagamento da parcela como gasto no pote do empréstimo (somente a partir de conta bancária) e desconta exatamente 1 parcela sem contar duas vezes (o motor já calcula pelo gasto no pote). Bloqueia pagamento repetido no mesmo mês e avança eventual agendado recorrente daquele pote no mês.
 - **Agendados** (em Movimentos): aparecem no mês em que caem, do atual em diante. Os que perguntam antes (`ask`) ficam visíveis no mês atual com **Sim**, **Ainda não** (quando ainda não foram adiados no dia) e **Mudar data**, inclusive após o vencimento.
 - **Faturas no Plano:** só quando ainda falta separar dinheiro ou há atraso.

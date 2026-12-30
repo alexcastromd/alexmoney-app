@@ -498,6 +498,8 @@ private struct LoanFields: View {
     @State private var day: Int?
     @State private var rate: Double?
     @State private var paying = false
+    @State private var auto: Bool
+    @State private var acc: String
     private let start: Int?
 
     init(old: Loan?, left: Int?) {
@@ -508,13 +510,16 @@ private struct LoanFields: View {
         self.left = left
         self.day = old?.day
         self.rate = old?.rate
+        self.auto = old?.acc != nil
+        self.acc = old?.acc ?? ""
     }
 
     var body: some View {
         let paidThisMonth = old.map { model.snapshot.isLoanPaidThisMonth($0.id) } ?? false
-        FormSheet(title: old?.name ?? "Novo empréstimo", dirty: name != (old?.name ?? "") || parcel != (old?.parcel ?? 0) || left != start || day != old?.day || rate != old?.rate) {
+        FormSheet(title: old?.name ?? "Novo empréstimo", dirty: dirty) {
             try model.change("Empréstimo salvo") {
-                try $0.saveLoan(id: old?.id, name: name.trimmingCharacters(in: .whitespaces), parcel: parcel, left: left ?? 0, rate: rate ?? 0, day: min(31, max(1, day ?? 1)), today: model.today)
+                let key = try $0.saveLoan(id: old?.id, name: name.trimmingCharacters(in: .whitespaces), parcel: parcel, left: left ?? 0, rate: rate ?? 0, day: min(31, max(1, day ?? 1)), today: model.today)
+                try $0.setLoanDebit(key, acc: auto ? acc : nil, today: model.today)
             }
         } content: {
             let n = min(1200, max(0, left ?? 0)), total = max(old?.left ?? n, n, 1)
@@ -542,11 +547,30 @@ private struct LoanFields: View {
             } footer: {
                 Text((old != nil ? "O app conta as parcelas pelo total gasto neste pote em cada mês. " : "Vou criar um pote com a parcela como meta mensal. ") + "O saldo é estimado pela tabela Price; o valor do contrato pode variar.")
             }
+            if !model.cashAccounts.isEmpty {
+                Section {
+                    Toggle("Débito automático", isOn: Binding { auto } set: { on in
+                        withAnimation { auto = on }
+                        if on && !model.cashAccounts.contains(where: { $0.id == acc }) { acc = model.cashAccounts.first?.id ?? "" }
+                    })
+                    if auto { AccountPicker(title: "Sai de", symbol: "building.columns", accounts: model.cashAccounts, selection: $acc) }
+                } footer: { Text(autoNote) }
+            }
             if let old { Button("Remover", role: .destructive) { model.change("Removido; o pote continua") { $0.removeLoan(old.id) }; dismiss() } }
         }
         .sheet(isPresented: $paying) {
             if let old { PayLoanSheet(id: old.id) }
         }
+    }
+    private var dirty: Bool {
+        let debit: String? = auto ? acc : nil
+        if name != (old?.name ?? "") || parcel != (old?.parcel ?? 0) || debit != old?.acc { return true }
+        return left != start || day != old?.day || rate != old?.rate
+    }
+    private var autoNote: String {
+        if !auto { return "Ligue se o banco debita a parcela sozinho." }
+        if let old, Engine.hasSchedule(model.budget, old.cat) { return "Já há um gasto agendado neste pote, e ele vale no lugar do débito automático. Apague o agendado para usar este." }
+        return "O app lança a parcela no vencimento ou no dia útil seguinte, a partir da próxima. Se o banco não debitar, apague o lançamento."
     }
 }
 

@@ -239,6 +239,7 @@ struct Row<Icon: View>: View {
     var detail = ""
     var value = ""
     var valueColor = Color.primary
+    var detailColor = Color.soft
     var detailSpoken: String?
     var valueSpoken: String?
     @ViewBuilder var icon: Icon
@@ -251,7 +252,7 @@ struct Row<Icon: View>: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).fontWeight(.medium)
                     if !detail.isEmpty {
-                        Text(detail).font(.subheadline).foregroundStyle(Color.soft)
+                        Text(detail).font(.subheadline).foregroundStyle(detailColor)
                             .accessibilityLabel(detailSpoken ?? detail)
                     }
                 }

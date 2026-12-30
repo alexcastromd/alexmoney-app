@@ -90,6 +90,18 @@ public enum Dates {
         return d
     }
 
+    /// O enésimo dia em que os bancos abrem no mês. Sábado não conta.
+    public static func businessDay(_ n: Int, of m: String) -> String {
+        var d = businessDay(m + "-01")
+        for _ in 1..<max(1, min(n, 15)) { d = businessDay(add(days: 1, to: d)) }
+        return d
+    }
+    /// A próxima data que é o enésimo dia útil de um mês, sempre depois de `today`.
+    public static func nextBusinessDay(_ n: Int, after today: String) -> String {
+        let d = businessDay(n, of: month(today))
+        return d > today ? d : businessDay(n, of: add(month(today), 1))
+    }
+
     public static func isDate(_ s: String) -> Bool {
         let u = Array(s.utf8)
         guard u.count == 10, u[4] == 45, u[7] == 45, u.enumerated().allSatisfy({ $0 == 4 || $0 == 7 || (48...57).contains($1) }) else { return false }

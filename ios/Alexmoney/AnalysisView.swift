@@ -367,15 +367,16 @@ struct AnalysisView: View {
     // ---------- blocos herdados da Análise ----------
 
     @ViewBuilder private var goals: some View {
-        let ask = model.goalTotal, usual = model.usualIncome
+        let goals = model.goalTotal, parcels = model.parcelTotal, ask = goals + parcels, usual = model.usualIncome
         if ask > 0 {
             header("Metas e renda")
             Card {
-                LabeledContent("Suas metas pedem por mês", value: num(ask)).cardRow()
+                LabeledContent("Suas metas pedem por mês", value: num(goals)).cardRow()
+                if parcels > 0 { LabeledContent("Parcelas do cartão fora das metas", value: num(parcels)).cardRow() }
                 LabeledContent("Costuma entrar por mês", value: usual > 0 ? num(usual) : "Sem dados").cardRow()
             }
-            if ask > usual && usual > 0 { note("Faltam \(reais(ask - usual)) por mês para cumprir todas. Diminua ou adie alguma.", alert: true) }
-            else if usual > 0 { note("Cabem na sua renda e sobram \(reais(usual - ask)).") }
+            if ask > usual && usual > 0 { note("Faltam \(reais(ask - usual)) para tudo o que este mês pede. Diminua ou adie alguma meta.", alert: true) }
+            else if usual > 0 { note("Cabe na sua renda e sobram \(reais(usual - ask)).") }
         }
     }
 

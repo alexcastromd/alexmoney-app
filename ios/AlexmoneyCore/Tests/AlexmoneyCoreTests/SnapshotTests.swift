@@ -100,6 +100,25 @@ func snapshotRemindersParity() throws {
     #expect(snap.receivables == Engine.receivables(b))
     #expect(snap.pendingConfirmations == Engine.pendingConfirmations(b, today: today, includePostponed: false))
     #expect(snap.pendingConfirmationsAll == Engine.pendingConfirmations(b, today: today, includePostponed: true))
+    let expectedUpcoming = Engine.scheduled(b, in: Dates.month(today)).filter { !($0.rec.ask && $0.date <= today) }
+    #expect(snap.upcomingThisMonth == expectedUpcoming)
+}
+
+@Test("DerivedSnapshot bate com Engine.receivables (adiantamento de terceiros) e Engine.scheduled (dia útil)")
+func snapshotReceivablesAndBusinessDayParity() throws {
+    let today = "2026-04-02"
+    var b = Budget()
+    b.accounts["cc"] = Account(id: "cc", name: "Nubank conta", type: .cash, ord: 0)
+    b.cats["mer"] = Pot(id: "mer", name: "Mercado", group: "Casa", ord: 0)
+    b.put(Tx(id: "e1", kind: .expense, acc: "cc", cat: "mer", v: 20_000, date: "2026-04-01", desc: "Compras", share: 10_000, who: "Mãe"))
+    b.put(Tx(id: "i1", kind: .income, acc: "cc", v: 6_000, date: "2026-04-02", desc: "Pix", who: "mae "))
+    try b.schedule(Tx(id: "sal", kind: .income, acc: "cc", v: 500_000, date: "2026-04-07", desc: "Salário"), .month, id: "r_nth", nth: 5, today: today)
+
+    let snap = makeSnapshot(b, today: today)
+    #expect(snap.receivables == Engine.receivables(b))
+    #expect(snap.receivables.first?.left == 4_000)
+    let expectedUpcoming = Engine.scheduled(b, in: Dates.month(today)).filter { !($0.rec.ask && $0.date <= today) }
+    #expect(snap.upcomingThisMonth == expectedUpcoming)
 }
 
 @Test("DerivedSnapshot pré-computa accountTags, visiblePotGroups e searchIndex")

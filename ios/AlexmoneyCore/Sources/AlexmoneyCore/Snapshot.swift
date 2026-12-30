@@ -380,9 +380,12 @@ public struct DerivedSnapshot: Sendable {
         for t in txs where t.kind == .refund && t.share > 0 {
             spare.append((t.who, t.share))
         }
+        for t in txs where Engine.isTheirs(t) {
+            spare.append((t.who, t.v))
+        }
         for s in spare {
             var v = s.v
-            for i in open.indices where open[i].tx.who == s.who { take(i, &v) }
+            for i in open.indices where Engine.person(open[i].tx.who) == Engine.person(s.who) { take(i, &v) }
         }
         return open.filter { $0.left > 0 }
     }
@@ -393,7 +396,7 @@ public struct DerivedSnapshot: Sendable {
             var date: String? = r.next, k = 0
             while let d = date, Dates.month(d) <= m, k < 600 {
                 if Dates.month(d) == m { out.append(Scheduled(rec: r, date: d)) }
-                date = Engine.nextDate(r.freq, day: r.day, after: d); k += 1
+                date = r.following(d); k += 1
             }
         }
         return out.sorted { ($0.date, $0.id) < ($1.date, $1.id) }

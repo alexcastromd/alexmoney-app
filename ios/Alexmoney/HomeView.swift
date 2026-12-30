@@ -9,6 +9,7 @@ struct HomeView: View {
     @State private var sheet: Sheet?
     @AppStorage("virada") private var turned = ""        // mês cuja virada a pessoa já viu
     @State private var turnedDemo = false
+    @State private var allDues = false
 
     enum Destination: Hashable { case invoice(String), analysis }
 
@@ -45,9 +46,11 @@ struct HomeView: View {
     @ViewBuilder private var content: some View {
         band
         turnover
+        income
         needs
         upcoming
         receivables
+        kept
         pins
     }
 
@@ -95,13 +98,39 @@ struct HomeView: View {
         }
     }
 
+    // ---------- próximo dinheiro ----------
+    /// Antes de cair, dá para planejar; depois que cai, o plano espera um toque para virar distribuição.
+    @ViewBuilder private var income: some View {
+        if let s = model.planStatus, s.ready {
+            incomeCard("O dinheiro do seu plano entrou", "\(reais(s.total)) para distribuir", "Distribuir", strong: true)
+        } else if let a = model.incomeAhead {
+            let planned = model.planStatus != nil
+            incomeCard("\(reais(a.value)) previstos", "\(incomeDays(a))\(planned ? " · planejado" : "")", planned ? "Ver plano" : "Planejar", strong: false)
+        }
+    }
+    private func incomeDays(_ a: IncomeAhead) -> String {
+        guard a.inflows.count > 1 else { return "\(a.inflows[0].name), \(dayShort(a.day))" }
+        return "\(a.inflows.count) entradas em \(monthName(a.month)), a partir de \(dayShort(a.day))"
+    }
+    private func incomeCard(_ title: String, _ detail: String, _ button: String, strong: Bool) -> some View {
+        Card {
+            HStack(spacing: 8) {
+                Row(title: title, detail: detail) { Seal(symbol: "calendar.badge.clock", color: .potGreen) }
+                if strong { Button(button) { sheet = .planIncome }.buttonStyle(.borderedProminent) }
+                else { Button(button) { sheet = .planIncome }.buttonStyle(.bordered) }
+            }
+            .cardRow()
+        }
+        .padding(.top, 12)
+    }
+
     // ---------- precisa de você ----------
     private struct Warning: Identifiable { var id: String; var title: String; var detail: String; var button: String; var symbol: String; var color: Color; var alertDetail = false; var run: () -> Void }
 
     private var alerts: [Warning] {
         var out: [Warning] = []
         let free = model.free
-        if free > 0 {
+        if free > 0 && model.planStatus?.ready != true {
             out.append(.init(id: "livre", title: "\(reais(free)) sem pote", detail: "Dinheiro esperando destino", button: "Distribuir",
                              symbol: "drop.fill", color: .potBlue) { model.planFilter = .all; model.planEditing = true; model.section = .month })
         } else if free < 0 && model.canFix {
@@ -114,6 +143,11 @@ struct HomeView: View {
             let pay = model.snapshot.recurring.first { $0.tx.kind == .income && $0.tx.acc == a.id }
             out.append(.init(id: "cheque-\(a.id)", title: "\(a.label) no vermelho", detail: num(balance) + (pay.map { ". Entra dinheiro \(dayShort($0.next))" } ?? ""), button: "Ver",
                              symbol: "building.columns.fill", color: .potOrange) { model.section = .accounts })
+        }
+        for g in model.accountGaps {
+            let other = model.cashAccounts.contains { $0.id != g.id }
+            out.append(.init(id: "saldo-\(g.id)", title: "Vai faltar em \(model.accountName(g.id))", detail: "Faltam \(num(g.lack)) para \(g.name), \(dayShort(g.date))", button: other ? "Transferir" : "Ver",
+                             symbol: "building.columns.fill", color: .potOrange, alertDetail: true) { if other { sheet = .topUp(g.id) } else { model.section = .accounts } })
         }
         for c in model.activeCards where c.rolled > 0 && c.lateSince != nil {
             let tag = c.revolving > 0 && c.unpaid == 0 ? "no rotativo" : "atrasada"
@@ -129,14 +163,6 @@ struct HomeView: View {
                              detail: hole > 0 ? "Faltam \(reais(neg.cashTotal)) · vai faltar \(num(hole)) em \(monthName(Dates.add(model.month, 1)))" : "Faltam \(reais(neg.cashTotal))",
                              button: "Cobrir", symbol: "exclamationmark.triangle.fill", color: .miss, alertDetail: true) {
                 if neg.cash.count == 1 { sheet = .cover(neg.cash[0].id) } else { model.planFilter = .need; model.section = .month }
-            })
-        }
-        if !neg.card.isEmpty {
-            out.append(.init(id: "neg-cartao",
-                             title: neg.card.count == 1 ? "\(model.potName(neg.card[0].id)) no cartão" : "\(neg.card.count) potes no cartão",
-                             detail: "\(reais(neg.cardTotal)) no cartão, já está na fatura",
-                             button: "Ver", symbol: "creditcard", color: .potGray, alertDetail: false) {
-                if neg.card.count == 1 { sheet = .pot(neg.card[0].id) } else { model.planFilter = .need; model.section = .month }
             })
         }
         let loose = model.snapshot.lacksPotCount
@@ -220,51 +246,68 @@ struct HomeView: View {
     }
 
     // ---------- vencimentos ----------
-    private struct Due: Identifiable { var id: String; var date: String; var name: String; var detail: String; var value: Int; var symbol: String; var color: Color; var income = false; var loanId: String? = nil; var run: () -> Void }
+    private struct Due: Identifiable { var id: String; var date: String; var name: String; var detail: String; var alert = false; var value: Int; var symbol: String; var color: Color; var income = false; var loanId: String? = nil; var run: () -> Void }
 
-    /// Contas, empréstimos e faturas dos próximos 7 dias, e a próxima fatura de cada cartão mesmo que venha depois.
+    /// Tudo o que vence e entra em 31 dias, em ordem, com o dinheiro que paga cada conta.
+    /// Fatura vencida e gasto à espera de confirmação já aparecem em "O que fazer agora".
     private var dues: [Due] {
-        var out: [Due] = [], cards = Set<String>()
-        for r in model.snapshot.reminders {
-            switch r.source {
+        var out: [Due] = []
+        for x in model.outlook.bills {
+            let detail = note(x), alert = x.missing > 0 || x.isLate
+            switch x.source {
             case .invoice(let c):
-                if cards.insert(c).inserted, let st = model.card(c) { out.append(invoice(st, date: r.due, value: r.amount)) }
+                if x.overdue != nil { continue }
+                out.append(.init(id: x.id, date: x.date, name: x.name, detail: detail, alert: alert, value: x.amount, symbol: "creditcard.fill", color: CardColor.of(model.accountName(c)).0) { path.append(.invoice(c)) })
             case .scheduled(let id):
-                if let rec = model.budget.recs[id], rec.ask && rec.next <= model.today { continue }
+                if let rec = model.budget.recs[id], rec.ask && x.id.hasSuffix(rec.next) && rec.next <= model.today { continue }
                 let pot = model.budget.recs[id]?.tx.cat ?? noCategory
-                out.append(.init(id: r.id, date: r.due, name: r.name, detail: dayShort(r.due), value: r.amount, symbol: model.symbol(pot), color: model.color(pot)) { sheet = .recurring(id) })
+                out.append(.init(id: x.id, date: x.date, name: x.name, detail: detail, alert: alert, value: x.amount, symbol: model.symbol(pot), color: model.color(pot)) { sheet = .recurring(id) })
             case .loan(let id):
-                let pot = model.budget.loans[id]?.cat ?? noCategory
-                out.append(.init(id: r.id, date: r.due, name: r.name, detail: dayShort(r.due), value: r.amount, symbol: model.symbol(pot), color: model.color(pot), loanId: id) { sheet = .loan(id) })
+                let pot = model.budget.loans[id]?.cat ?? noCategory, hide = model.hideDebts
+                out.append(.init(id: x.id, date: x.date, name: x.name, detail: hide ? dayShort(x.date) : detail, alert: alert && !hide, value: x.amount, symbol: model.symbol(pot), color: model.color(pot), loanId: id) { sheet = .loan(id) })
             }
         }
-        for st in model.activeCards where !cards.contains(st.id) && st.rolled == 0 && st.toPay > 0 { out.append(invoice(st, date: st.next.due, value: st.toPay)) }
-        for r in model.snapshot.recurring where r.tx.kind == .income && r.next <= Dates.add(days: 31, to: model.today) {
-            if r.ask && r.next <= model.today { continue }
-            let name = r.tx.desc.isEmpty ? "Dinheiro a entrar" : r.tx.desc
-            out.append(.init(id: "entra-\(r.id)", date: r.next, name: name, detail: dayShort(r.next), value: r.tx.v, symbol: "arrow.down.left", color: .potGreen, income: true) { sheet = .recurring(r.id) })
+        for i in model.outlook.inflows {
+            out.append(.init(id: i.id, date: i.date, name: i.name, detail: "\(dayShort(i.date)), previsto", value: i.value, symbol: "arrow.down.left", color: .potGreen, income: true) { sheet = .recurring(i.rec) })
         }
-        return out.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+        return out.sorted { ($0.date, $0.income ? 0 : 1, $0.id) < ($1.date, $1.income ? 0 : 1, $1.id) }       // no mesmo dia, o que entra vem antes
     }
-    private func invoice(_ st: CardStatus, date: String, value: Int) -> Due {
-        .init(id: "fatura-\(st.id)", date: date, name: "Fatura \(st.card.name)", detail: "\(dayShort(date)), " + (st.missing > 0 ? "falta \(num(st.missing))" : "coberta"),
-              value: value, symbol: "creditcard.fill", color: CardColor.of(st.card.name).0) { path.append(.invoice(st.id)) }
+    private func note(_ x: Bill) -> String {
+        let day = x.overdue.map { "venceu \(dayShort($0))" } ?? dayShort(x.date)
+        if x.missing > 0 { return "\(day), faltam \(num(x.missing))" }
+        if x.isLate, let d = x.completeOn { return "\(day), completa em \(dayShort(d))" }
+        return x.expected > 0 ? "\(day), com o que vai entrar" : "\(day), já tem dinheiro"
+    }
+    /// Uma frase com o resultado do período. Com as dívidas ocultas, não mostra o valor.
+    private var forecast: String {
+        let o = model.outlook, day = dayShort(o.until), planned = model.planStatus != nil
+        if o.missing == 0 {
+            let text = (planned ? "Com o seu plano, as contas cabem até \(day)" : "As contas cabem até \(day)") + (o.bills.contains(where: \.isLate) ? ", mas não todas no dia do vencimento." : ".")
+            if planned { return text }
+            return text + (o.left > 0 ? " Sobram \(reais(o.left)) para mercado e os outros gastos." : " Não sobra nada para os outros gastos.")
+        }
+        if planned && !model.hideDebts { return "Com o seu plano, faltam \(reais(o.missing)) para as contas até \(day)." }
+        let secret = model.hideDebts && o.bills.contains { if case .loan = $0.source { return true } else { return false } }
+        return (secret ? "Até \(day), falta dinheiro para pagar tudo." : "Até \(day), faltam \(reais(o.missing)) para pagar tudo.") + (o.inflows.isEmpty ? " Nenhuma renda agendada até lá." : "")
     }
 
     @ViewBuilder private var upcoming: some View {
-        let list = dues
+        let list = dues, short = 6
         if !list.isEmpty {
             header("A seguir")
+            if !model.outlook.bills.isEmpty {
+                Text(forecast).font(.subheadline).foregroundStyle(Color.soft).monospacedDigit().padding(.horizontal, inner).padding(.bottom, 10)
+            }
             Card {
-                ForEach(list) { d in
+                ForEach(allDues ? list : Array(list.prefix(short))) { d in
                     let hide = d.loanId != nil && model.hideDebts
-                    let canPayLoan = d.loanId.map { id in
-                        model.budget.loans[id] != nil && !model.snapshot.isLoanPaidThisMonth(id) && !model.cashAccounts.isEmpty
+                    let canPayLoan = d.loanId.flatMap { id in
+                        model.budget.loans[id].map { $0.acc == nil && Dates.month(d.date) == model.now && !model.snapshot.isLoanPaidThisMonth(id) && !model.cashAccounts.isEmpty }
                     } ?? false
                     HStack(spacing: 8) {
                         Button(action: d.run) {
-                            Row(title: d.name, detail: d.detail, value: hide ? hiddenText : (d.income ? "+" : "") + num(d.value),
-                                valueSpoken: hide ? hiddenSpoken : nil) { Seal(symbol: d.symbol, color: d.color) }
+                            Row(title: d.name, detail: d.detail, value: hide ? hiddenText : (d.income ? "+" : "") + num(d.value), valueColor: d.income ? .good : .primary,
+                                detailColor: d.alert ? .miss : .soft, valueSpoken: hide ? hiddenSpoken : nil) { Seal(symbol: d.symbol, color: d.color) }
                         }
                         .buttonStyle(.plain)
                         if canPayLoan, let lid = d.loanId {
@@ -275,7 +318,13 @@ struct HomeView: View {
                     }
                     .cardRow()
                 }
+                if list.count > short {
+                    Button(allDues ? "Mostrar menos" : "Ver mais \(list.count - short)") { withAnimation { allDues.toggle() } }
+                        .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Color.brand).cardRow()
+                }
             }
+            Text(model.planStatus == nil ? "Conta o dinheiro separado para cada uma, o que está livre e o que está agendado para entrar." : "Segue o seu plano: o que você destinou aos potes não paga contas.")
+                .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
         }
     }
 
@@ -300,6 +349,19 @@ struct HomeView: View {
         }
     }
 
+    /// O que outras pessoas mandaram adiantado. Está na conta, mas não é seu para distribuir.
+    @ViewBuilder private var kept: some View {
+        let list = model.advances
+        if !list.isEmpty {
+            header("Dinheiro de outras pessoas")
+            Card {
+                ForEach(list) { a in
+                    Row(title: a.who, detail: "Guardado para as contas dessa pessoa", value: num(a.value)) { Seal(symbol: "person.fill", color: .potMint) }.cardRow()
+                }
+            }
+        }
+    }
+
     // ---------- potes fixados ----------
     @ViewBuilder private var pins: some View {
         let list = model.snapshot.pinnedPots
@@ -314,7 +376,8 @@ struct HomeView: View {
                         VStack(spacing: 4) {
                             Jar(level: potLevel(p, env), color: model.color(p.id), symbol: model.symbol(p.id), width: 40)
                             Text(p.name).font(.footnote.weight(.medium))
-                            Available(value: env.avail, alert: env.overCash > 0)
+                            if env.overCard > 0 && env.overCash == 0 { Text("\(num(env.overCard)) na fatura").font(.subheadline).monospacedDigit().foregroundStyle(Color.soft) }
+                            else { Available(value: env.avail, alert: env.overCash > 0) }
                         }
                         .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6).padding(.vertical, 12).frame(maxWidth: .infinity)
                         .background(Color.card, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))

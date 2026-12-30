@@ -28,7 +28,7 @@ extension Engine {
             var date: String? = r.next, k = 0
             while let d = date, Dates.month(d) <= m, k < 600 {
                 if Dates.month(d) == m { out.append(Scheduled(rec: r, date: d)) }
-                date = nextDate(r.freq, day: r.day, after: d); k += 1
+                date = r.following(d); k += 1
             }
         }
         return out.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
@@ -66,7 +66,7 @@ extension Engine {
                     let name = r.tx.desc.isEmpty ? r.tx.cat.flatMap { b.cats[$0]?.name } ?? "Conta agendada" : r.tx.desc
                     out.append(Reminder(id: "agendado-\(r.id)-\(d)", due: due, name: name, amount: r.tx.v, source: .scheduled(r.id)))
                 }
-                date = nextDate(r.freq, day: r.day, after: d); k += 1
+                date = r.following(d); k += 1
             }
         }
         for l in b.loanList where !scheduled.contains(l.cat) && loanStatus(b, l).left > 0 {
