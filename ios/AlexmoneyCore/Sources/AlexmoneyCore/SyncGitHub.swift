@@ -62,21 +62,31 @@ public enum SyncFile {
         return SymmetricKey(data: out)
     }
 
+    static func encodeLocalWithCopy(_ s: SyncState, today: String) throws -> (copy: Data, localData: Data) {
+        let copy = try Backup.encode(s.budget, today: today)
+        let localData = try JSONEncoder().encode(Payload(copy: copy, times: s.times))
+        return (copy, localData)
+    }
+
     /// O estado sem embaralhar, para guardar no próprio aparelho.
     public static func encodeLocal(_ s: SyncState, today: String) throws -> Data {
-        try JSONEncoder().encode(Payload(copy: Backup.encode(s.budget, today: today), times: s.times))
+        try encodeLocalWithCopy(s, today: today).localData
     }
     public static func decodeLocal(_ data: Data) throws -> SyncState {
         let p = try JSONDecoder().decode(Payload.self, from: data)
         return SyncState(budget: try Backup.load(p.copy), times: p.times)
     }
 
-    public static func seal(_ s: SyncState, password: String, today: String) throws -> Data {
+    static func seal(localData: Data, password: String) throws -> Data {
         var salt = Data(count: 16)
         let ok = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
         if ok != errSecSuccess { throw SyncError("Não consegui preparar a senha.") }
-        let box = try AES.GCM.seal(try encodeLocal(s, today: today), using: try key(password, salt, rounds))
+        let box = try AES.GCM.seal(localData, using: try key(password, salt, rounds))
         return try JSONEncoder().encode(Envelope(salt: salt, rounds: rounds, data: box.combined!))
+    }
+
+    public static func seal(_ s: SyncState, password: String, today: String) throws -> Data {
+        try seal(localData: try encodeLocal(s, today: today), password: password)
     }
 
     public static func open(_ data: Data, password: String) throws -> SyncState {
@@ -165,14 +175,28 @@ public struct SyncSession: Sendable {
         return try SyncMerge.plan(base: base, local: local, remote: cloud, version: found.version)
     }
 
+    enum UploadResult: Sendable {
+        case uploaded(Data)
+        case skipped
+        case stale
+    }
+
+    func uploadWithLocalData(_ plan: SyncPlan, today: String) async throws -> UploadResult {
+        if !plan.needsUpload { return .skipped }
+        let encoded = try SyncFile.encodeLocalWithCopy(plan.merged, today: today)
+        // Confere que o resultado abre antes de ele ir para qualquer lugar.
+        _ = try Backup.load(encoded.copy)
+        let data = try SyncFile.seal(localData: encoded.localData, password: remote.config.password)
+        do { try await remote.put(data, version: plan.version) } catch is SyncGitHub.Stale { return .stale }
+        return .uploaded(encoded.localData)
+    }
+
     /// Grava na nuvem. Devolve falso quando ela mudou no meio do caminho: é preciso preparar de novo.
     public func upload(_ plan: SyncPlan, today: String) async throws -> Bool {
-        // Confere que o resultado abre antes de ele ir para qualquer lugar.
-        _ = try Backup.load(Backup.encode(plan.merged.budget, today: today))
-        if !plan.needsUpload { return true }
-        let data = try SyncFile.seal(plan.merged, password: remote.config.password, today: today)
-        do { try await remote.put(data, version: plan.version) } catch is SyncGitHub.Stale { return false }
-        return true
+        switch try await uploadWithLocalData(plan, today: today) {
+        case .uploaded, .skipped: return true
+        case .stale: return false
+        }
     }
 }
 #endif

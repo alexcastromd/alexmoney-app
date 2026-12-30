@@ -248,3 +248,70 @@ struct SyncMergeTests {
         #expect(assignedPlan.outgoing.contains { $0.id == "assigned|2026-01/p1" })
     }
 }
+
+#if canImport(CryptoKit) && canImport(CommonCrypto) && canImport(Security)
+@Test("SyncFile.seal(localData:password:) faz round-trip por SyncFile.open e SyncFile.decodeLocal lê o payload salvo")
+func syncFileSealPreEncodedLocalDataRoundTrips() throws {
+    let state = SyncState(
+        budget: sampleBudget(),
+        times: [
+            "tx|t1": "2026-01-10T12:00:00Z",
+            "tx|t2": "2026-01-11T12:00:00Z",
+        ]
+    )
+    let encoded = try SyncFile.encodeLocalWithCopy(state, today: "2026-01-15")
+    #expect(try Backup.load(encoded.copy) == state.budget)
+
+    let sealed = try SyncFile.seal(localData: encoded.localData, password: "senha-forte-123")
+    let opened = try SyncFile.open(sealed, password: "senha-forte-123")
+    #expect(opened == state)
+
+    let baseURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("alexmoney-sync-test-\(UUID().uuidString)")
+        .appendingPathComponent("sync-base.json")
+    defer { try? FileManager.default.removeItem(at: baseURL.deletingLastPathComponent()) }
+    try FileManager.default.createDirectory(at: baseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try encoded.localData.write(to: baseURL, options: .atomic)
+    let decoded = try SyncFile.decodeLocal(try Data(contentsOf: baseURL))
+    #expect(decoded == state)
+}
+
+@Test("SyncSession.upload rejeita orçamento inválido quando needsUpload é true e pula validação quando é false")
+func syncSessionUploadGatesValidationOnNeedsUpload() async throws {
+    var invalidBudget = sampleBudget()
+    invalidBudget.put(Tx(id: "bad-transfer", kind: .transfer, acc: "cc", v: 1_000, date: "2026-01-12", desc: "Sem destino"))
+    let invalidState = SyncState(budget: invalidBudget)
+
+    let session = SyncSession(
+        remote: SyncGitHub(
+            config: SyncConfig(repo: "dono/repo", token: "tok", password: "senha-forte-123"),
+            api: URL(string: "http://127.0.0.1:1")!
+        )
+    )
+
+    let pullOnlyPlan = SyncPlan(
+        local: sampleBudget(),
+        merged: invalidState,
+        incoming: [SyncItem(id: "tx|bad-transfer", title: "Sem destino", change: "novo", value: -1_000)],
+        outgoing: [],
+        conflicts: 0,
+        version: "v1"
+    )
+    #expect(!pullOnlyPlan.needsUpload)
+    let skipped = try await session.upload(pullOnlyPlan, today: "2026-01-15")
+    #expect(skipped)
+
+    let uploadPlan = SyncPlan(
+        local: invalidBudget,
+        merged: invalidState,
+        incoming: [],
+        outgoing: [SyncItem(id: "tx|bad-transfer", title: "Sem destino", change: "novo", value: -1_000)],
+        conflicts: 0,
+        version: "v1"
+    )
+    #expect(uploadPlan.needsUpload)
+    await #expect(throws: BackupError.self) {
+        _ = try await session.upload(uploadPlan, today: "2026-01-15")
+    }
+}
+#endif

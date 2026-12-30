@@ -104,14 +104,26 @@ import Foundation
         working = true
         var again = false
         do {
-            if try await session(config).upload(plan, today: Dates.from(Date())) {
+            let uploadedData: Data?
+            switch try await session(config).uploadWithLocalData(plan, today: Dates.from(Date())) {
+            case .uploaded(let localData): uploadedData = localData
+            case .skipped: uploadedData = nil
+            case .stale:
+                uploadedData = nil
+                again = true
+            }
+            if !again {
                 if host.syncApply(plan) {
-                    try save(plan.merged)
+                    if let uploadedData {
+                        try save(uploadedData)
+                    } else {
+                        try save(plan.merged)
+                    }
                     say("Sincronizado.")
                 } else {
                     say("A nuvem recebeu, mas não consegui gravar aqui. Sincronize de novo.", failed: true)
                 }
-            } else { again = true }
+            }
         } catch { say(error.localizedDescription, failed: true) }
         working = false
         if again {
@@ -120,10 +132,15 @@ import Foundation
         }
     }
 
-    private func save(_ s: SyncState) throws {
+    private func save(_ data: Data) throws {
         guard let f = baseFile else { return }
         try FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try SyncFile.encodeLocal(s, today: Dates.from(Date())).write(to: f, options: .atomic)
+        try data.write(to: f, options: .atomic)
+    }
+
+    private func save(_ s: SyncState) throws {
+        guard baseFile != nil else { return }
+        try save(SyncFile.encodeLocal(s, today: Dates.from(Date())))
     }
 
     private func say(_ text: String, failed: Bool = false) {
