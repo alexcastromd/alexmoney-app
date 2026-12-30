@@ -136,6 +136,68 @@ func advanceOutlook() throws {
     #expect(o.bills.map(\.missing) == [5_000, 0])
 }
 
+@Test("outra pessoa: na previsão, entrada agendada só quita dívida dela e paga a parte dela")
+func scheduledTheirOutlook() throws {
+    // Entrada agendada de outra pessoa antes de conta pessoal não paga conta pessoal nem infla o que sobra.
+    var b = mk([start(0)])
+    try b.schedule(Tx(kind: .income, acc: "cc", v: 40_000, date: "2026-03-04", desc: "Pix Mãe", who: "Mãe"), .once, id: "pix", today: "2026-03-02")
+    try b.schedule(Tx(acc: "cc", cat: "mer", v: 5_000, date: "2026-03-05"), .once, id: "a", today: "2026-03-02")
+    try b.schedule(Tx(acc: "cc", cat: "laz", v: 30_000, date: "2026-03-10", share: 30_000, who: "mae"), .once, id: "b", today: "2026-03-02")
+    var o = Engine.outlook(b, Engine.compute(b, until: "2027-03"), today: "2026-03-02")
+    #expect(o.bills.map(\.missing) == [5_000, 0])
+    #expect(o.bills[1].expected == 30_000)
+    #expect(o.bills[1].completeOn == "2026-03-04")
+    #expect(!o.bills[1].isLate)
+    #expect(o.left == 0)
+
+    // Entrada agendada de outra pessoa depois do vencimento completa a parte dela como atrasada e não cobre a sua parte.
+    b = mk([start(0)])
+    try b.schedule(Tx(acc: "cc", cat: "laz", v: 30_000, date: "2026-03-05", share: 30_000, who: "Mãe"), .once, id: "b", today: "2026-03-02")
+    try b.schedule(Tx(acc: "cc", cat: "mer", v: 20_000, date: "2026-03-06", share: 10_000, who: "Mãe"), .once, id: "p", today: "2026-03-02")
+    try b.schedule(Tx(kind: .income, acc: "cc", v: 50_000, date: "2026-03-10", desc: "Pix Mãe", who: "Mãe"), .once, id: "pix", today: "2026-03-02")
+    o = Engine.outlook(b, Engine.compute(b, until: "2027-03"), today: "2026-03-02")
+    #expect(o.bills.map(\.missing) == [0, 10_000])
+    #expect(o.bills[0].expected == 30_000)
+    #expect(o.bills[0].completeOn == "2026-03-10")
+    #expect(o.bills[0].isLate)
+    #expect(o.bills[1].expected == 10_000)
+    #expect(o.bills[1].completeOn == nil)
+    #expect(o.left == 0)
+
+    // Caixa negativo sem dívida em aberto da pessoa não é tampado por entrada agendada dela.
+    b = mk([start(-10_000)])
+    try b.schedule(Tx(kind: .income, acc: "cc", v: 40_000, date: "2026-03-04", desc: "Pix Mãe", who: "Mãe"), .once, id: "pix", today: "2026-03-02")
+    try b.schedule(Tx(acc: "cc", cat: "mer", v: 5_000, date: "2026-03-05"), .once, id: "a", today: "2026-03-02")
+    try b.schedule(Tx(kind: .income, acc: "cc", v: 12_000, date: "2026-03-08", desc: "Salário"), .once, id: "sal", today: "2026-03-02")
+    o = Engine.outlook(b, Engine.compute(b, until: "2027-03"), today: "2026-03-02")
+    #expect(o.bills[0].expected == 2_000)
+    #expect(o.bills[0].missing == 3_000)
+    #expect(o.left == 0)
+
+    // Com dívida em aberto da pessoa, só o valor reembolsado volta para o livre/furo; o excesso fica retido para contas dela.
+    b = mk([start(10_000)])
+    b.put(Tx(id: "div", acc: "cc", cat: "laz", v: 10_000, date: "2026-03-01", share: 10_000, who: "Mãe"))
+    try b.schedule(Tx(kind: .income, acc: "cc", v: 35_000, date: "2026-03-04", desc: "Pix Mãe", who: "Mãe"), .once, id: "pix", today: "2026-03-02")
+    try b.schedule(Tx(acc: "cc", cat: "mer", v: 6_000, date: "2026-03-05"), .once, id: "a", today: "2026-03-02")
+    try b.schedule(Tx(acc: "cc", cat: "laz", v: 20_000, date: "2026-03-10", share: 20_000, who: "Mãe"), .once, id: "b", today: "2026-03-02")
+    o = Engine.outlook(b, Engine.compute(b, until: "2027-03"), today: "2026-03-02")
+    #expect(o.bills.map(\.missing) == [0, 0])
+    #expect(o.bills[0].completeOn == "2026-03-04")
+    #expect(o.bills[1].completeOn == "2026-03-04")
+    #expect(o.left == 4_000)
+
+    // Entrada de outra pessoa entre o salário e uma conta pessoal não troca o completeOn da conta pessoal.
+    b = mk([start(0)])
+    try b.schedule(Tx(kind: .income, acc: "cc", v: 10_000, date: "2026-03-03", desc: "Salário"), .once, id: "sal", today: "2026-03-02")
+    try b.schedule(Tx(kind: .income, acc: "cc", v: 20_000, date: "2026-03-05", desc: "Pix Mãe", who: "Mãe"), .once, id: "pix", today: "2026-03-02")
+    try b.schedule(Tx(acc: "cc", cat: "mer", v: 5_000, date: "2026-03-06"), .once, id: "a", today: "2026-03-02")
+    try b.schedule(Tx(acc: "cc", cat: "laz", v: 15_000, date: "2026-03-07", share: 15_000, who: "Mãe"), .once, id: "b", today: "2026-03-02")
+    o = Engine.outlook(b, Engine.compute(b, until: "2027-03"), today: "2026-03-02")
+    #expect(o.bills[0].completeOn == "2026-03-03")
+    #expect(o.bills[1].completeOn == "2026-03-05")
+    #expect(o.left == 5_000)
+}
+
 @Test("cópia: débito automático, dia útil e dinheiro de outra pessoa vão e voltam")
 func autoBackup() throws {
     var b = try withLoan(day: 10, today: "2026-03-02")
