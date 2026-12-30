@@ -1006,4 +1006,84 @@ func cardShortfallDeductsVisiblePotOverCard() {
     #expect(Engine.leftOut(future, calc, "2026-02", today: today) == [LeftOut(key: "mer", value: 60_000)])
 }
 
+@Test("cartão quitado com parcelas futuras e faturas parceladas mantém toPay zerado, saldo intacto e parcelas futuras completas")
+func paidCardDoesNotPromoteFutureInvoice() throws {
+    let today = "2026-01-08"
+
+    // 1. Compra parcelada em 4x: fatura fechada (2026-01) e fatura aberta (2026-02) pagas; restam 2026-03 e 2026-04 futuras.
+    let b = mk(
+        [
+            start(200_000),
+            buy("nu", "mer", 120_000, "2026-01-02", n: 4),
+            pay("nu", 60_000, today),
+        ],
+        ["2026-01": ["mer": 30_000, "card:nu": 30_000]]
+    )
+    let calc = Engine.compute(b, until: "2026-07")
+    let s = try #require(Engine.cardStatus(b, calc, "nu", today: today))
+    #expect(s.next.inv == "2026-02")
+    #expect(s.next.status == .open)
+    #expect(s.toPay == 0)
+    #expect(s.upcoming == 60_000)
+    #expect(s.totalDue == 60_000)
+    #expect(s.toPay + s.upcoming == s.totalDue)
+
+    let w = Engine.wealth(b, calc, today: today)
+    #expect(w.cash == 140_000)
+    #expect(w.bills == 0)
+    #expect(w.net == 140_000)
+    #expect(Engine.lacking(b, calc, "2026-01", today: today) == 0)
+    #expect(Engine.leftOut(b, calc, "2026-01", today: today).isEmpty)
+    #expect(Engine.autoAssign(b, "2026-01", today: today).isEmpty)
+
+    // 2. Fatura parcelada: 2026-01 parcelada em 3x (2026-02, 2026-03, 2026-04) e 2026-02 já paga.
+    var refBudget = mk([
+        start(500_000),
+        buy("nu", "mer", 100_000, "2026-01-02"),
+    ])
+    let s0 = try #require(Engine.cardStatus(refBudget, at1(refBudget), "nu", today: today))
+    try refBudget.refinance(card: "nu", value: 100_000, parcels: 3, parcel: 35_000, status: s0, today: today)
+    refBudget.put(pay("nu", 35_000, today))
+    let refCalc = Engine.compute(refBudget, until: "2026-07")
+    let refStatus = try #require(Engine.cardStatus(refBudget, refCalc, "nu", today: today))
+    #expect(refStatus.next.inv == "2026-02")
+    #expect(refStatus.next.status == .open)
+    #expect(refStatus.toPay == 0)
+    let refWealth = Engine.wealth(refBudget, refCalc, today: today)
+    #expect(refWealth.bills == 0)
+    #expect(refWealth.net == refWealth.cash)
+    let refs = Engine.refinancings(refBudget, refCalc, today: today)
+    #expect(refs.count == 1)
+    #expect(refs[0].left == 2)
+    #expect(refs[0].total == 3)
+    #expect(refs[0].parcel == 35_000)
+    #expect(refs[0].balance == 70_000)
+    #expect(refs[0].ends == "2026-04")
+
+    // 3. Atraso (rolled > 0) com fatura aberta zerada e parcela futura: cai na fatura aberta e toPay == rolled.
+    let overdue = mk([
+        start(500_000),
+        buy("nu", "mer", 100_000, "2026-01-02"),
+        Tx(kind: .expense, acc: "nu", cat: "laz", v: 40_000, date: "2026-01-10", inv: "2026-03"),
+    ])
+    let overdueStatus = try #require(Engine.cardStatus(overdue, Engine.compute(overdue, until: "2026-07"), "nu", today: "2026-01-20"))
+    #expect(overdueStatus.next.inv == "2026-02")
+    #expect(overdueStatus.next.status == .open)
+    #expect(overdueStatus.rolled == 100_000)
+    #expect(overdueStatus.toPay == 100_000)
+    #expect(overdueStatus.upcoming == 40_000)
+    #expect(overdueStatus.toPay + overdueStatus.upcoming == overdueStatus.totalDue)
+
+    // 4. Fatura fechada em aberto com vencimento >= hoje continua sendo escolhida antes da aberta.
+    let closedUnpaid = mk([
+        start(500_000),
+        buy("nu", "mer", 90_000, "2026-01-02", n: 3),
+    ])
+    let closedStatus = try #require(Engine.cardStatus(closedUnpaid, Engine.compute(closedUnpaid, until: "2026-07"), "nu", today: today))
+    #expect(closedStatus.next.inv == "2026-01")
+    #expect(closedStatus.next.status == .closed)
+    #expect(closedStatus.toPay == 30_000)
+}
+
+
 
