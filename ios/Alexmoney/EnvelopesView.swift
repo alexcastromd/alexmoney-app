@@ -281,18 +281,16 @@ struct EnvelopeBand: View {
     var summary: EnvelopeSummary
     var month: String
     var isPast = false
+
+    private var title: String {
+        if summary.total == 0 { return "Gastei em \(monthName(month))" }
+        if summary.left < 0 { return "Passou do valor de \(monthName(month))" }
+        if isPast { return "Economizei em \(monthName(month))" }
+        return "Ainda posso gastar em \(monthName(month))"
+    }
+
     var body: some View {
         let s = summary
-        let title: String
-        if s.total == 0 {
-            title = "Gastei em \(monthName(month))"
-        } else if s.left < 0 {
-            title = "Passou do valor de \(monthName(month))"
-        } else if isPast {
-            title = "Economizei em \(monthName(month))"
-        } else {
-            title = "Ainda posso gastar em \(monthName(month))"
-        }
         Band {
             VStack(spacing: 2) {
                 Text(title).font(.subheadline)
