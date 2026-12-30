@@ -29,6 +29,7 @@ final class AppModel: SyncHost {
     private(set) var accountGaps: [AccountGap] = []
     private(set) var advances: [Advance] = []
     @ObservationIgnored private var planned: (budget: Budget, today: String)?
+    @ObservationIgnored private var envelopeCache: [String: EnvelopeSummary] = [:]
     private(set) var history: [HistoryEvent] = []
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
@@ -72,7 +73,10 @@ final class AppModel: SyncHost {
     func envelopeSummary(_ m: String) -> EnvelopeSummary {
         if m == month && !monthEnvelopes.month.isEmpty { return monthEnvelopes }
         if m == now && !currentEnvelopes.month.isEmpty { return currentEnvelopes }
-        return Engine.envelopes(budget, m, today: today)
+        if let cached = envelopeCache[m] { return cached }
+        let summary = Engine.envelopes(budget, m, today: today)
+        envelopeCache[m] = summary
+        return summary
     }
     /// Quanto resta no pote (ou no envelope) para escolher ao registrar.
     func available(_ m: String, _ id: String) -> Int { envelopesMode ? envelopeSummary(m).remaining(id) : calc.envelope(m, id).avail }
@@ -243,6 +247,7 @@ final class AppModel: SyncHost {
         coming = Engine.upcoming(budget, month, today: today)
         // Refazer o plano custa mais que o resto: trocar de mês na tela não muda nada nele.
         if planned?.budget != budget || planned?.today != today {
+            envelopeCache = [:]
             accountGaps = Engine.accountGaps(budget, today: today)
             advances = Engine.advances(budget)
             incomeAhead = Engine.incomeAhead(budget, today: today)
@@ -250,8 +255,17 @@ final class AppModel: SyncHost {
             planned = (budget, today)
         }
         outlook = Engine.outlook(budget, calc, today: today, plan: envelopesMode ? nil : planStatus, pooled: envelopesMode)
-        currentEnvelopes = Engine.envelopes(budget, now, today: today)
-        monthEnvelopes = month == now ? currentEnvelopes : Engine.envelopes(budget, month, today: today)
+        let current = envelopeCache[now] ?? {
+            let s = Engine.envelopes(budget, now, today: today)
+            envelopeCache[now] = s
+            return s
+        }()
+        currentEnvelopes = current
+        monthEnvelopes = month == now ? current : (envelopeCache[month] ?? {
+            let s = Engine.envelopes(budget, month, today: today)
+            envelopeCache[month] = s
+            return s
+        }())
         rescheduleNotices()
     }
 

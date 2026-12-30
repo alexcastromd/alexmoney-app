@@ -71,6 +71,72 @@ func envelopePooledOutlook() throws {
     #expect(Engine.envelopes(b, "2026-04", today: today).coming == ["laz": 80_000])
 }
 
+@Test("envelopes: sugestão faz média só dos meses com gasto e ignora estorno zerado e fatura parcelada")
+func envelopeSuggestionAveragesAndFilters() {
+    let b = mk([
+        start(500_000),
+        // Mês -3 (2026-01): Mercado 600, Lazer 200
+        buy("cc", "mer", 60_000, "2026-01-10"),
+        buy("cc", "laz", 20_000, "2026-01-15"),
+        // Mês -2 (2026-02): compra e estorno total zeram o mês; não deve contar no divisor
+        buy("nu", "mer", 25_000, "2026-02-05"),
+        buy("nu", "mer", 25_000, "2026-02-06", kind: .refund),
+        // Mês -2 também tem fatura parcelada (por descrição e por pote "par"), que ficam de fora
+        Tx(kind: .expense, acc: "nu", cat: "laz", v: 30_000, date: "2026-02-10", desc: "Parcelamento de fatura", n: 3),
+        Tx(kind: .expense, acc: "nu", cat: "par", v: 15_000, date: "2026-02-12", desc: "Acordo", n: 3),
+        // Mês -1 (2026-03): Mercado 400
+        buy("cc", "mer", 40_000, "2026-03-10"),
+        // Mês atual (2026-04) e muito antigo (2025-12) não entram na média
+        buy("cc", "mer", 90_000, "2026-04-02"),
+        buy("cc", "mer", 90_000, "2025-12-20"),
+    ])
+    // 2 meses não vazios (2026-01 e 2026-03): Mercado = (60_000 + 40_000) / 2 = 50_000; Lazer = 20_000 / 2 = 10_000
+    #expect(Engine.envelopeSuggestion(b, "2026-04") == ["mer": 50_000, "laz": 10_000])
+}
+
+@Test("envelopes: sugestão respeita potes ocultos, imposto, metas mensais e empréstimos ativos vs quitados")
+func envelopeSuggestionGoalsHiddenTaxAndLoans() throws {
+    let cats = [
+        Pot(id: "ocu", name: "Oculto", hidden: true),
+        Pot(id: "imp", name: "Imposto PJ"),
+        Pot(id: "fix", name: "Aluguel", target: Goal(t: .month, v: 120_000)),
+        Pot(id: "ref", name: "Farmácia", target: Goal(t: .refill, v: 35_000)),
+        Pot(id: "via", name: "Viagem", target: Goal(t: .by, v: 200_000, by: "2026-12")),
+        Pot(id: "emp", name: "Empréstimo"),
+        Pot(id: "qui", name: "Quitado"),
+    ]
+    var b = mk([
+        start(1_000_000),
+        buy("cc", "ocu", 50_000, "2026-03-05"),
+        buy("cc", "imp", 80_000, "2026-03-06"),
+        buy("cc", "fix", 90_000, "2026-03-07"),
+        buy("cc", "ref", 10_000, "2026-03-08"),
+        buy("cc", "via", 40_000, "2026-03-09"),
+        buy("cc", "mer", 30_000, "2026-03-10"),
+    ], [:], cats)
+    b.settings.taxCat = "imp"
+    // Dois empréstimos ativos no mesmo pote somam as parcelas e superam a média/meta; um quitado não entra.
+    b.loans["l1"] = Loan(id: "l1", name: "Empréstimo 1", cat: "emp", parcel: 25_000, left: 6, since: "2026-01-01")
+    b.loans["l2"] = Loan(id: "l2", name: "Empréstimo 2", cat: "emp", parcel: 15_000, left: 3, since: "2026-01-01")
+    b.loans["l3"] = Loan(id: "l3", name: "Empréstimo pago", cat: "qui", parcel: 50_000, left: 1, since: "2026-01-01")
+    b.put(Tx(id: "pag-qui", kind: .expense, acc: "cc", cat: "qui", v: 50_000, date: "2026-01-15"))
+    // Mesmo com meta mensal menor no pote do empréstimo, vale a maior entre empréstimo e meta.
+    b.cats["emp"]?.target = Goal(t: .month, v: 20_000)
+
+    let s = Engine.envelopeSuggestion(b, "2026-04")
+    #expect(s["ocu"] == nil)
+    #expect(s["imp"] == nil)
+    #expect(s["fix"] == 120_000)
+    #expect(s["ref"] == 35_000)
+    // Meta .by não substitui a média dos últimos meses (2 meses não vazios: 2026-01 e 2026-03).
+    #expect(s["via"] == 20_000)
+    #expect(s["mer"] == 15_000)
+    // Dois empréstimos ativos em "emp" somam 40_000 (> meta de 20_000).
+    #expect(s["emp"] == 40_000)
+    // Empréstimo em "qui" está quitado (left == 0), então fica só a média do pagamento (50_000 / 2 = 25_000).
+    #expect(s["qui"] == 25_000)
+}
+
 @Test("envelopes: updateEnvelope preserva herança do total e dos outros envelopes")
 func envelopeUpdatePreservesInheritance() {
     var b = sample()

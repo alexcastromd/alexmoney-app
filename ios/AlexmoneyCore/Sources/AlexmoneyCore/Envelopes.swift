@@ -354,9 +354,13 @@ extension Engine {
             months += 1
             for (k, v) in spent { past[k, default: 0] += v }
         }
+        var loansByCat: [String: Int] = [:]
+        for l in b.loanList where loanStatus(b, l).left > 0 {
+            loansByCat[l.cat, default: 0] += l.parcel
+        }
         var out: [String: Int] = [:]
         for p in b.catList where !p.hidden && countsInEnvelopes(b, p.id) {
-            let loan = b.loanList.filter { $0.cat == p.id && loanStatus(b, $0).left > 0 }.reduce(0) { $0 + $1.parcel }
+            let loan = loansByCat[p.id] ?? 0
             let goal = p.target.flatMap { $0.t == .by ? nil : $0.v } ?? 0
             let v = max(loan, goal > 0 ? goal : max(0, past[p.id] ?? 0) / max(1, months))
             if v > 0 { out[p.id] = v }
