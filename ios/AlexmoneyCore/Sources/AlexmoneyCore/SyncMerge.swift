@@ -62,14 +62,28 @@ public enum SyncMerge {
         }
     }
 
+    private static func isBlank(_ budget: Budget) -> Bool {
+        budget.cats.isEmpty
+            && budget.accounts.isEmpty
+            && budget.tx.isEmpty
+            && budget.loans.isEmpty
+            && budget.recs.isEmpty
+            && budget.groups.isEmpty
+            && budget.settings == Settings()
+            && !budget.assigned.values.contains { month in
+                month.values.contains { $0 != 0 }
+            }
+    }
+
     /// `base`: o último estado em comum. `remote` e `version`: o que está na nuvem, se já houver.
     public static func plan(base: SyncState?, local: SyncState, remote: SyncState?, version: String?) throws -> SyncPlan {
         guard let remote else {
             return SyncPlan(local: local.budget, merged: local, incoming: [], outgoing: try items(from: Budget(), to: local.budget), conflicts: 0, version: nil)
         }
         // Aparelho novo, ainda sem nada: fica igual à nuvem.
-        let start = local.budget.isEmpty && local.budget.tx.isEmpty && base == nil ? remote.budget : base?.budget ?? Budget()
-        let mine = local.budget.isEmpty && base == nil ? [] : try History.diff(from: start, to: local.budget)
+        let isBlankLocal = base == nil && isBlank(local.budget)
+        let start = isBlankLocal ? remote.budget : (base?.budget ?? Budget())
+        let mine = isBlankLocal ? [] : try History.diff(from: start, to: local.budget)
         let theirs = try History.diff(from: start, to: remote.budget)
         let l = Dictionary(mine.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
         let r = Dictionary(theirs.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
