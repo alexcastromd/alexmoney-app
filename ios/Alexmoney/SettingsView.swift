@@ -160,17 +160,20 @@ struct SettingsView: View {
                     Toggle("Avisar vencimentos", isOn: $due).labelsHidden()
                         .onChange(of: due) { _, on in
                             dueTask?.cancel()
+                            dueTask = nil
+                            if !on {
+                                DueNotices.clear()
+                                return
+                            }
                             dueTask = Task {
-                                if on {
-                                    let granted = await DueNotices.ask()
-                                    guard !Task.isCancelled else { return }
-                                    if !granted {
-                                        due = false
-                                        model.toast = .init(text: "Libere as notificações do Alexmoney em Ajustes", failed: true)
-                                        return
-                                    }
-                                }
+                                let granted = await DueNotices.ask()
                                 guard !Task.isCancelled else { return }
+                                if !granted {
+                                    due = false
+                                    model.toast = .init(text: "Libere as notificações do Alexmoney em Ajustes", failed: true)
+                                    return
+                                }
+                                guard !Task.isCancelled, due else { return }
                                 model.rescheduleNotices()
                             }
                         }
