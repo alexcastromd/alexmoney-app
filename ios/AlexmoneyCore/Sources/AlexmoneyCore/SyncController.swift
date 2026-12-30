@@ -22,6 +22,7 @@ import Foundation
 
     public weak var host: SyncHost?
     private let api: URL
+    private let sessionOverride: URLSession?
     private let store: Bool
     private var checked = Date.distantPast
     private var dismissed: [SyncItem]?
@@ -29,22 +30,35 @@ import Foundation
     /// `config` e `api` só mudam nos testes, para não mexer no Chaveiro nem no GitHub de verdade.
     public init(config: SyncConfig? = nil, api: URL = URL(string: "https://api.github.com")!) {
         self.api = api
+        self.sessionOverride = nil
         store = config == nil
         self.config = config ?? SyncKeychain.load()
     }
 
+    init(config: SyncConfig? = nil, api: URL = URL(string: "https://api.github.com")!, session: URLSession, store: Bool = false) {
+        self.api = api
+        self.sessionOverride = session
+        self.store = store
+        self.config = config
+    }
+
     private var baseFile: URL? { host?.syncFolder.appendingPathComponent("sync-base.json") }
-    private func session(_ c: SyncConfig) -> SyncSession { SyncSession(remote: SyncGitHub(config: c, api: api)) }
+    private func session(_ c: SyncConfig) -> SyncSession {
+        let remote = sessionOverride.map { SyncGitHub(config: c, api: api, session: $0) } ?? SyncGitHub(config: c, api: api)
+        return SyncSession(remote: remote)
+    }
 
     /// Confere a chave e a senha antes de guardar.
     public func connect(_ c: SyncConfig) async {
-        if c.password.count < 8 { return say("Use uma senha com pelo menos 8 letras ou números.", failed: true) }
+        if c.password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || c.password.count < 8 {
+            return say("Use uma senha com pelo menos 8 letras ou números.", failed: true)
+        }
         working = true
         defer { working = false }
         do {
             let s = session(c)
             try await s.remote.check()
-            if let found = try await s.remote.fetch() { _ = try SyncFile.open(found.data, password: c.password) }
+            if let found = try await s.remote.fetch() { _ = try await SyncFile.openAsync(found.data, password: c.password) }
             if store { try SyncKeychain.save(c) }
             forget()
             config = c
