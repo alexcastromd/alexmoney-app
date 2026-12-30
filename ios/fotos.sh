@@ -6,7 +6,7 @@
 # O app abre uma vez só: ele troca de tela, avisa pelo arquivo Documents/pronto e espera a foto (PhotoTour, em RootView.swift).
 set -uo pipefail
 id=com.alexcastromd.alexmoney
-telas="inicio mes movimentos contas analise fatura pote distribuir cobrir corrigir reserva virada lancar conta cartao pagar editar-pote configuracoes guia-contas guia-cartoes guia-potes guia-distribuir mes-escuro pote-escuro"
+telas="inicio mes movimentos contas analise fatura pote distribuir cobrir corrigir reserva virada lancar conta cartao pagar editar-pote configuracoes guia-contas guia-cartoes guia-potes guia-distribuir mes-escuro pote-escuro envelopes-inicio envelopes envelopes-escuro envelope envelopes-definir"
 [ "${1:-}" = --lista ] && { echo "$telas"; exit 0; }
 pedidas=$(tr -s ', \t\n' ' ' <<< "${TELAS:-}" | sed 's/^ //; s/ $//')
 if [ -n "$pedidas" ]; then
