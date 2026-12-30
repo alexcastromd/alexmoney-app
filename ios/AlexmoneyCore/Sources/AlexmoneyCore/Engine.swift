@@ -570,12 +570,32 @@ public enum Engine {
         return Need(need: max(0, need, over), due: due, ask: ask, used: t.bal ? 0 : max(0, used))
     }
 
+    /// Quanto de `overCard` nos potes visíveis ficou descoberto em cada cartão (mesma ordem inversa de `compute`).
+    private static func uncoveredOverCard(_ b: Budget, _ calc: Calc, _ m: String) -> [String: Int] {
+        var out: [String: Int] = [:]
+        for c in b.catList where !c.hidden {
+            let env = calc.envelope(m, c.id)
+            var gap = env.overCard
+            if gap <= 0 { continue }
+            for o in env.cardOut.reversed() {
+                let miss = min(gap, max(0, o.v))
+                gap -= miss
+                if miss > 0 { out[o.acc, default: 0] += miss }
+            }
+        }
+        return out
+    }
+
     /// Quanto falta distribuir no mês: potes no vermelho, agendados, metas e, no mês atual, as faturas. Só no iPhone.
     public static func lacking(_ b: Budget, _ calc: Calc, _ m: String, today: String) -> Int {
         let now = Dates.month(today), soon = upcoming(b, m, today: today)
         var sum = b.catList.filter { !$0.hidden }.reduce(0) { $0 + targetNeed($1, calc, m, current: now, coming: soon[$1.id] ?? 0).need }
         if m == now {
-            for a in b.accountList where a.isCard && !a.archived { sum += cardStatus(b, calc, a.id, today: today)?.missing ?? 0 }
+            let uncovered = uncoveredOverCard(b, calc, m)
+            for a in b.accountList where a.isCard && !a.archived {
+                let missing = cardStatus(b, calc, a.id, today: today)?.missing ?? 0
+                sum += max(0, missing - uncovered[a.id, default: 0])
+            }
         }
         return sum
     }
@@ -910,9 +930,12 @@ public enum Engine {
         let now = Dates.month(today), soon = upcoming(b, m, today: today)
         var out: [LeftOut] = []
         if m == now {
+            let uncovered = uncoveredOverCard(b, calc, m)
             for a in b.accountList where a.isCard && !a.archived {
-                guard let st = cardStatus(b, calc, a.id, today: today), st.missing > 0 else { continue }
-                out.append(LeftOut(key: cardKey(a.id), value: st.missing, minimum: max(0, st.minPayment - st.set)))
+                guard let st = cardStatus(b, calc, a.id, today: today) else { continue }
+                let cardNeed = max(0, st.missing - uncovered[a.id, default: 0])
+                guard cardNeed > 0 else { continue }
+                out.append(LeftOut(key: cardKey(a.id), value: cardNeed, minimum: min(cardNeed, max(0, st.minPayment - st.set))))
             }
         }
         for c in b.catList where !c.hidden {
