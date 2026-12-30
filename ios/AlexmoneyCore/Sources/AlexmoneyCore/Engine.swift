@@ -673,8 +673,9 @@ public enum Engine {
         guard let card = b.accounts[id], card.isCard else { return nil }
         let r = invoices(b, id, today: today), month = Dates.month(today), set = calc.envelope(month, cardKey(id)).avail
         let coming = r.list.filter { $0.due >= today }
-        guard let next = coming.first(where: { $0.open > 0 }) ?? coming.first(where: { $0.status == .open }) ?? coming.first ?? r.list.last else { return nil }
-        let toPay = next.open + r.rolled, limit = invoiceOf(card, today)
+        let limit = invoiceOf(card, today)
+        guard let next = coming.first(where: { $0.inv <= limit && $0.open > 0 }) ?? coming.first(where: { $0.status == .open }) ?? coming.first ?? r.list.last else { return nil }
+        let toPay = next.open + r.rolled
         let paidSoFar = b.tx.values.reduce(0) { $0 + ($1.kind == .transfer && $1.to == id ? $1.v : 0) }
         // Dívida lançada: tudo até a fatura aberta. Parcelas de faturas futuras ficam em `future`.
         let owed = r.list.filter { $0.inv <= limit }.reduce(0) { $0 + $1.open } - r.credit
