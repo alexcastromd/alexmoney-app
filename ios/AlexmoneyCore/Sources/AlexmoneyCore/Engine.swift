@@ -1029,8 +1029,9 @@ public enum Engine {
             var date: String? = r.next, k = 0
             while let d = date, d <= last, k < 30 {
                 let day = Dates.businessDay(d), name = r.tx.desc.isEmpty ? r.tx.cat.flatMap { b.cats[$0]?.name } ?? "Conta agendada" : r.tx.desc
-                if d > today && day <= last {
-                    moves[r.tx.acc, default: []].append((day, r.tx.kind == .income ? r.tx.v : -r.tx.v, name))
+                let debits = r.tx.kind == .expense || r.tx.kind == .transfer
+                if (d > today && day <= last) || (r.ask && d <= today && debits) {
+                    moves[r.tx.acc, default: []].append((day, debits ? -r.tx.v : r.tx.v, name))
                     if r.tx.kind == .transfer, let to = r.tx.to { moves[to, default: []].append((day, r.tx.v, name)) }
                 }
                 date = r.following(d); k += 1

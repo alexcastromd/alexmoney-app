@@ -77,6 +77,58 @@ func accountGap() throws {
     #expect(Engine.accountGaps(b, today: "2026-03-02").isEmpty)
 }
 
+@Test("conta sem saldo: conta com Perguntar antes vencendo hoje ou atrasada entra no aviso")
+func accountGapUnconfirmedBills() throws {
+    // Conta com ask: true vencendo hoje ainda não saiu do saldo e deve avisar falta.
+    var dueToday = mk([start(5_000)])
+    try dueToday.schedule(Tx(acc: "cc", cat: "mer", v: 12_000, date: "2026-03-10", desc: "Luz"), .once, ask: true, today: "2026-03-10")
+    Engine.postDue(&dueToday, today: "2026-03-10")
+    #expect(Engine.accountGaps(dueToday, today: "2026-03-10") == [
+        AccountGap(id: "cc", date: "2026-03-10", name: "Luz", lack: 7_000)
+    ])
+
+    // Conta com ask: true atrasada também continua pendente e deve entrar no aviso.
+    var overdue = mk([start(5_000)])
+    try overdue.schedule(Tx(acc: "cc", cat: "mer", v: 9_000, date: "2026-03-06", desc: "Água"), .once, ask: true, today: "2026-03-02")
+    Engine.postDue(&overdue, today: "2026-03-10")
+    #expect(Engine.accountGaps(overdue, today: "2026-03-10") == [
+        AccountGap(id: "cc", date: "2026-03-06", name: "Água", lack: 4_000)
+    ])
+
+    // Transferência com ask: true vencendo hoje debita a conta de origem.
+    var transfer = mk([start(3_000)])
+    transfer.accounts["b2"] = Account(id: "b2", name: "Outra", type: .cash)
+    try transfer.schedule(Tx(kind: .transfer, acc: "cc", to: "b2", v: 8_000, date: "2026-03-10", desc: "Reserva"), .once, ask: true, today: "2026-03-10")
+    Engine.postDue(&transfer, today: "2026-03-10")
+    #expect(Engine.accountGaps(transfer, today: "2026-03-10") == [
+        AccountGap(id: "cc", date: "2026-03-10", name: "Reserva", lack: 5_000)
+    ])
+}
+
+@Test("conta sem saldo: renda com Perguntar antes vencendo hoje ou atrasada não esconde falta")
+func accountGapUnconfirmedIncomeExcluded() throws {
+    var b = mk([start(2_000)])
+    try b.schedule(Tx(kind: .income, acc: "cc", v: 50_000, date: "2026-03-10", desc: "Freela hoje"), .once, ask: true, today: "2026-03-10")
+    try b.schedule(Tx(kind: .income, acc: "cc", v: 50_000, date: "2026-03-06", desc: "Freela atrasado"), .once, ask: true, today: "2026-03-02")
+    try b.schedule(Tx(acc: "cc", cat: "mer", v: 10_000, date: "2026-03-12", desc: "Aluguel"), .once, today: "2026-03-10")
+    Engine.postDue(&b, today: "2026-03-10")
+    #expect(Engine.accountGaps(b, today: "2026-03-10") == [
+        AccountGap(id: "cc", date: "2026-03-12", name: "Aluguel", lack: 8_000)
+    ])
+}
+
+@Test("conta sem saldo: estorno agendado soma na conta em vez de subtrair")
+func accountGapScheduledRefundIsInflow() throws {
+    var b = mk([start(2_000)])
+    try b.schedule(Tx(kind: .refund, acc: "cc", cat: "mer", v: 10_000, date: "2026-03-12", desc: "Estorno"), .once, today: "2026-03-10")
+    #expect(Engine.accountGaps(b, today: "2026-03-10").isEmpty)
+
+    try b.schedule(Tx(acc: "cc", cat: "mer", v: 15_000, date: "2026-03-12", desc: "Compra"), .once, today: "2026-03-10")
+    #expect(Engine.accountGaps(b, today: "2026-03-10") == [
+        AccountGap(id: "cc", date: "2026-03-12", name: "Compra", lack: 3_000)
+    ])
+}
+
 @Test("dia útil: o enésimo do mês, com feriado e fim de semana")
 func nthBusinessDay() throws {
     #expect(Dates.businessDay(1, of: "2027-01") == "2027-01-04")
