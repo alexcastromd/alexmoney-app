@@ -314,8 +314,9 @@ private struct BaseDoc: Codable {
 private struct MonthDoc: Codable {
     var assigned: [String: Int?]?
     var tx: [String: Tx?]?
+    var envelopes: [String: Int?]?
 
-    enum CodingKeys: String, CodingKey { case assigned, tx }
+    enum CodingKeys: String, CodingKey { case assigned, tx, envelopes }
     init(assigned: [String: Int?]? = nil, tx: [String: Tx?]? = nil) {
         self.assigned = assigned
         self.tx = tx
@@ -324,6 +325,7 @@ private struct MonthDoc: Codable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         if let assigned, !assigned.isEmpty { try c.encode(assigned, forKey: .assigned) }
         if let tx, !tx.isEmpty { try c.encode(tx, forKey: .tx) }
+        if let envelopes, !envelopes.isEmpty { try c.encode(envelopes, forKey: .envelopes) }
     }
 }
 
@@ -413,35 +415,40 @@ public struct Phone: Codable, Equatable, Sendable {
     public var hideDebts: Bool?
     /// Avisos locais de vencimento.
     public var dueNotices: Bool?
+    /// Preferência de modo no iPhone (true = Envelopes, false = Potes).
+    public var envelopesMode: Bool?
     /// Mantido só para ler cópias v1 antigas. Nunca é gravado na exportação.
     public var previous: String?
 
-    public init(theme: String? = nil, turned: String? = nil, hideDebts: Bool? = nil, dueNotices: Bool? = nil, previous: String? = nil) {
+    public init(theme: String? = nil, turned: String? = nil, hideDebts: Bool? = nil, dueNotices: Bool? = nil, envelopesMode: Bool? = nil, previous: String? = nil) {
         self.theme = theme
         self.turned = turned
         self.hideDebts = hideDebts
         self.dueNotices = dueNotices
+        self.envelopesMode = envelopesMode
         self.previous = previous
     }
 
     public var isEmpty: Bool {
-        theme == nil && turned == nil && hideDebts == nil && dueNotices == nil
+        theme == nil && turned == nil && hideDebts == nil && dueNotices == nil && envelopesMode == nil
     }
 
-    enum CodingKeys: String, CodingKey { case theme, turned, hideDebts, dueNotices, previous }
+    enum CodingKeys: String, CodingKey { case theme, turned, hideDebts, dueNotices, envelopesMode, previous }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(theme, forKey: .theme)
         try c.encodeIfPresent(turned, forKey: .turned)
         try c.encodeIfPresent(hideDebts, forKey: .hideDebts)
         try c.encodeIfPresent(dueNotices, forKey: .dueNotices)
+        try c.encodeIfPresent(envelopesMode, forKey: .envelopesMode)
         // `previous` nunca é exportado para não vazar o orçamento antigo dentro de uma cópia nova.
     }
 }
 
 /// Uma cópia lida, ainda não aplicada.
 public struct Backup {
-    public static let currentVersion = 2
+    /// A versão 3 é a cópia com envelopes: um app antigo recusa, em vez de apagá-los sem avisar.
+    public static let currentVersion = 3
     public static let maxBytes = 50 * 1024 * 1024
 
     /// Dia em que a cópia foi feita; vazio se o arquivo não diz.
@@ -597,6 +604,9 @@ public struct Backup {
             for case let v? in (d.assigned ?? [:]).values {
                 _ = try amount(v)
             }
+            for case let v? in (d.envelopes ?? [:]).values {
+                try check(try amount(v) >= 0, "Um envelope está negativo.")
+            }
         }
 
         date = f.date ?? ""
@@ -621,6 +631,11 @@ public struct Backup {
         }
         for l in built.loans.values where !validPotRef(l.cat) {
             foundWarnings.insert("Um empréstimo aponta para um pote removido.")
+        }
+        for envMap in built.envelopes.values {
+            for k in envMap.keys where k != envelopeTotalKey && !validPotRef(k) {
+                foundWarnings.insert("Um envelope aponta para uma categoria removida.")
+            }
         }
         for r in built.recs.values where built.accounts[r.tx.acc] == nil {
             foundWarnings.insert("Um agendamento aponta para uma conta removida.")
@@ -708,6 +723,7 @@ public struct Backup {
         for (m, d) in months {
             for case let (k, t?) in d.tx ?? [:] { var x = t; x.id = k; b.tx[k] = x }
             for (k, v) in d.assigned ?? [:] { b.assign(m, k, v ?? 0) }
+            for (k, v) in d.envelopes ?? [:] { b.setEnvelope(m, k, v ?? 0) }
         }
     }
 
@@ -721,8 +737,9 @@ public struct Backup {
         source: String = "ios",
         pretty: Bool = false
     ) throws -> Data {
+        let version = b.envelopes.isEmpty && !history.contains { $0.changes.contains { $0.entity == .envelope } } ? 2 : currentVersion
         let base = BaseDoc(
-            v: currentVersion,
+            v: version,
             settings: b.settings,
             groups: b.groups,
             accounts: b.accounts.mapValues { $0 },
@@ -745,7 +762,12 @@ public struct Backup {
             doc.tx = txs
             months[m] = doc
         }
-        months = months.filter { !($0.value.assigned ?? [:]).isEmpty || !($0.value.tx ?? [:]).isEmpty }
+        for (m, e) in b.envelopes where !e.isEmpty {
+            var doc = months[m] ?? MonthDoc(assigned: [:], tx: [:])
+            doc.envelopes = e.mapValues { Optional($0) }
+            months[m] = doc
+        }
+        months = months.filter { !($0.value.assigned ?? [:]).isEmpty || !($0.value.tx ?? [:]).isEmpty || !($0.value.envelopes ?? [:]).isEmpty }
 
         let docs = Docs(base: base, months: months)
         let cleanPhone = phone.flatMap { $0.isEmpty ? nil : $0 }
@@ -764,7 +786,7 @@ public struct Backup {
         )
         let integrity = BackupIntegrity(algorithm: "sha256", docs: docsHash, iphone: phoneHash, history: historyHash)
         let meta = BackupMeta(
-            version: currentVersion,
+            version: version,
             exportedAt: exportedAt,
             source: source,
             appVersion: appVersion,

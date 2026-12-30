@@ -28,8 +28,10 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var size
     @State private var sheet: Sheet?
+    @State private var dueTask: Task<Void, Never>?
     @AppStorage(DueNotices.key) private var due = false
 
+    @State private var leaving = false
     private enum Page: Hashable { case pots, automatic, sync, data }
 
     var body: some View {
@@ -60,6 +62,10 @@ struct SettingsView: View {
         .overlay(alignment: .bottom) { ToastView(inset: 24) }
         .presentationDragIndicator(.visible)
         .preferredColorScheme(theme.scheme ?? behind)
+        .onDisappear {
+            dueTask?.cancel()
+            dueTask = nil
+        }
     }
 
     private func header(_ title: String) -> some View { GroupTitle(title: title).padding(.horizontal, side).padding(.top, 22).padding(.bottom, 10) }
@@ -82,14 +88,28 @@ struct SettingsView: View {
                 }
             }
             NavigationLink(value: Page.pots) {
-                tile("Potes e grupos", "\(pots.count) \(pots.count == 1 ? "pote" : "potes")") {
-                    ForEach(pots.prefix(3)) { p in Jar(level: potLevel(p, model.envelope(p.id)), color: model.color(p.id), symbol: model.symbol(p.id), width: 26) }
+                tile("\(model.potWord.capitalizedFirst)s e grupos", "\(pots.count) \(model.potWord)\(pots.count == 1 ? "" : "s")") {
+                    ForEach(pots.prefix(3)) { p in
+                        if model.envelopesMode { MiniEnvelope(color: model.color(p.id)) }
+                        else { Jar(level: potLevel(p, model.envelope(p.id)), color: model.color(p.id), symbol: model.symbol(p.id), width: 26) }
+                    }
                 }
             }
         }
         .buttonStyle(.plain).padding(.horizontal, side).padding(.top, 16)
         note("Para mudar um cartão, na aba Contas toque nele e depois em ⋯, Editar cartão.")
         Fields {
+            line("Modo", model.envelopesMode ? "envelope.fill" : "drop.fill", .potBlue) {
+                Picker("Modo", selection: Binding { model.envelopesMode } set: { on in
+                    if on { model.envelopesMode = true; model.toast = .init(text: "Modo Envelopes ativado"); dismiss() } else if model.envelopesMode { leaving = true }
+                }) { Text("Potes").tag(false); Text("Envelopes").tag(true) }
+                .pickerStyle(.menu).labelsHidden()
+            }
+            .confirmationDialog("Voltar para os potes?", isPresented: $leaving, titleVisibility: .visible) {
+                Button("Voltar para Potes") { model.envelopesMode = false; dismiss() }
+            } message: {
+                Text("Nada é apagado. O que você gastou sem distribuir aparece como pote no negativo ou fatura sem dinheiro separado.")
+            }
             Button { sheet = .taxes } label: {
                 line("Imposto da PJ", "building.columns.fill", .potMint) {
                     Text("\(percentText(model.budget.settings.taxPct))%").foregroundStyle(Color.soft)
@@ -99,6 +119,7 @@ struct SettingsView: View {
             .buttonStyle(.plain)
         }
         .padding(.top, 16)
+        note(model.mode.summary)
     }
 
     private func tile(_ title: String, _ detail: String, @ViewBuilder art: () -> some View) -> some View {
@@ -139,11 +160,18 @@ struct SettingsView: View {
                 line("Avisar vencimentos", "bell.fill", .potRed) {
                     Toggle("Avisar vencimentos", isOn: $due).labelsHidden()
                         .onChange(of: due) { _, on in
-                            Task {
-                                if on, await DueNotices.ask() == false {
-                                    due = false
-                                    model.toast = .init(text: "Libere as notificações do Alexmoney em Ajustes", failed: true)
+                            dueTask?.cancel()
+                            dueTask = Task {
+                                if on {
+                                    let granted = await DueNotices.ask()
+                                    guard !Task.isCancelled else { return }
+                                    if !granted {
+                                        due = false
+                                        model.toast = .init(text: "Libere as notificações do Alexmoney em Ajustes", failed: true)
+                                        return
+                                    }
                                 }
+                                guard !Task.isCancelled else { return }
                                 model.rescheduleNotices()
                             }
                         }
@@ -261,7 +289,7 @@ private struct DataPage: View {
                     .confirmationDialog("Apagar tudo deste iPhone?", isPresented: $erasing, titleVisibility: .visible) {
                         Button("Apagar tudo", role: .destructive) { model.reset() }
                         Button("Salvar uma cópia antes", action: save)
-                    } message: { Text("Contas, cartões, potes e lançamentos saem do app, e o guia do começo abre de novo. O orçamento atual fica guardado, e dá para recuperar aqui em Configurações.") }
+                    } message: { Text("Contas, cartões, \(model.mode.itemPlural) e lançamentos saem do app, e o guia do começo abre de novo. O orçamento atual fica guardado, e dá para recuperar aqui em Configurações.") }
             }
         } header: { Text("Começar de novo") } footer: {
             Text("Versão \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"). Seus dados ficam só neste iPhone.")

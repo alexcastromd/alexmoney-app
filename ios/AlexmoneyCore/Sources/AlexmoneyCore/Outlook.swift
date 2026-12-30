@@ -64,7 +64,7 @@ extension Engine {
     /// Cada conta usa primeiro o dinheiro do próprio pote, depois o livre e, por fim, o que entrar, em ordem de data.
     /// O mesmo dinheiro nunca paga duas contas, e o que está em outros potes não é usado.
     /// Com `plan`, a previsão segue o que a pessoa planejou para o dinheiro que vai entrar: o que foi para os potes não paga contas.
-    public static func outlook(_ b: Budget, _ calc: Calc, today: String, days: Int = outlookDays, plan: PlanStatus? = nil) -> Outlook {
+    public static func outlook(_ b: Budget, _ calc: Calc, today: String, days: Int = outlookDays, plan: PlanStatus? = nil, pooled: Bool = false) -> Outlook {
         let last = Dates.add(days: days, to: today), month = Dates.month(today)
         var bills = self.bills(b, today: today, days: days)
         let inflows = self.inflows(b, today: today, days: days)
@@ -72,6 +72,8 @@ extension Engine {
         // O estouro em dinheiro deste mês sai do livre no mês que vem.
         var cash = free(calc, month) - (calc.months[month]?.overCash ?? 0), coming = 0
         var own: [String: Int] = [:]
+        // No modo Envelopes não há dinheiro separado: todo o das contas paga, menos o que outra pessoa adiantou.
+        if pooled { cash = (calc.months[month]?.cash ?? 0) - (calc.months[month]?.held ?? 0) }
         func key(_ x: Bill) -> String? {
             switch x.source {
             case .invoice(let c): return cardKey(c)
@@ -79,7 +81,7 @@ extension Engine {
             case .loan(let id): return b.loans[id]?.cat
             }
         }
-        for x in bills { if let k = key(x) { own[k] = max(0, calc.envelope(month, k).avail) } }
+        for x in bills where !pooled { if let k = key(x) { own[k] = max(0, calc.envelope(month, k).avail) } }
 
         // O que outra pessoa adiantou só paga contas dela.
         var held: [String: Int] = [:]

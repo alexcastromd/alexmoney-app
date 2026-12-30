@@ -30,6 +30,19 @@ func csv(_ nl: String) {
     #expect(rows("\u{feff}Extrato conta;;;\nData;Histórico;Valor;Saldo\n10/01/2026;SALDO ANTERIOR;;1.000,00\n11/01/2026;Mercado;-1.234,56;0\n") == [StatementRow(date: "2026-01-11", v: -123456, desc: "Mercado")])
 }
 
+@Test("datas com dígitos não-ASCII retornam nil sem falhar")
+func nonAsciiDates() {
+    #expect(Importer.toDate("１０/０１/２０２６") == nil)
+    #expect(Importer.toDate("١٠/٠١/٢٠٢٦") == nil)
+    #expect(Importer.toDate("２０２６-０１-１０") == nil)
+    #expect(Importer.toDate("31/02/2026") == nil)
+    #expect(Importer.parseFile("date,title,amount\n１０/０１/２０２６,Padaria,10.00\n10/01/2026,Mercado,20.00\n") == [StatementRow(date: "2026-01-10", v: 2000, desc: "Mercado")])
+    #expect(Importer.toDate("10/01/2026") == "2026-01-10")
+    #expect(Importer.toDate("5/1/26") == "2026-01-05")
+    #expect(Importer.toDate("20260110") == "2026-01-10")
+    #expect(Importer.toDate("20260110120000[-3:BRT]") == "2026-01-10")
+}
+
 @Test("duplicados: por valor e data, e parcela já projetada")
 func duplicates() {
     var b = bank()

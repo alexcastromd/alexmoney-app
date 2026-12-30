@@ -31,10 +31,19 @@ struct Jar: View {
             ZStack {
                 Color.card
                 tint.opacity(0.2)
-                icon.foregroundStyle(tint)
+                if let symbol {
+                    icon(symbol).foregroundStyle(tint)
+                }
                 if level > 0 && !over {
-                    water(color)
-                    icon.foregroundStyle(.white).mask { water(.black) }
+                    if let symbol {
+                        ZStack {
+                            color
+                            icon(symbol).foregroundStyle(.white)
+                        }
+                        .mask { water(.black) }
+                    } else {
+                        water(color)
+                    }
                 }
             }
             .frame(width: width, height: width * 1.1)
@@ -44,8 +53,8 @@ struct Jar: View {
         .accessibilityHidden(true)
     }
     private func water(_ c: Color) -> some View { Water(level: min(0.88, max(0.1, level * 0.88)), color: c, wave: width * 0.05, length: width * 0.24, moving: moving) }
-    private var icon: some View {
-        ZStack { if let symbol { Image(systemName: symbol).font(.system(size: width * 0.42, weight: .semibold)) } }.frame(width: width, height: width * 1.1)
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: width * 0.42, weight: .semibold)).frame(width: width, height: width * 1.1)
     }
 }
 
@@ -76,10 +85,11 @@ struct Wave: Shape {
     var height: Double
     var length: Double
     func path(in r: CGRect) -> Path {
+        let stepLength = max(1, length)
         var p = Path()
         p.move(to: CGPoint(x: 0, y: r.maxY))
         for x in stride(from: 0.0, through: Double(r.width) + 2, by: 2) {
-            p.addLine(to: CGPoint(x: x, y: height + sin(x / length + phase) * height))
+            p.addLine(to: CGPoint(x: x, y: height + sin(x / stepLength + phase) * height))
         }
         p.addLine(to: CGPoint(x: r.width + 2, y: r.maxY))
         p.closeSubpath()
@@ -88,27 +98,67 @@ struct Wave: Shape {
 }
 
 struct Water: View {
+    private struct MotionKey: Hashable {
+        var width: CGFloat
+        var length: Double
+    }
+
     var level: Double                // 0 a 1
     var color: Color
     var wave = 5.0
     var length = 48.0
-    var moving = true
+    var moving = false
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var active: Bool { moving && !still && !PhotoTour.on && scenePhase == .active }
+
     var body: some View {
+        let safeLength = max(1, length)
         GeometryReader { g in
+            let waterHeight = g.size.height * CGFloat(min(1, max(0, level)))
             Group {
-                if moving && !still && !PhotoTour.on {
-                    TimelineView(.animation(minimumInterval: 1 / 30)) { t in
-                        Wave(phase: t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 0.8, height: wave, length: length).fill(color)
-                    }
+                if active {
+                    MovingWave(color: color, height: wave, length: safeLength, width: g.size.width, waterHeight: waterHeight)
+                        .id(MotionKey(width: g.size.width, length: safeLength))
                 } else {
-                    Wave(phase: 0, height: wave, length: length).fill(color)
+                    Wave(phase: 0, height: wave, length: safeLength)
+                        .fill(color)
+                        .frame(height: waterHeight)
                 }
             }
-            .frame(height: g.size.height * min(1, max(0, level)))
             .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .accessibilityHidden(true)
+    }
+}
+
+private struct MovingWave: View {
+    var color: Color
+    var height: Double
+    var length: Double
+    var width: CGFloat
+    var waterHeight: CGFloat
+    @State private var shifting = false
+
+    private var wavelength: CGFloat { CGFloat(2 * .pi * length) }
+    private var cycleDuration: Double { (2 * .pi) / 0.8 }
+
+    var body: some View {
+        Wave(phase: 0, height: height, length: length)
+            .fill(color)
+            .frame(width: width + wavelength, height: waterHeight)
+            .drawingGroup()
+            .offset(x: shifting ? -wavelength : 0)
+            .animation(shifting ? .linear(duration: cycleDuration).repeatForever(autoreverses: false) : nil, value: shifting)
+            .frame(width: width, height: waterHeight, alignment: .leading)
+            .clipped()
+            .task {
+                guard width > 0 else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                shifting = true
+            }
     }
 }
 
@@ -121,10 +171,10 @@ struct Band<Content: View>: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, 16)
+            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, AppMode.isEnvelopes ? 36 : 16)
             .foregroundStyle(.white)
             .background { ZStack { color; if let level { Water(level: level, color: water) } } }
-            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26))
+            .clipShape(AppMode.isEnvelopes ? AnyShape(Flap()) : AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26)))
             .background(alignment: .top) { color.frame(height: 700).offset(y: -699) }      // ao puxar a tela para baixo
             .animation(.smooth(duration: 0.6), value: level)
     }
@@ -135,6 +185,17 @@ let side = 20.0
 let inner = 36.0
 
 /// Cartão branco que agrupa linhas fora de uma lista.
+/// A aba de um envelope: o fim da faixa no modo Envelopes.
+struct Flap: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - 24)); p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY - 24)); p.closeSubpath()
+        return p
+    }
+}
+
 struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
@@ -284,7 +345,7 @@ struct TxRow: View {
         if let detail { return detail }
         var p = [model.accountTag(tx.acc)]
         if tx.kind == .transfer { p.append("para \(model.accountTag(tx.to))") }
-        if tx.isPurchase { p.append(tx.isSplit ? "\(tx.split!.count) potes" : model.potName(tx.cat)) }
+        if tx.isPurchase { p.append(tx.isSplit ? "\(tx.split!.count) \(model.mode.itemPlural)" : model.potName(tx.cat)) }
         if tx.share > 0 { p.append("\(tx.who.isEmpty ? "outra pessoa" : tx.who) paga \(reais(tx.share))") }
         if tx.payback != nil { p.append("devolução") }
         if tx.n > 1 { p.append("\(tx.n)x") }
@@ -407,7 +468,7 @@ struct PotPicker: View {
     var body: some View {
         let b = budget ?? model.budget
         Picker(title, selection: $selection) {
-            Text("Sem pote").tag(String?.none)
+            Text(AppMode.isEnvelopes ? "Sem envelope" : "Sem pote").tag(String?.none)
             ForEach(b.groupList, id: \.self) { g in
                 let pots = b.catList.filter { $0.group == g && (!$0.hidden || $0.id == selection) }
                 if !pots.isEmpty { Section(g) { ForEach(pots) { Text($0.name).tag(String?.some($0.id)) } } }

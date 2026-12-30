@@ -1,3 +1,4 @@
+// [Compartilhado: Potes e Envelopes] Tela inicial adaptada ao `AppMode` (faixa, virada do mês, alertas e fixados).
 import AlexmoneyCore
 import SwiftUI
 
@@ -7,8 +8,10 @@ struct HomeView: View {
     @Environment(\.dynamicTypeSize) private var size
     @State private var path: [Destination] = []
     @State private var sheet: Sheet?
-    @AppStorage("virada") private var turned = ""        // mês cuja virada a pessoa já viu
+    @AppStorage("virada") private var turned = ""        // mês cuja virada a pessoa já viu (Modo Potes)
+    @AppStorage("virada-envelopes") private var turnedEnv = ""  // mês cuja virada a pessoa já viu (Modo Envelopes)
     @State private var turnedDemo = false
+    @State private var turnedEnvDemo = false
     @State private var allDues = false
 
     enum Destination: Hashable { case invoice(String), analysis }
@@ -44,14 +47,128 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var content: some View {
-        band
-        turnover
-        income
-        needs
-        upcoming
-        receivables
-        kept
-        pins
+        if model.envelopesMode {
+            envelopeTop
+            envelopeTurnover
+            needs
+            upcoming
+            receivables
+            kept
+            envelopePins
+        } else {
+            band
+            turnover
+            income
+            needs
+            upcoming
+            receivables
+            kept
+            pins
+        }
+    }
+
+    // ---------- modo Envelopes ----------
+    /// Quanto ainda dá para gastar, o dinheiro nas contas e as faturas que vêm.
+    @ViewBuilder private var envelopeTop: some View {
+        let s = model.envelopeSummary(model.now)
+        Button { model.month = model.now; model.section = .month } label: {
+            EnvelopeBand(summary: s, month: model.now)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Abrir Envelopes")
+        if s.total == 0 {
+            Button { sheet = .planEnvelopes } label: { Text("Definir quanto quero gastar").frame(maxWidth: .infinity) }
+                .buttonStyle(.glassProminent).controlSize(.large).padding(.horizontal, side).padding(.top, 20)
+        }
+        Card {
+            Button { model.section = .accounts } label: {
+                Row(title: "Nas contas hoje", value: num(model.cashToday)) { Seal(symbol: "building.columns.fill", color: .potBlue) }.cardRow()
+            }
+            ForEach(model.activeCards.filter { $0.toPay > 0 }) { c in
+                Button { path.append(.invoice(c.id)) } label: {
+                    Row(title: "Fatura \(c.card.name)", detail: invoiceNote(c), value: num(c.toPay)) { Seal(symbol: "creditcard.fill", color: CardColor.of(c.card.name).0) }.cardRow()
+                }
+            }
+        }
+        .buttonStyle(.plain).padding(.top, 16)
+    }
+
+    // ---------- virada do mês (Envelopes) ----------
+    @ViewBuilder private var envelopeTurnover: some View {
+        let early = Dates.day(model.today) <= 10 || PhotoTour.shared.screen == "virada"
+        if early, model.month == model.now, model.isDemo ? !turnedEnvDemo : turnedEnv != model.now, let t = Engine.envelopeTurnover(model.budget, model.now) {
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("\(monthName(t.month).capitalizedFirst) terminou").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    if t.planned > 0 { fact("Valor planejado", t.planned) }
+                    fact("Total gasto", t.spent)
+                    if t.planned > 0 {
+                        fact(t.saved >= 0 ? "Economizou no mês" : "Passou do plano", abs(t.saved), bad: t.saved < 0)
+                    }
+                    if t.withinCount > 0 || t.overCount > 0 {
+                        Text("\(t.withinCount) \(t.withinCount == 1 ? "envelope" : "envelopes") dentro do limite" + (t.overCount > 0 ? " · \(t.overCount) \(t.overCount == 1 ? "passou" : "passaram")" : ""))
+                            .font(.subheadline)
+                            .foregroundStyle(t.overCount > 0 ? Color.miss : Color.good)
+                    }
+                    Button {
+                        withAnimation { if model.isDemo { turnedEnvDemo = true } else { turnedEnv = model.now } }
+                    } label: {
+                        Text("Entendi").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Color.brand)
+                }
+                .padding(.horizontal, 16).padding(.top, 12)
+            }
+            .padding(.top, 12)
+        }
+    }
+
+    // ---------- envelopes fixados ----------
+    @ViewBuilder private var envelopePins: some View {
+        let list = model.pots.filter(\.pinned)
+        let s = model.envelopeSummary(model.now)
+        header("Envelopes fixados")
+        if list.isEmpty {
+            Text("Para fixar um envelope aqui, abra-o em Envelopes e toque em Fixar no Início.")
+                .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)
+        } else {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: size.isAccessibilitySize ? 1 : 3), spacing: 10) {
+                ForEach(list) { p in
+                    let limit = s.values[p.id] ?? 0
+                    let spent = s.spent[p.id] ?? 0
+                    let left = s.remaining(p.id)
+                    let over = limit > 0 && left < 0
+                    Button { sheet = .envelope(p.id) } label: {
+                        VStack(spacing: 6) {
+                            MiniEnvelope(color: over ? .miss : model.color(p.id), width: 40)
+                            Text(p.name).font(.footnote.weight(.medium))
+                            if limit == 0 {
+                                Text(spent > 0 ? "Gasto \(num(spent))" : "Sem limite")
+                                    .font(.caption.weight(.medium)).monospacedDigit()
+                                    .foregroundStyle(Color.soft)
+                            } else {
+                                Text(num(left))
+                                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                                    .foregroundStyle(over ? Color.miss : Color.primary)
+                            }
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6).padding(.vertical, 12).frame(maxWidth: .infinity)
+                        .background(Color.card, in: .rect(cornerRadius: 20)).contentShape(.rect(cornerRadius: 20))
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu { Button("Tirar do Início", systemImage: "pin.slash") { model.pin(p.id, false) } }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.horizontal, side)
+        }
+    }
+    private func invoiceNote(_ c: CardStatus) -> String {
+        if c.isOverdue { return "Venceu \(dayShort(c.displayDue))" }
+        let due = "Vence \(dayShort(c.next.due))"
+        let before = c.list.first { $0.inv == Dates.add(c.next.inv, -1) }?.total ?? 0
+        if before <= 0 || before == c.toPay { return due }
+        return "\(due) · \(num(abs(c.toPay - before))) \(c.toPay < before ? "a menos" : "a mais") que a anterior"
     }
 
     private func header(_ title: String) -> some View { GroupTitle(title: title).padding(.horizontal, side).padding(.top, 18).padding(.bottom, 10) }
@@ -129,11 +246,11 @@ struct HomeView: View {
 
     private var alerts: [Warning] {
         var out: [Warning] = []
-        let free = model.free
-        if free > 0 && model.planStatus?.ready != true {
+        let free = model.free, pots = !model.envelopesMode      // o que é de distribuir some no modo Envelopes
+        if pots && free > 0 && model.planStatus?.ready != true {
             out.append(.init(id: "livre", title: "\(reais(free)) sem pote", detail: "Dinheiro esperando destino", button: "Distribuir",
                              symbol: "drop.fill", color: .potBlue) { model.planFilter = .all; model.planEditing = true; model.section = .month })
-        } else if free < 0 && model.canFix {
+        } else if pots && free < 0 && model.canFix {
             out.append(.init(id: "a-mais", title: "Potes passam do dinheiro", detail: "\(reais(-free)) a mais", button: "Corrigir",
                              symbol: "drop.fill", color: .potOrange) { sheet = .fix })
         }
@@ -151,12 +268,12 @@ struct HomeView: View {
         }
         for c in model.activeCards where c.rolled > 0 && c.lateSince != nil {
             let tag = c.revolving > 0 && c.unpaid == 0 ? "no rotativo" : "atrasada"
-            let owe = c.missing > 0 ? "Falta separar \(num(c.missing))" : "Em aberto: \(num(c.rolled))"
+            let owe = pots && c.missing > 0 ? "Falta separar \(num(c.missing))" : "Em aberto: \(num(c.rolled))"
             out.append(.init(id: "atraso-\(c.id)", title: "Fatura \(c.card.name) \(tag)", detail: "\(owe), venceu \(dayShort(c.lateSince!))", button: "Pagar",
                              symbol: "creditcard.fill", color: CardColor.of(c.card.name).0) { sheet = .pay(c.id) })
         }
         let neg = Engine.negativePots(model.budget, model.calc, model.month)
-        if !neg.cash.isEmpty {
+        if pots && !neg.cash.isEmpty {
             let hole = Engine.shortfall(model.calc, model.month)
             out.append(.init(id: "neg-conta",
                              title: neg.cash.count == 1 ? "\(model.potName(neg.cash[0].id)) negativo" : "\(neg.cash.count) potes negativos",
@@ -167,12 +284,40 @@ struct HomeView: View {
         }
         let loose = model.budget.tx.values.filter(\.lacksPot).count
         if loose > 0 {
-            out.append(.init(id: "sem-pote", title: loose == 1 ? "1 lançamento sem pote" : "\(loose) lançamentos sem pote", detail: "Escolha de onde saiu", button: "Ver",
+            out.append(.init(id: "sem-pote", title: loose == 1 ? "1 lançamento sem \(model.potWord)" : "\(loose) lançamentos sem \(model.potWord)", detail: "Escolha de onde saiu", button: "Ver",
                              symbol: "questionmark", color: .potOrange) { model.logFilter = .noPot; model.section = .log })
         }
-        if !model.pots.isEmpty && model.pots.allSatisfy({ $0.target == nil }) {
+        if pots && !model.pots.isEmpty && model.pots.allSatisfy({ $0.target == nil }) {
             out.append(.init(id: "metas", title: "Diga quanto gasta por mês", detail: "Sem isso nada é sugerido", button: "Definir",
                              symbol: "target", color: .potBlue) { model.planFilter = .all; model.section = .month })
+        }
+        if model.envelopesMode {
+            let envSummary = model.envelopeSummary(model.now)
+            let over = envSummary.overEnvelopes
+            if !over.isEmpty {
+                let first = over[0]
+                let title = over.count == 1 ? "\(model.potName(first.id)) passou do envelope" : "\(over.count) envelopes passaram do limite"
+                let detail = over.count == 1 ? "Passou \(reais(first.over)) de \(reais(first.limit))" : "Total acima: \(reais(over.reduce(0) { $0 + $1.over }))"
+                out.append(.init(id: "env-over", title: title, detail: detail, button: "Ver",
+                                 symbol: "envelope.badge.fill", color: .miss, alertDetail: true) {
+                    if over.count == 1 {
+                        model.month = model.now
+                        sheet = .envelope(first.id)
+                    } else {
+                        model.envelopeFilter = .over
+                        model.month = model.now
+                        model.section = .month
+                    }
+                })
+            }
+            if envSummary.total > 0 && envSummary.left < 0 {
+                out.append(.init(id: "env-total-over", title: "Passou do valor de \(monthName(model.now))",
+                                 detail: "Gastei \(reais(envSummary.spentTotal)) de \(reais(envSummary.total))",
+                                 button: "Ver", symbol: "envelope.badge.fill", color: .miss, alertDetail: true) {
+                    model.month = model.now
+                    model.section = .month
+                })
+            }
         }
         return out
     }
@@ -280,7 +425,10 @@ struct HomeView: View {
     }
     /// Uma frase com o resultado do período. Com as dívidas ocultas, não mostra o valor.
     private var forecast: String {
-        let o = model.outlook, day = dayShort(o.until), planned = model.planStatus != nil
+        let o = model.outlook, day = dayShort(o.until), planned = !model.envelopesMode && model.planStatus != nil
+        if model.envelopesMode && o.missing == 0 {
+            return "O dinheiro das contas cobre o que vence até \(day)" + (o.bills.contains(where: \.isLate) ? ", mas não todas no dia do vencimento." : ".")
+        }
         if o.missing == 0 {
             let text = (planned ? "Com o seu plano, as contas cabem até \(day)" : "As contas cabem até \(day)") + (o.bills.contains(where: \.isLate) ? ", mas não todas no dia do vencimento." : ".")
             if planned { return text }
@@ -323,7 +471,7 @@ struct HomeView: View {
                         .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Color.brand).cardRow()
                 }
             }
-            Text(model.planStatus == nil ? "Conta o dinheiro separado para cada uma, o que está livre e o que está agendado para entrar." : "Segue o seu plano: o que você destinou aos potes não paga contas.")
+            Text(model.envelopesMode ? "Conta o dinheiro que está nas contas e o que está agendado para entrar." : model.planStatus == nil ? "Conta o dinheiro separado para cada uma, o que está livre e o que está agendado para entrar." : "Segue o seu plano: o que você destinou aos potes não paga contas.")
                 .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
         }
     }
@@ -405,7 +553,7 @@ struct FirstAccounts: View {
             Button { sheet = .newAccount(.card) } label: { Row(title: "Adicionar cartão", detail: "Com o que já está na fatura") { Seal(symbol: "creditcard.fill", color: .potIndigo) }.cardRow() }
         }
         .buttonStyle(.plain).padding(.top, 24)
-        Text("Cadastre todas antes de distribuir o dinheiro.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
+        Text(model.envelopesMode ? "Cadastre suas contas e cartões para acompanhar os gastos nos envelopes." : "Cadastre todas antes de distribuir o dinheiro.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
     }
 }
 

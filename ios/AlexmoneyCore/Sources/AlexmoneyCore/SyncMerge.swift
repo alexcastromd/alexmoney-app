@@ -43,8 +43,8 @@ public enum SyncMerge {
         return out
     }
 
-    private static func date(_ iso: String?) -> Date {
-        iso.flatMap { ISO8601DateFormatter().date(from: $0) } ?? .distantPast
+    private static func date(_ iso: String?, using formatter: ISO8601DateFormatter) -> Date {
+        iso.flatMap { formatter.date(from: $0) } ?? .distantPast
     }
 
     private static func copy(_ c: HistoryChange, from s: Budget, into b: inout Budget) {
@@ -59,7 +59,24 @@ public enum SyncMerge {
         case .assigned:
             let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
             if parts.count == 2 { b.assign(parts[0], parts[1], s.assigned[parts[0]]?[parts[1]] ?? 0) }
+        case .envelope:
+            let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
+            if parts.count == 2 { b.setEnvelope(parts[0], parts[1], s.envelopes[parts[0]]?[parts[1]] ?? 0) }
         }
+    }
+
+    private static func isBlank(_ budget: Budget) -> Bool {
+        budget.cats.isEmpty
+            && budget.accounts.isEmpty
+            && budget.tx.isEmpty
+            && budget.loans.isEmpty
+            && budget.recs.isEmpty
+            && budget.groups.isEmpty
+            && budget.settings == Settings()
+            && budget.envelopes.isEmpty
+            && !budget.assigned.values.contains { month in
+                month.values.contains { $0 != 0 }
+            }
     }
 
     /// `base`: o último estado em comum. `remote` e `version`: o que está na nuvem, se já houver.
@@ -68,21 +85,83 @@ public enum SyncMerge {
             return SyncPlan(local: local.budget, merged: local, incoming: [], outgoing: try items(from: Budget(), to: local.budget), conflicts: 0, version: nil)
         }
         // Aparelho novo, ainda sem nada: fica igual à nuvem.
-        let start = local.budget.isEmpty && local.budget.tx.isEmpty && base == nil ? remote.budget : base?.budget ?? Budget()
-        let mine = local.budget.isEmpty && base == nil ? [] : try History.diff(from: start, to: local.budget)
+        let isBlankLocal = base == nil && isBlank(local.budget)
+        let start = isBlankLocal ? remote.budget : (base?.budget ?? Budget())
+        let mine = isBlankLocal ? [] : try History.diff(from: start, to: local.budget)
         let theirs = try History.diff(from: start, to: remote.budget)
         let l = Dictionary(mine.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
         let r = Dictionary(theirs.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
         var merged = start, times = remote.times, conflicts = 0
+        var formatter: ISO8601DateFormatter?
         for k in Set(l.keys).union(r.keys) {
             let useMine: Bool
             if let a = l[k], let b = r[k] {
-                if a.after != b.after || a.op != b.op { conflicts += 1 }
-                useMine = date(local.times[k]) >= date(remote.times[k])
-            } else { useMine = l[k] != nil }
+                if a.after != b.after || a.op != b.op {
+                    // Em meses que eram herdados em `start`, `updateEnvelope` materializa os valores herdados junto com a edição real.
+                    // Se um lado só repetiu o valor herdado e o outro mudou de verdade, aceita a edição real sem gerar conflito falso.
+                    let inheritedResolution: Bool?
+                    if a.entity == .envelope {
+                        let parts = a.id.split(separator: "/", maxSplits: 1).map(String.init)
+                        if parts.count == 2 && start.envelopes[parts[0]] == nil {
+                            let inherited = Engine.envelopePlan(start, parts[0])[parts[1]] ?? 0
+                            let localVal = local.budget.envelopes[parts[0]]?[parts[1]] ?? 0
+                            let remoteVal = remote.budget.envelopes[parts[0]]?[parts[1]] ?? 0
+                            if localVal == inherited && remoteVal != inherited {
+                                inheritedResolution = false
+                            } else if remoteVal == inherited && localVal != inherited {
+                                inheritedResolution = true
+                            } else {
+                                inheritedResolution = nil
+                            }
+                        } else {
+                            inheritedResolution = nil
+                        }
+                    } else {
+                        inheritedResolution = nil
+                    }
+                    if let resolved = inheritedResolution {
+                        useMine = resolved
+                    } else {
+                        conflicts += 1
+                        let f = formatter ?? ISO8601DateFormatter()
+                        formatter = f
+                        useMine = date(local.times[k], using: f) >= date(remote.times[k], using: f)
+                    }
+                } else {
+                    useMine = remote.times[k] == nil && local.times[k] != nil
+                }
+            } else {
+                // Caso especial: mês herdado em `start` onde um lado zerou o envelope (materializando o mês sem a chave)
+                // e o outro lado materializou o mesmo mês mantendo o valor herdado sem alterá-lo. Não ressuscitar o zerado.
+                let single = l[k] ?? r[k]
+                if let ch = single, ch.entity == .envelope {
+                    let parts = ch.id.split(separator: "/", maxSplits: 1).map(String.init)
+                    if parts.count == 2 && start.envelopes[parts[0]] == nil {
+                        let m = parts[0], keyName = parts[1]
+                        let inherited = Engine.envelopePlan(start, m)[keyName] ?? 0
+                        let fromLocal = l[k] != nil
+                        let otherMaterialized = fromLocal ? (remote.budget.envelopes[m] != nil) : (local.budget.envelopes[m] != nil)
+                        let thisVal = fromLocal ? (local.budget.envelopes[m]?[keyName] ?? 0) : (remote.budget.envelopes[m]?[keyName] ?? 0)
+                        if otherMaterialized && thisVal == inherited {
+                            continue
+                        }
+                    }
+                }
+                useMine = l[k] != nil
+            }
             guard let change = useMine ? l[k] : r[k] else { continue }
             copy(change, from: useMine ? local.budget : remote.budget, into: &merged)
             if useMine { times[k] = local.times[k] }
+        }
+        // Proteção contra reset (`resetEnvelopesToInherited`) em um aparelho combinado com edição de 1 envelope no outro:
+        // evita deixar o mês com envelopes vivos mas `_total == nil` (teto R$ 0).
+        for (m, envDict) in merged.envelopes where !envDict.isEmpty && envDict[envelopeTotalKey] == nil {
+            let prevTotal = Engine.envelopePlan(merged, Dates.add(m, -1))[envelopeTotalKey] ?? 0
+            let sumVals = envDict.filter { $0.key != envelopeTotalKey }.values.reduce(0, +)
+            let fallback = prevTotal > 0 ? prevTotal : sumVals
+            if fallback > 0 {
+                merged.setEnvelope(m, envelopeTotalKey, fallback)
+            }
         }
         return SyncPlan(local: local.budget, merged: SyncState(budget: merged, times: times),
                         incoming: try items(from: local.budget, to: merged), outgoing: try items(from: remote.budget, to: merged),
@@ -110,6 +189,13 @@ public enum SyncMerge {
                     let name = cardId(parts[1]).map { "fatura \(now.accounts[$0]?.name ?? "")" } ?? now.cats[parts[1]]?.name ?? "pote"
                     title = "Distribuído em \(name) (\(parts[0].suffix(2))/\(parts[0].prefix(4)))"
                     value = b.assigned[parts[0]]?[parts[1]] ?? 0
+                }
+            case .envelope:
+                let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
+                if parts.count == 2 {
+                    let name = parts[1] == envelopeTotalKey ? "do mês" : (now.cats[parts[1]]?.name ?? "")
+                    title = (name.isEmpty ? "Envelope" : "Envelope \(name)") + " (\(parts[0].suffix(2))/\(parts[0].prefix(4)))"
+                    value = b.envelopes[parts[0]]?[parts[1]] ?? 0
                 }
             }
             let change: String

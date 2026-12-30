@@ -1,3 +1,4 @@
+// [Compartilhado: Potes e Envelopes] Estado principal do app iOS, persistência local, histórico, sincronização e `mode: AppMode`.
 import AlexmoneyCore
 import Foundation
 import Observation
@@ -34,6 +35,8 @@ final class AppModel: SyncHost {
     /// O arquivo existe mas não pôde ser lido: nada é gravado por cima dele.
     private(set) var unreadable = false
     private var historyUnreadable = false
+    @ObservationIgnored private var lastLoadAt: Date?
+    private static let loadRetryWindow: TimeInterval = 2
     private(set) var saveError: String?
     /// Há um orçamento guardado antes de "Apagar tudo".
     private(set) var hasPrevious = false
@@ -42,7 +45,39 @@ final class AppModel: SyncHost {
     struct Arrival: Identifiable { let id = UUID(); var text: String; var copy: Backup? }
     var arrival: Arrival?
     var section = Section.home
+    /// Modo de uso atual: Potes (orçamento com dinheiro real) ou Envelopes (limite mensal de gastos).
+    /// Os lançamentos são os mesmos nos dois modos.
+    var mode: AppMode {
+        didSet {
+            UserDefaults.standard.set(mode == .envelopes, forKey: AppMode.key)
+            if mode != oldValue {
+                planEditing = false
+                planFilter = .all
+                envelopeFilter = .all
+                recalc()
+            }
+        }
+    }
+    /// Atalho booleano para `mode == .envelopes`.
+    var envelopesMode: Bool {
+        get { mode == .envelopes }
+        set { mode = newValue ? .envelopes : .pots }
+    }
+    /// Resumos em cache do mês atual e do mês selecionado na aba Envelopes.
+    private(set) var currentEnvelopes = EnvelopeSummary()
+    private(set) var monthEnvelopes = EnvelopeSummary()
+    /// "pote" ou "envelope", conforme o modo.
+    var potWord: String { mode.itemSingular }
+    var noPotName: String { mode.noItem }
+    func envelopeSummary(_ m: String) -> EnvelopeSummary {
+        if m == month && !monthEnvelopes.month.isEmpty { return monthEnvelopes }
+        if m == now && !currentEnvelopes.month.isEmpty { return currentEnvelopes }
+        return Engine.envelopes(budget, m, today: today)
+    }
+    /// Quanto resta no pote (ou no envelope) para escolher ao registrar.
+    func available(_ m: String, _ id: String) -> Int { envelopesMode ? envelopeSummary(m).remaining(id) : calc.envelope(m, id).avail }
     var planFilter = MonthView.Filter.all
+    var envelopeFilter = EnvelopesView.Filter.all
     /// A folha de distribuir está aberta.
     var planEditing = false
     var showingSettings = false
@@ -61,6 +96,7 @@ final class AppModel: SyncHost {
         }
     }
     private var previous: Budget?
+    private var previousMode: AppMode?
     @ObservationIgnored lazy var sync: SyncController = { let s = SyncController(); s.host = self; return s }()
     private var previousHistory: [HistoryEvent]?
     /// Respostas do guia do começo, enquanto ele está aberto.
@@ -74,6 +110,7 @@ final class AppModel: SyncHost {
     init() {
         // Lê antes da primeira renderização para não mostrar valores por um instante ao abrir o app.
         hideDebts = UserDefaults.standard.bool(forKey: Self.hideDebtsKey)
+        mode = AppMode.current
         month = Dates.month(Dates.from(.now))
         load()
     }
@@ -105,9 +142,9 @@ final class AppModel: SyncHost {
         return budget.isCard(id) && budget.accountList.contains { !$0.isCard && BankPicker.same($0.label, name) } ? "Cartão \(name)" : name
     }
     func potName(_ id: String?) -> String {
-        guard let id, id != noCategory else { return "Sem pote" }
+        guard let id, id != noCategory else { return noPotName }
         if let c = cardId(id) { return "Fatura \(accountName(c))" }
-        return budget.cats[id]?.name ?? "Pote removido"
+        return budget.cats[id]?.name ?? "\(potWord.capitalizedFirst) removido"
     }
 
     // ---------- mudanças ----------
@@ -121,14 +158,16 @@ final class AppModel: SyncHost {
         var b = budget
         try edit(&b)
         let afterUser = b
-        Engine.postDue(&b, today: today)
+        let posted = Engine.postDue(&b, today: today)
         let afterDue = b
-        previous = budget; previousHistory = nil; finished = nil
+        previous = budget; previousHistory = nil; previousMode = nil; finished = nil
         budget = b
         recalc(); save()
         if saveError == nil {
             appendHistory(action: action, source: source, label: label ?? message, before: before, after: afterUser)
-            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue)
+            if posted > 0 {
+                appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue)
+            }
         }
         toast = message.map { Toast(text: $0, canUndo: true) }
     }
@@ -137,8 +176,14 @@ final class AppModel: SyncHost {
         guard let p = previous else { return }
         let before = budget
         let restoredHistory = previousHistory
-        budget = p; previous = nil; previousHistory = nil; toast = nil
-        recalc(); save()
+        let restoredMode = previousMode
+        budget = p; previous = nil; previousHistory = nil; previousMode = nil; toast = nil
+        if let restoredMode, restoredMode != mode {
+            mode = restoredMode
+        } else {
+            recalc()
+        }
+        save()
         if let g = finished {
             saveDraft(g); finished = nil
             if saveError == nil { appendHistory(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p) }
@@ -151,6 +196,10 @@ final class AppModel: SyncHost {
                 try? saveHistory()
             }
             discardPrevious()   // desfez o "Apagar tudo"
+        } else if let restoredHistory {
+            history = restoredHistory
+            historyUnreadable = false
+            try? saveHistory()
         } else if saveError == nil {
             appendHistory(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p)
         }
@@ -164,9 +213,27 @@ final class AppModel: SyncHost {
         today = d
         if followed { month = now }
         if var g = guide { g.resume(today: d); guide = g }
-        if !unreadable && !budget.isEmpty {
-            change(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado") { _ in }
-        } else { recalc() }
+        postDueIfNeeded()
+    }
+
+    private func postDueIfNeeded() {
+        guard !unreadable && !budget.isEmpty else {
+            recalc()
+            return
+        }
+        let before = budget
+        var b = budget
+        let posted = Engine.postDue(&b, today: today)
+        guard posted > 0 else {
+            recalc()
+            return
+        }
+        previous = before; previousHistory = nil; finished = nil
+        budget = b
+        recalc(); save()
+        if saveError == nil {
+            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: before, after: b)
+        }
     }
 
     private func recalc() {
@@ -182,7 +249,9 @@ final class AppModel: SyncHost {
             planStatus = Engine.planStatus(budget, calc, today: today)
             planned = (budget, today)
         }
-        outlook = Engine.outlook(budget, calc, today: today, plan: planStatus)
+        outlook = Engine.outlook(budget, calc, today: today, plan: envelopesMode ? nil : planStatus, pooled: envelopesMode)
+        currentEnvelopes = Engine.envelopes(budget, now, today: today)
+        monthEnvelopes = month == now ? currentEnvelopes : Engine.envelopes(budget, month, today: today)
         rescheduleNotices()
     }
 
@@ -208,7 +277,9 @@ final class AppModel: SyncHost {
     /// Com o iPhone bloqueado o orçamento não abre: o aviso espera e entra quando o app for aberto.
     func logNotice(_ n: Notice) -> String {
         refreshDay()
-        if unreadable { load() }
+        if unreadable, lastLoadAt.map({ abs(Date.now.timeIntervalSince($0)) >= Self.loadRetryWindow }) ?? true {
+            load()
+        }
         if unreadable || isDemo || guide != nil {
             var waiting = waitingNotices()
             waiting.append(n)
@@ -219,47 +290,87 @@ final class AppModel: SyncHost {
         return record(n)
     }
 
+    private enum ParsedNotice {
+        case ok(Tx, key: String)
+        case skip(String)
+    }
+
     func drainNotices() {
         if unreadable || isDemo || guide != nil || budget.isEmpty { return }
         let waiting = waitingNotices()
         if waiting.isEmpty { return }
-        var remaining: [Notice] = []
-        for (idx, n) in waiting.enumerated() {
-            let before = budget
-            _ = record(n)
-            if saveError != nil {
-                if budget != before { budget = before; previous = nil; recalc() }
-                remaining = Array(waiting[idx...])
-                break
+        let before = budget
+        var b = budget
+        var seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
+        var mutated = false
+        for n in waiting {
+            guard case .ok(let t, let key) = parseNotice(n, in: b, seen: seen) else { continue }
+            do {
+                try b.validate(t, today: today)
+                b.put(t)
+                seen = markSeen(seen, key: key, at: n.at)
+                mutated = true
+            } catch {
+                continue
             }
         }
-        if remaining.isEmpty {
+        if !mutated {
             UserDefaults.standard.removeObject(forKey: Self.queue)
-        } else {
-            UserDefaults.standard.set(try? JSONEncoder().encode(remaining), forKey: Self.queue)
+            return
         }
+        let afterUser = b
+        Engine.postDue(&b, today: today)
+        let afterDue = b
+        budget = b
+        recalc(); save()
+        if saveError != nil {
+            budget = before; previous = nil; recalc()
+            return
+        }
+        previous = before; previousHistory = nil; finished = nil
+        UserDefaults.standard.set(seen, forKey: Self.last)
+        UserDefaults.standard.removeObject(forKey: Self.queue)
+        appendHistory(action: "shortcut", source: .shortcut, label: "Lançado pelo atalho", before: before, after: afterUser)
+        if afterDue != afterUser {
+            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue)
+        }
+        toast = Toast(text: "Lançado pelo atalho", canUndo: true)
     }
 
     private func waitingNotices() -> [Notice] {
         UserDefaults.standard.data(forKey: Self.queue).flatMap { try? JSONDecoder().decode([Notice].self, from: $0) } ?? []
     }
 
-    private func record(_ n: Notice) -> String {
+    private func parseNotice(_ n: Notice, in b: Budget, seen: [String: Double]) -> ParsedNotice {
         let read: BankNotice?
         if let v = Importer.money(n.value), v > 0 {
-            read = BankNotice(kind: .expense, v: v, place: n.place, card: n.account.flatMap { budget.accounts[$0]?.isCard } ?? !Importer.plain(n.from).contains("debito"))
+            read = BankNotice(kind: .expense, v: v, place: n.place, card: n.account.flatMap { b.accounts[$0]?.isCard } ?? !Importer.plain(n.from).contains("debito"))
         } else { read = Importer.readNotice(n.text) }
-        guard let read else { return "Não reconheci uma compra nesse texto. Nada foi lançado." }
-        guard var t = Importer.entry(budget, read, text: n.text, from: n.from, today: n.date) else { return "Cadastre a conta ou o cartão no app antes." }
-        if let a = n.account, budget.accounts[a] != nil { t.acc = a; if !budget.isCard(a) { t.n = 1 } }
-        if t.kind == .expense, let p = n.pot, budget.cats[p] != nil { t.cat = p }
+        guard let read else { return .skip("Não reconheci uma compra nesse texto. Nada foi lançado.") }
+        guard var t = Importer.entry(b, read, text: n.text, from: n.from, today: n.date) else { return .skip("Cadastre a conta ou o cartão no app antes.") }
+        if let a = n.account, b.accounts[a] != nil { t.acc = a; if !b.isCard(a) { t.n = 1 } }
+        if t.kind == .expense, let p = n.pot, b.cats[p] != nil { t.cat = p }
         // A Carteira e o app do banco podem avisar a mesma compra, um logo depois do outro.
-        let key = "\(t.kind.rawValue) \(t.v)", seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
-        if n.manual != true, let before = seen[key], abs(n.at - before) < 120 { return "Essa compra já foi lançada." }
+        let key = "\(t.kind.rawValue) \(t.v)"
+        if n.manual != true, let before = seen[key], abs(n.at - before) < 120 { return .skip("Essa compra já foi lançada.") }
+        return .ok(t, key: key)
+    }
+
+    private func markSeen(_ seen: [String: Double], key: String, at: Double) -> [String: Double] {
+        seen.filter { abs(at - $0.value) < 120 }.merging([key: at]) { $1 }
+    }
+
+    private func record(_ n: Notice) -> String {
+        let seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
+        let t: Tx, key: String
+        switch parseNotice(n, in: budget, seen: seen) {
+        case .ok(let parsed, let k): t = parsed; key = k
+        case .skip(let message): return message
+        }
         do { try change("Lançado pelo atalho", action: "shortcut", source: .shortcut) { b in try b.validate(t, today: today); b.put(t) } }
         catch { return (error as? Invalid)?.message ?? "Não consegui lançar." }
         if saveError != nil { return "Lançado, mas não consegui salvar. Abra o app." }
-        UserDefaults.standard.set(seen.filter { abs(n.at - $0.value) < 120 }.merging([key: n.at]) { $1 }, forKey: Self.last)
+        UserDefaults.standard.set(markSeen(seen, key: key, at: n.at), forKey: Self.last)
         return "Lançado \(reais(t.v))" + (t.desc.isEmpty ? "" : " em \(t.desc)") + ", \(accountName(t.acc))."
     }
 
@@ -268,14 +379,29 @@ final class AppModel: SyncHost {
         refreshDay()
         if unreadable { load() }
         if unreadable || budget.isEmpty { return "Abra o Alexmoney primeiro." }
+        if envelopesMode {
+            let s = envelopeSummary(now)
+            if s.total == 0 { return "Você gastou \(reais(s.spentTotal)) neste mês." }
+            return s.left < 0 ? "Passou \(reais(-s.left)) do valor do mês." : "Ainda pode gastar \(reais(s.left))."
+        }
         let v = Engine.free(calc, now)
         return v < 0 ? "Faltam \(reais(-v))." : "Para distribuir: \(reais(v))."
     }
     func spokenBalance(_ id: String) -> String {
         refreshDay()
         if unreadable { load() }
-        guard let p = budget.cats[id] else { return "Não achei esse pote." }
-        return "\(p.name): \(reais(calc.envelope(now, id).avail))."
+        if unreadable || budget.isEmpty { return "Abra o Alexmoney primeiro." }
+        guard let p = budget.cats[id] else { return "Não achei esse \(potWord)." }
+        if envelopesMode {
+            let s = envelopeSummary(now)
+            guard let limit = s.values[id], limit > 0 else {
+                let spent = s.spent[id] ?? 0
+                return spent > 0 ? "\(p.name) não tem limite neste mês; você já gastou \(reais(spent))." : "\(p.name) não tem envelope neste mês."
+            }
+            let rem = s.remaining(id)
+            return rem < 0 ? "\(p.name) passou \(reais(-rem)) do limite." : "\(p.name): ainda pode gastar \(reais(rem))."
+        }
+        return "\(p.name): \(reais(available(now, id)))."
     }
 
     // ---------- sincronização ----------
@@ -306,6 +432,7 @@ final class AppModel: SyncHost {
     private static let oldHistory = URL.applicationSupportDirectory.appending(path: "alexmoney-historico-anterior.jsonl")
 
     private func load() {
+        lastLoadAt = .now
         isDemo = false; previous = nil; previousHistory = nil; unreadable = false; historyUnreadable = false
         budget = Budget(); history = []
         if FileManager.default.fileExists(atPath: Self.file.path) {
@@ -322,7 +449,7 @@ final class AppModel: SyncHost {
         }
         hasDraft = FileManager.default.fileExists(atPath: Self.draft.path)
         hasPrevious = FileManager.default.fileExists(atPath: Self.old.path)
-        if budget.isEmpty { recalc() } else { change(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado") { _ in } }
+        postDueIfNeeded()
         previous = nil
     }
 
@@ -409,7 +536,8 @@ final class AppModel: SyncHost {
                 theme: saved.string(forKey: Theme.key),
                 turned: saved.string(forKey: "virada"),
                 hideDebts: hideDebts,
-                dueNotices: saved.bool(forKey: DueNotices.key)
+                dueNotices: saved.bool(forKey: DueNotices.key),
+                envelopesMode: envelopesMode
             ),
             history: history,
             exportedAt: Dates.isoTimestamp(),
@@ -443,14 +571,29 @@ final class AppModel: SyncHost {
         if let hide = copy.phone.hideDebts { hideDebts = hide }
         if let due = copy.phone.dueNotices { UserDefaults.standard.set(due, forKey: DueNotices.key) }
         guide = nil; guidePlan = nil; logFilter = .all; openAccount = nil
+        let oldHistory = history
+        let oldMode = mode
         history = copy.history
         try saveHistory()
         let restored = copy.budget()
         var afterDue = restored
         Engine.postDue(&afterDue, today: today)
-        previous = broken ? nil : budget; previousHistory = nil; finished = nil
+        previous = broken ? nil : budget; previousHistory = broken ? nil : oldHistory; previousMode = broken ? nil : oldMode; finished = nil
         budget = afterDue
-        recalc(); save()
+        let targetMode: AppMode
+        if let env = copy.phone.envelopesMode {
+            targetMode = env ? .envelopes : .pots
+        } else if restored.envelopes.isEmpty {
+            targetMode = .pots
+        } else {
+            targetMode = mode
+        }
+        if targetMode != mode {
+            mode = targetMode       // didSet já chama recalc() com o budget novo
+        } else {
+            recalc()
+        }
+        save()
         if saveError == nil {
             appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: restored, after: afterDue)
         }
@@ -545,6 +688,7 @@ final class AppModel: SyncHost {
     func openGuide() {
         var g = (try? Data(contentsOf: Self.draft)).flatMap { try? JSONDecoder().decode(Guide.self, from: $0) } ?? Guide(today: today)
         g.resume(today: today)
+        if envelopesMode && g.step == .give { g.step = .pots }
         guide = g
         go(to: g.step)
     }
@@ -570,7 +714,8 @@ final class AppModel: SyncHost {
     func finishGuide() {
         guard let g = guide, !isDemo else { return }
         let base = guideBase
-        change("Orçamento montado", action: "guide", source: .guide) { $0 = g.finish(on: base, today: today) }
+        let useEnvelopes = envelopesMode
+        change("Orçamento montado", action: "guide", source: .guide) { $0 = g.finish(on: base, today: today, envelopes: useEnvelopes) }
         finished = g; guide = nil; guidePlan = nil; month = now; section = .home
         if saveError != nil { saveDraft(g); return }          // sem gravar o orçamento, as respostas continuam guardadas
         hasDraft = false
@@ -592,6 +737,18 @@ final class AppModel: SyncHost {
     #endif
 
     func begin() { change(action: "begin", source: .manual, label: "Orçamento iniciado") { $0 = Seed.starter() } }
-    func startDemo() { guide = nil; showingSettings = false; isDemo = true; previous = nil; budget = Seed.demo(today: today); for id in ["mer", "res", "via"] { budget.cats[id]?.pinned = true }; month = now; section = .home; change { _ in } }
+    func startDemo() {
+        guide = nil; showingSettings = false; isDemo = true; previous = nil
+        budget = Seed.demo(today: today)
+        for id in ["mer", "res", "via"] { budget.cats[id]?.pinned = true }
+        month = now; section = .home
+        if envelopesMode {
+            var vals = Engine.envelopeSuggestion(budget, now)
+            if vals["via"] == nil { vals["via"] = 40_000 }
+            let total = max(500_000, vals.values.reduce(0, +) + 50_000)
+            budget.setEnvelopes(now, total: total, values: vals)
+        }
+        change { _ in }
+    }
     func leaveDemo() { guide = nil; showingSettings = false; toast = nil; month = now; section = .home; load() }
 }

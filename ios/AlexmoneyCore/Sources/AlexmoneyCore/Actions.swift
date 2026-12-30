@@ -89,7 +89,14 @@ extension Budget {
         if !loan.since.isEmpty && date < loan.since { throw Invalid("A data não pode ser anterior ao início do empréstimo.") }
         let m = Dates.month(date)
         guard !Engine.loanPaidThisMonth(self, loan, month: m) else { throw Invalid("A parcela deste mês já foi paga.") }
-        let t = Tx(id: "loan-\(loan.id)-\(m)", kind: .expense, acc: acc, cat: loan.cat, v: amount, date: date, desc: loan.name)
+        let baseId = "loan-\(loan.id)-\(m)"
+        var txId = baseId
+        var seq = 2
+        while tx[txId] != nil {
+            txId = "\(baseId)-\(seq)"
+            seq += 1
+        }
+        let t = Tx(id: txId, kind: .expense, acc: acc, cat: loan.cat, v: amount, date: date, desc: loan.name)
         try validate(t, today: today)
         put(t)
         // Se havia agendado de gasto para o mesmo pote neste mês, avança para não lançar em dobro depois.
@@ -175,13 +182,37 @@ extension Budget {
         cats[l.cat]?.target = nil
     }
 
-    /// Se o pote já foi usado, só esconde, para o histórico continuar. Devolve true se escondeu.
-    public mutating func removeCategory(_ id: String, available: Int) throws -> Bool {
-        if available != 0 { throw Invalid("Este pote ainda tem saldo. Mova o dinheiro ou cubra o estouro antes.") }
+    /// Se o pote/envelope já foi usado, só esconde, para o histórico continuar. Devolve true se escondeu.
+    /// No Modo Envelopes (`ignoreBalance: true`, `fromMonth: now`):
+    /// - o saldo do Modo Potes não impede a remoção;
+    /// - preserva `Pot.target` caso o usuário volte para Potes;
+    /// - não apaga retroativamente limites de meses passados (`m < fromMonth`).
+    public mutating func removeCategory(_ id: String, available: Int, ignoreBalance: Bool = false, fromMonth: String? = nil) throws -> Bool {
+        if !ignoreBalance && available != 0 { throw Invalid("Este pote ainda tem saldo. Mova o dinheiro ou cubra o estouro antes.") }
+        let hasPastEnvelope = fromMonth.map { from in
+            envelopes.contains { $0.key < from && ($0.value[id] ?? 0) != 0 }
+        } ?? false
         let used = recs.values.contains { $0.tx.cat == id || $0.tx.taxCat == id }
             || tx.values.contains { t in t.cat == id || t.taxCat == id || (t.split ?? []).contains { $0.cat == id } }
             || assigned.values.contains { ($0[id] ?? 0) != 0 }
-        if used { cats[id]?.hidden = true; cats[id]?.target = nil } else { cats[id] = nil }
+            || hasPastEnvelope
+        if let from = fromMonth {
+            let hadInherited = envelopes[from] == nil && (Engine.envelopePlan(self, from)[id] ?? 0) > 0
+            if hadInherited {
+                updateEnvelope(from, id, 0)
+            }
+            for m in Array(envelopes.keys) where m >= from {
+                setEnvelope(m, id, 0)
+            }
+        } else {
+            for m in Array(envelopes.keys) { setEnvelope(m, id, 0) }
+        }
+        if used {
+            cats[id]?.hidden = true
+            if !ignoreBalance { cats[id]?.target = nil }
+        } else {
+            cats[id] = nil
+        }
         return used
     }
 
