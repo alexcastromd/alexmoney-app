@@ -515,6 +515,10 @@ public enum Engine {
             if env.overCash > 0 { cash.append(NegativePot(id: c.id, value: env.overCash)) }
             if env.overCard > 0 { card.append(NegativePot(id: c.id, value: env.overCard)) }
         }
+        for a in b.accountList where a.isCard && !a.archived {
+            let key = cardKey(a.id), env = calc.envelope(m, key)
+            if env.overCash > 0 { cash.append(NegativePot(id: key, value: env.overCash)) }
+        }
         return NegativePots(cash: cash, card: card)
     }
 
@@ -893,6 +897,7 @@ public enum Engine {
         func cardDate(_ id: String) -> String { card(id).map { $0.rolled > 0 ? "" : $0.next.due } ?? "" }   // fatura vencida vem antes
 
         for c in cats { give(c.id, calc.envelope(m, c.id).overCash) }                           // 1. o que já saiu da conta a mais
+        for a in cards { give(cardKey(a.id), calc.envelope(m, cardKey(a.id)).overCash) }
         for c in cats where c.essential { give(c.id, need(c, soon[c.id] ?? 0).need) }           // 2. essenciais
 
         var debts: [Due] = []                                                                   // 3. o mínimo de cada dívida
