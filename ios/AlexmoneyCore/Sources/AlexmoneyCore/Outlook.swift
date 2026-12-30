@@ -64,9 +64,18 @@ extension Engine {
     /// Cada conta usa primeiro o dinheiro do próprio pote, depois o livre e, por fim, o que entrar, em ordem de data.
     /// O mesmo dinheiro nunca paga duas contas, e o que está em outros potes não é usado.
     /// Com `plan`, a previsão segue o que a pessoa planejou para o dinheiro que vai entrar: o que foi para os potes não paga contas.
-    public static func outlook(_ b: Budget, _ calc: Calc, today: String, days: Int = outlookDays, plan: PlanStatus? = nil, pooled: Bool = false) -> Outlook {
+    public static func outlook(
+        _ b: Budget,
+        _ calc: Calc,
+        today: String,
+        days: Int = outlookDays,
+        plan: PlanStatus? = nil,
+        pooled: Bool = false,
+        invoices precomputedInvoices: [String: Invoices]? = nil,
+        advances precomputedAdvances: [Advance]? = nil
+    ) -> Outlook {
         let last = Dates.add(days: days, to: today), month = Dates.month(today)
-        var bills = self.bills(b, today: today, days: days)
+        var bills = self.bills(b, today: today, days: days, invoices: precomputedInvoices)
         let inflows = self.inflows(b, today: today, days: days)
 
         // O estouro em dinheiro deste mês sai do livre no mês que vem.
@@ -85,7 +94,7 @@ extension Engine {
 
         // O que outra pessoa adiantou só paga contas dela.
         var held: [String: Int] = [:]
-        for a in advances(b) { held[person(a.who), default: 0] += a.value }
+        for a in precomputedAdvances ?? advances(b) { held[person(a.who), default: 0] += a.value }
 
         // Dinheiro reservado pelo plano: o que já existe sai do livre, e o resto sai do que entrar no mês dele.
         var planned = Dictionary((plan?.items ?? []).map { ($0.key, $0.value) }, uniquingKeysWith: +)
@@ -141,15 +150,16 @@ extension Engine {
     }
 
     /// O que vence no período, com o que já venceu e não foi pago em primeiro lugar.
-    private static func bills(_ b: Budget, today: String, days: Int) -> [Bill] {
+    private static func bills(_ b: Budget, today: String, days: Int, invoices precomputed: [String: Invoices]? = nil) -> [Bill] {
+        let cardInvoices = precomputed ?? allInvoices(b, today: today)
         var out: [Bill] = [], rolled: [String: Int] = [:]
         for card in b.accountList where card.isCard && !card.archived {
-            let r = invoices(b, card.id, today: today)
+            let r = cardInvoices[card.id] ?? invoices(b, card.id, today: today)
             guard r.rolled > 0, let first = r.list.first(where: \.late) else { continue }
             rolled[card.id] = r.rolled
             out.append(Bill(id: "vencida-\(card.id)", date: today, name: "Fatura \(card.name)", amount: r.rolled, source: .invoice(card: card.id), overdue: first.due))
         }
-        for r in reminders(b, today: today, days: days) {
+        for r in reminders(b, today: today, days: days, invoices: cardInvoices) {
             var amount = r.amount
             if case .invoice(let c) = r.source { amount -= rolled.removeValue(forKey: c) ?? 0 }      // a vencida já tem a sua linha
             if amount > 0 { out.append(Bill(id: r.id, date: r.due, name: r.name, amount: amount, source: r.source)) }

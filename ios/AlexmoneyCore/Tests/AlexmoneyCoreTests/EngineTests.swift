@@ -1006,4 +1006,127 @@ func cardShortfallDeductsVisiblePotOverCard() {
     #expect(Engine.leftOut(future, calc, "2026-02", today: today) == [LeftOut(key: "mer", value: 60_000)])
 }
 
+@Test("allInvoices e cardStatus reutilizando faturas batem com o cálculo individual, inclusive arquivados e ordem por (data, id)")
+func allInvoicesAndCardStatusMatchIndividual() throws {
+    var b = mk([
+        start(200_000, "cc", "2026-01-01"),
+        start(5_000, "old", "2026-01-01"),
+        buy("nu", "mer", 12_000, "2026-01-02"),
+        buy("nu", "laz", 8_000, "2026-01-02"),
+        buy("nu", "mer", 30_000, "2026-01-10", n: 3),
+        buy("nu", "mer", 2_500, "2026-01-15", kind: .refund),
+        Tx(kind: .adjust, acc: "nu", v: 400, date: "2026-01-15"),
+        pay("nu", 10_000, "2026-01-12"),
+        Tx(kind: .transfer, acc: "nu", to: "it", v: 4_000, date: "2026-01-20"),
+        buy("it", "mer", 15_000, "2026-01-18"),
+        buy("old", "laz", 6_000, "2026-01-05"),
+    ], ["2026-02": ["card:nu": 15_000, "card:it": 5_000]])
+    b.accounts["old"] = Account(id: "old", name: "Antigo", type: .card, close: 5, due: 15, ord: 2, archived: true)
+    b.accounts["empty"] = Account(id: "empty", name: "Vazio", type: .card, close: 10, due: 20, ord: 3)
+
+    let today = "2026-02-15"
+    let calc = Engine.compute(b, until: "2026-06")
+    let batched = Engine.allInvoices(b, today: today)
+
+    #expect(Set(batched.keys) == Set(["nu", "it", "old", "empty"]))
+    for id in ["nu", "it", "old", "empty"] {
+        let single = Engine.invoices(b, id, today: today)
+        let precomputed = try #require(batched[id])
+        #expect(precomputed.rolled == single.rolled)
+        #expect(precomputed.credit == single.credit)
+        #expect(precomputed.list.count == single.list.count)
+        for (a, c) in zip(precomputed.list, single.list) {
+            #expect(a.inv == c.inv && a.close == c.close && a.due == c.due)
+            #expect(a.total == c.total && a.paid == c.paid && a.open == c.open)
+            #expect(a.late == c.late && a.revolving == c.revolving && a.status == c.status)
+            #expect(a.items.map { "\($0.date)|\($0.tx.id)|\($0.out)|\($0.cat)|\($0.k)|\($0.part)" } ==
+                    c.items.map { "\($0.date)|\($0.tx.id)|\($0.out)|\($0.cat)|\($0.k)|\($0.part)" })
+        }
+        let s1 = try #require(Engine.cardStatus(b, calc, id, today: today, invoices: precomputed))
+        let s2 = try #require(Engine.cardStatus(b, calc, id, today: today))
+        #expect(s1.id == s2.id && s1.next.inv == s2.next.inv && s1.rolled == s2.rolled)
+        #expect(s1.toPay == s2.toPay && s1.set == s2.set && s1.missing == s2.missing)
+        #expect(s1.owed == s2.owed && s1.future == s2.future && s1.spare == s2.spare)
+        #expect(s1.uncovered == s2.uncovered && s1.minPayment == s2.minPayment)
+        #expect(s1.list.map(\.inv) == s2.list.map(\.inv))
+    }
+}
+
+@Test("loanTotal pré-agrega pagamentos mensais com juros, amortização e limite de 1200")
+func loanTotalPreaggregatedMatchesStatus() {
+    let b = mk([
+        buy("cc", "fin", 50_000, "2026-01-10"),
+        buy("cc", "fin", 150_000, "2026-02-10"),
+        buy("cc", "fin", 50_000, "2026-03-10"),
+        buy("cc", "fin", 10_000, "2026-03-12", kind: .refund),
+    ])
+    let withRate = Loan(id: "l1", name: "Carro", cat: "fin", parcel: 50_000, left: 24, rate: 1.2, since: "2026-01-01")
+    let targetLeft = 18
+    let total = Engine.loanTotal(b, withRate, left: targetLeft)
+    var probe = withRate
+    probe.left = total
+    #expect(Engine.loanStatus(b, probe).left == targetLeft)
+
+    let unchanged = Engine.loanStatus(b, withRate).left
+    #expect(Engine.loanTotal(b, withRate, left: unchanged) == withRate.left)
+
+    let zeroRate = Loan(id: "l2", name: "Sem juros", cat: "fin", parcel: 50_000, left: 10, rate: 0, since: "2026-01-01")
+    let zeroTotal = Engine.loanTotal(b, zeroRate, left: 12)
+    var zeroProbe = zeroRate
+    zeroProbe.left = zeroTotal
+    #expect(Engine.loanStatus(b, zeroProbe).left == 12)
+
+    let capped = Engine.loanTotal(b, withRate, left: 1199)
+    #expect(capped == 1200)
+}
+
+@Test("assignLike pré-agrega valores movidos por parcelamento em mês atual e anterior")
+func assignLikePreaggregatedMovedMatchesAllModes() {
+    var m1 = Tx(kind: .expense, acc: "nu", cat: "par", v: 30_000, date: "2026-01-10", n: 3)
+    m1.moved = 6_000
+    var m2 = Tx(kind: .expense, acc: "it", cat: "par", v: 20_000, date: "2026-02-05", n: 2)
+    m2.moved = 4_000
+    let b = mk(
+        [
+            start(500_000, "cc", "2026-01-01"),
+            buy("cc", "mer", 12_000, "2026-01-15"),
+            buy("cc", "laz", 9_000, "2026-01-20"),
+            m1,
+            m2,
+        ],
+        [
+            "2026-01": ["mer": 15_000, "par": 8_000, "card:nu": -2_000, "card:it": 3_000],
+            "2026-02": ["mer": 5_000, "par": 4_000, "card:nu": 1_000, "card:it": -4_000],
+        ],
+        [Pot(id: "par", name: "Parcelamento", ord: 2)]
+    )
+    let calc = Engine.compute(b, until: "2026-03")
+
+    // .last:
+    // mer: prev 15_000 - now 5_000 = +10_000
+    // par: (prev 8_000 - movedPrev 6_000) + movedCur 4_000 = 6_000; diff = 6_000 - 4_000 = +2_000
+    // card:nu: (prev -2_000 - movedPrev(-6_000)) + movedCur 0 = 4_000; diff = 4_000 - 1_000 = +3_000
+    // card:it: (prev 3_000 - movedPrev 0) + movedCur(-4_000) = -1_000; diff = -1_000 - (-4_000) = +3_000
+    #expect(map(Engine.assignLike(b, calc, "2026-02", .last)) == [
+        "mer": 10_000,
+        "par": 2_000,
+        "card:nu": 3_000,
+        "card:it": 3_000,
+    ])
+
+    // .zero mantém apenas movedCur (par = +4_000, card:it = -4_000), zerando os demais
+    #expect(map(Engine.assignLike(b, calc, "2026-02", .zero)) == [
+        "mer": -5_000,
+        "card:nu": -1_000,
+    ])
+
+    // .spent e .avg ignoram cartões e somam movedCur em par
+    let spent = map(Engine.assignLike(b, calc, "2026-02", .spent))
+    #expect(spent["mer"] == 7_000)
+    #expect(spent["laz"] == 9_000)
+    #expect(spent["card:nu"] == nil && spent["card:it"] == nil)
+    #expect(spent["par"] == 10_000)
+}
+
+
 
