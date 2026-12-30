@@ -4,29 +4,62 @@ import SwiftUI
 /// Registrar e editar: o essencial em poucas linhas e o resto numa barra presa ao teclado, sem rolar a tela.
 struct TxForm: View {
     enum Mode { case new, edit(String), recurring(String), pay(String), interest(String), transfer(String), topUp(String), refund(String), receive(String) }
+    private struct Entry {
+        var initial: Tx
+        var isNew = true
+        var smart = false
+        var rec: Recurring? = nil
+    }
     @Environment(AppModel.self) private var model
     var mode: Mode
+    @State private var loaded: Entry?
 
     var body: some View {
-        let b = model.budget
+        if let entry = loaded ?? resolve(model.budget) {
+            TxEditor(initial: entry.initial, isNew: entry.isNew, smart: entry.smart, rec: entry.rec)
+                .onAppear { if loaded == nil { loaded = entry } }
+        } else {
+            FormSheet(title: missingTitle, confirm: nil, action: {}) {
+                Text(missingMessage).foregroundStyle(Color.soft)
+            }
+        }
+    }
+
+    private func resolve(_ b: Budget) -> Entry? {
         switch mode {
-        case .new: TxEditor(initial: Tx(acc: usual, date: model.today), smart: true)
-        case .edit(let id): if let t = b.tx[id] { TxEditor(initial: t, isNew: false) }
-        case .recurring(let id): if let r = b.recs[id] { TxEditor(initial: r.next(), isNew: false, rec: r) }
-        case .pay(let card): TxEditor(initial: Tx(kind: .transfer, acc: model.cashAccounts.first?.id ?? "", to: card, v: model.card(card)?.toPay ?? 0, date: model.today, desc: "Pagamento da fatura"))
-        case .transfer(let id): TxEditor(initial: Tx(kind: .transfer, acc: id, to: model.cashAccounts.first { $0.id != id }?.id, date: model.today))
+        case .new: return Entry(initial: Tx(acc: usual, date: model.today), smart: true)
+        case .edit(let id): return b.tx[id].map { Entry(initial: $0, isNew: false) }
+        case .recurring(let id): return b.recs[id].map { Entry(initial: $0.next(), isNew: false, rec: $0) }
+        case .pay(let card): return Entry(initial: Tx(kind: .transfer, acc: model.cashAccounts.first?.id ?? "", to: card, v: model.card(card)?.toPay ?? 0, date: model.today, desc: "Pagamento da fatura"))
+        case .transfer(let id): return Entry(initial: Tx(kind: .transfer, acc: id, to: model.cashAccounts.first { $0.id != id }?.id, date: model.today))
         case .topUp(let id):
             // Leva para a conta o que falta, da que tem mais saldo.
             let from = model.cashAccounts.filter { $0.id != id }.max { Engine.accountBalance(b, $0.id) < Engine.accountBalance(b, $1.id) }
-            TxEditor(initial: Tx(kind: .transfer, acc: from?.id ?? "", to: id, v: Engine.accountGaps(b, today: model.today).first { $0.id == id }?.lack ?? 0, date: model.today))
-        case .refund(let id): if let t = b.tx[id] { TxEditor(initial: Engine.refund(of: t, b.accounts, today: model.today)) }
+            return Entry(initial: Tx(kind: .transfer, acc: from?.id ?? "", to: id, v: Engine.accountGaps(b, today: model.today).first { $0.id == id }?.lack ?? 0, date: model.today))
+        case .refund(let id): return b.tx[id].map { Entry(initial: Engine.refund(of: $0, b.accounts, today: model.today)) }
         case .receive(let id):
             // Ao salvar, a dívida some da lista antes de a janela fechar: o formulário não pode depender dela.
-            if let t = b.tx[id] {
+            return b.tx[id].map { t in
                 let left = Engine.receivables(b).first { $0.id == id }?.left ?? 0
-                TxEditor(initial: Tx(kind: .income, acc: model.cashAccounts.first?.id ?? "", v: left, date: model.today, desc: owedTitle(Receivable(tx: t, left: left)), payback: id))
+                return Entry(initial: Tx(kind: .income, acc: model.cashAccounts.first?.id ?? "", v: left, date: model.today, desc: owedTitle(Receivable(tx: t, left: left)), payback: id))
             }
-        case .interest(let acc): TxEditor(initial: Tx(acc: acc, cat: b.cats["jur"] == nil ? nil : "jur", date: model.today, desc: b.isCard(acc) ? "Juros" : "Juros do cheque especial"))
+        case .interest(let acc): return Entry(initial: Tx(acc: acc, cat: b.cats["jur"] == nil ? nil : "jur", date: model.today, desc: b.isCard(acc) ? "Juros" : "Juros do cheque especial"))
+        }
+    }
+
+    private var missingTitle: String {
+        switch mode {
+        case .recurring: "Agendamento"
+        case .refund: "Estorno"
+        case .receive: "Receber"
+        default: "Lançamento"
+        }
+    }
+
+    private var missingMessage: String {
+        switch mode {
+        case .recurring: "Agendamento não encontrado."
+        default: "Lançamento não encontrado."
         }
     }
 
@@ -816,8 +849,10 @@ private struct TxEditor: View {
         model.change(!isNew ? "Alterado" : x.kind == .expense && !x.isSplit ? "\(model.potName(x.cat)): \(reais(x.v))" : "\(move.title): \(reais(x.v))") { $0.put(x) }
     }
     private func delete() {
-        if let rec { model.change(rec.freq == .once ? "Agendamento apagado" : "Não repete mais") { $0.recs[rec.id] = nil } } else { model.change("Apagado") { $0.tx[initial.id] = nil } }
+        let targetRec = rec
+        let targetId = initial.id
         dismiss()
+        if let targetRec { model.change(targetRec.freq == .once ? "Agendamento apagado" : "Não repete mais") { $0.recs[targetRec.id] = nil } } else { model.change("Apagado") { $0.tx[targetId] = nil } }
     }
 }
 

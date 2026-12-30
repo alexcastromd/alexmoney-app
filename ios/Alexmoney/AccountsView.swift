@@ -242,7 +242,11 @@ struct AccountView: View {
         .navigationTitle("Conta")
         .navigationBarTitleDisplayMode(.inline)
         .bandBar()
-        .toolbar { ToolbarItem(placement: .pinned) { Button("Editar conta", systemImage: "pencil") { sheet = .account(id) } } }
+        .toolbar {
+            if model.budget.accounts[id] != nil {
+                ToolbarItem(placement: .pinned) { Button("Editar conta", systemImage: "pencil") { sheet = .account(id) } }
+            }
+        }
         .sheets($sheet)
         .opened(id)
     }
@@ -315,7 +319,19 @@ struct AccountForm: View {
     @Environment(AppModel.self) private var model
     var id: String?
     var type: AccountType
-    var body: some View { AccountFields(old: id.flatMap { model.budget.accounts[$0] }, type: type) }
+    var body: some View {
+        if let id {
+            if let old = model.budget.accounts[id] {
+                AccountFields(old: old, type: type)
+            } else {
+                FormSheet(title: "Conta", confirm: nil, action: {}) {
+                    Text("Conta não encontrada.").foregroundStyle(Color.soft)
+                }
+            }
+        } else {
+            AccountFields(old: nil, type: type)
+        }
+    }
 }
 
 private struct AccountFields: View {
@@ -443,6 +459,7 @@ private struct AccountFields: View {
     }
 
     private func save() throws {
+        if let old, model.budget.accounts[old.id] == nil { throw Invalid("Conta não encontrada.") }
         let name = full, today = model.today
         if name.isEmpty { throw Invalid("Dê um nome.") }
         if name != old?.name && used(name) { throw Invalid("Você já tem \(self.name). Dê outro nome.") }
@@ -469,6 +486,7 @@ private struct AccountFields: View {
     }
 
     private func archive(_ a: Account) {
+        guard model.budget.accounts[a.id] != nil else { archiveError = "Conta não encontrada."; return }
         if !a.archived {
             let set = model.calc.envelope(model.now, cardKey(a.id)).avail
             let left = a.isCard ? (model.card(a.id)?.list.contains { $0.open > 0 } ?? false) || set != 0 : Engine.accountBalance(model.budget, a.id) != 0
@@ -482,11 +500,25 @@ private struct AccountFields: View {
 struct LoanForm: View {
     @Environment(AppModel.self) private var model
     var id: String?
+    @State private var loaded: (loan: Loan, left: Int)?
+
     var body: some View {
-        let old = id.flatMap { model.budget.loans[$0] }
-        LoanFields(old: old, left: old.map { Engine.loanStatus(model.budget, $0).left })
+        if let id {
+            if let entry = loaded ?? model.budget.loans[id].map({ (loan: $0, left: Engine.loanStatus(model.budget, $0).left) }) {
+                LoanFields(old: entry.loan, left: entry.left)
+                    .onAppear { if loaded == nil { loaded = entry } }
+            } else {
+                FormSheet(title: "Empréstimo", confirm: nil, action: {}) {
+                    Text("Empréstimo não encontrado.").foregroundStyle(Color.soft)
+                }
+            }
+        } else {
+            LoanFields(old: nil, left: nil)
+        }
     }
 }
+
+private struct PayingLoan: Identifiable { let id: String }
 
 private struct LoanFields: View {
     @Environment(AppModel.self) private var model
@@ -497,7 +529,7 @@ private struct LoanFields: View {
     @State private var left: Int?
     @State private var day: Int?
     @State private var rate: Double?
-    @State private var paying = false
+    @State private var paying: PayingLoan?
     @State private var auto: Bool
     @State private var acc: String
     private let start: Int?
@@ -517,6 +549,7 @@ private struct LoanFields: View {
     var body: some View {
         let paidThisMonth = old.map { Engine.loanPaidThisMonth(model.budget, $0, month: model.now) } ?? false
         FormSheet(title: old?.name ?? "Novo empréstimo", dirty: dirty) {
+            if let old, model.budget.loans[old.id] == nil { throw Invalid("Empréstimo não encontrado.") }
             try model.change("Empréstimo salvo") {
                 let key = try $0.saveLoan(id: old?.id, name: name.trimmingCharacters(in: .whitespaces), parcel: parcel, left: left ?? 0, rate: rate ?? 0, day: min(31, max(1, day ?? 1)), today: model.today)
                 try $0.setLoanDebit(key, acc: auto ? acc : nil, today: model.today)
@@ -534,7 +567,7 @@ private struct LoanFields: View {
             }
             if let old, (start ?? 0) > 0, !paidThisMonth, !model.cashAccounts.isEmpty {
                 Section {
-                    Button("Paguei a parcela deste mês", systemImage: "checkmark.circle.fill") { paying = true }
+                    Button("Paguei a parcela deste mês", systemImage: "checkmark.circle.fill") { paying = PayingLoan(id: old.id) }
                         .foregroundStyle(Color.brand)
                 }
             }
@@ -558,9 +591,7 @@ private struct LoanFields: View {
             }
             if let old { Button("Remover", role: .destructive) { model.change("Removido; o pote continua") { $0.removeLoan(old.id) }; dismiss() } }
         }
-        .sheet(isPresented: $paying) {
-            if let old { PayLoanSheet(id: old.id) }
-        }
+        .sheet(item: $paying) { PayLoanSheet(id: $0.id) }
     }
     private var dirty: Bool {
         let debit: String? = auto ? acc : nil

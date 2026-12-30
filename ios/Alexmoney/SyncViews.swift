@@ -77,8 +77,8 @@ struct SyncPresenter: ViewModifier {
     var active: Bool
 
     func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding(get: { active && sync.review != nil }, set: { if !$0 { sync.later() } })) {
-            if let plan = sync.review { SyncReview(plan: plan, sync: sync) }
+        content.sheet(item: Binding(get: { active ? sync.review : nil }, set: { if $0 == nil { sync.later() } })) { plan in
+            SyncReview(plan: plan, sync: sync)
         }
     }
 }

@@ -20,12 +20,14 @@ struct InvoiceView: View {
         .navigationBarTitleDisplayMode(.inline)
         .bandBar(CardColor.of(model.accountName(id)).1)
         .toolbar {
-            ToolbarItem(placement: .pinned) {
-                Menu("Mais ações", systemImage: "ellipsis") {
-                    Button("Parcelei a fatura", systemImage: "square.split.2x1") { sheet = .refinance(id) }
-                    Button("Lançar juros", systemImage: "percent") { sheet = .interest(id) }
-                    Button("Conferir com o banco", systemImage: "checkmark.circle") { sheet = .checkInvoice(id) }
-                    Button("Editar cartão", systemImage: "pencil") { sheet = .account(id) }
+            if model.card(id) != nil {
+                ToolbarItem(placement: .pinned) {
+                    Menu("Mais ações", systemImage: "ellipsis") {
+                        Button("Parcelei a fatura", systemImage: "square.split.2x1") { sheet = .refinance(id) }
+                        Button("Lançar juros", systemImage: "percent") { sheet = .interest(id) }
+                        Button("Conferir com o banco", systemImage: "checkmark.circle") { sheet = .checkInvoice(id) }
+                        Button("Editar cartão", systemImage: "pencil") { sheet = .account(id) }
+                    }
                 }
             }
         }
@@ -181,11 +183,13 @@ struct CheckInvoiceSheet: View {
     @State private var total = 0
     @State private var zero = false                  // o banco mostra a fatura zerada
     var body: some View {
-        if let i = model.card(card)?.next {
-            FormSheet(title: "Conferir fatura", enabled: total > 0 || zero, dirty: total != 0 || zero) {
-                if total == i.total { model.toast = .init(text: "A fatura bate com o banco"); return }
-                model.change("Ajuste criado") { $0.put(Tx(kind: .adjust, acc: card, v: total - i.total, date: model.today, desc: "Ajuste de conferência", inv: i.inv)) }
-            } content: {
+        let next = model.card(card)?.next
+        FormSheet(title: "Conferir fatura", confirm: next == nil ? nil : "Salvar", enabled: next != nil && (total > 0 || zero), dirty: next != nil && (total != 0 || zero)) {
+            guard let i = model.card(card)?.next else { throw Invalid("Cartão não encontrado.") }
+            if total == i.total { model.toast = .init(text: "A fatura bate com o banco"); return }
+            model.change("Ajuste criado") { $0.put(Tx(kind: .adjust, acc: card, v: total - i.total, date: model.today, desc: "Ajuste de conferência", inv: i.inv)) }
+        } content: {
+            if let i = next {
                 let colors = CardColor.of(model.accountName(card))
                 Section { AmountPanel(title: "Total que aparece no banco", value: $total, note: "No app: \(reais(i.total))", color: colors.1, water: colors.0) } footer: {
                     Text("No app, a fatura que vence em \(dayShort(i.due)) soma \(reais(i.total)). Se for diferente, o melhor é achar o lançamento que falta. Ao salvar, crio um ajuste com a diferença, sem pote.")
@@ -195,9 +199,11 @@ struct CheckInvoiceSheet: View {
                         if !zero { Button("A fatura está zerada") { hideKeyboard(); zero = true } }
                     } footer: { if zero { Hint(i.total == 0 ? "Bate com o app." : "Diferença de \(reais(-i.total)). Ao salvar, crio um ajuste.", alert: i.total != 0) } }
                 }
+            } else {
+                Text("Cartão não encontrado.").foregroundStyle(Color.soft)
             }
-            .onChange(of: total) { if total > 0 { zero = false } }
         }
+        .onChange(of: total) { if total > 0 { zero = false } }
     }
 }
 
@@ -208,10 +214,12 @@ struct RefinanceSheet: View {
     @State private var count: Int?
     @State private var parcel = 0
     var body: some View {
-        if let c = model.card(card) {
-            FormSheet(title: "Parcelei a fatura", dirty: count != nil || parcel != 0) {
-                try model.change("Fatura parcelada") { try $0.refinance(card: card, value: value, parcels: count ?? 0, parcel: parcel, status: c, today: model.today) }
-            } content: {
+        let status = model.card(card)
+        FormSheet(title: "Parcelei a fatura", confirm: status == nil ? nil : "Salvar", enabled: status != nil, dirty: status != nil && (count != nil || parcel != 0)) {
+            guard let c = model.card(card) else { throw Invalid("Cartão não encontrado.") }
+            try model.change("Fatura parcelada") { try $0.refinance(card: card, value: value, parcels: count ?? 0, parcel: parcel, status: c, today: model.today) }
+        } content: {
+            if let c = status {
                 let colors = CardColor.of(c.card.name)
                 Section { AmountPanel(title: "Valor parcelado pelo banco", value: $value, note: "Fatura: \(reais(c.toPay))", color: colors.1, water: colors.0) }
                 Section {
@@ -226,8 +234,10 @@ struct RefinanceSheet: View {
                         if moved > 0 { Hint("\(reais(moved)) que já estavam separados passam para o pote do parcelamento e vão pagando as parcelas.") }
                     }
                 }
+            } else {
+                Text("Cartão não encontrado.").foregroundStyle(Color.soft)
             }
-            .onAppear { value = c.toPay }
         }
+        .onAppear { if let c = status { value = c.toPay } }
     }
 }
