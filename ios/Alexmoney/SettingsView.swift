@@ -101,7 +101,7 @@ struct SettingsView: View {
         Fields {
             line("Modo", model.envelopesMode ? "envelope.fill" : "drop.fill", .potBlue) {
                 Picker("Modo", selection: Binding { model.envelopesMode } set: { on in
-                    if on { model.envelopesMode = true; dismiss() } else if model.envelopesMode { leaving = true }
+                    if on { model.envelopesMode = true; model.toast = .init(text: "Modo Envelopes ativado"); dismiss() } else if model.envelopesMode { leaving = true }
                 }) { Text("Potes").tag(false); Text("Envelopes").tag(true) }
                 .pickerStyle(.menu).labelsHidden()
             }
@@ -119,6 +119,7 @@ struct SettingsView: View {
             .buttonStyle(.plain)
         }
         .padding(.top, 16)
+        note(model.mode.summary)
     }
 
     private func tile(_ title: String, _ detail: String, @ViewBuilder art: () -> some View) -> some View {
@@ -288,7 +289,7 @@ private struct DataPage: View {
                     .confirmationDialog("Apagar tudo deste iPhone?", isPresented: $erasing, titleVisibility: .visible) {
                         Button("Apagar tudo", role: .destructive) { Task { await model.reset() } }
                         Button("Salvar uma cópia antes", action: save)
-                    } message: { Text("Contas, cartões, potes e lançamentos saem do app, e o guia do começo abre de novo. O orçamento atual fica guardado, e dá para recuperar aqui em Configurações.") }
+                    } message: { Text("Contas, cartões, \(model.mode.itemPlural) e lançamentos saem do app, e o guia do começo abre de novo. O orçamento atual fica guardado, e dá para recuperar aqui em Configurações.") }
             }
         } header: { Text("Começar de novo") } footer: {
             Text("Versão \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"). Seus dados ficam só neste iPhone.")

@@ -1,3 +1,4 @@
+// [Compartilhado: Potes e Envelopes] Estado principal do app iOS, persistência local, histórico, sincronização e `mode: AppMode`.
 import AlexmoneyCore
 import Foundation
 import Observation
@@ -44,20 +45,39 @@ final class AppModel: SyncHost {
     struct Arrival: Identifiable { let id = UUID(); var text: String; var copy: Backup? }
     var arrival: Arrival?
     var section = Section.home
-    /// Modo Envelopes no lugar dos potes. Os lançamentos são os mesmos nos dois.
-    var envelopesMode: Bool {
+    /// Modo de uso atual: Potes (orçamento com dinheiro real) ou Envelopes (limite mensal de gastos).
+    /// Os lançamentos são os mesmos nos dois modos.
+    var mode: AppMode {
         didSet {
-            UserDefaults.standard.set(envelopesMode, forKey: AppMode.key)
-            if envelopesMode != oldValue { planEditing = false; planFilter = .all; recalc() }
+            UserDefaults.standard.set(mode == .envelopes, forKey: AppMode.key)
+            if mode != oldValue {
+                planEditing = false
+                planFilter = .all
+                envelopeFilter = .all
+                recalc()
+            }
         }
     }
+    /// Atalho booleano para `mode == .envelopes`.
+    var envelopesMode: Bool {
+        get { mode == .envelopes }
+        set { mode = newValue ? .envelopes : .pots }
+    }
+    /// Resumos em cache do mês atual e do mês selecionado na aba Envelopes.
+    private(set) var currentEnvelopes = EnvelopeSummary()
+    private(set) var monthEnvelopes = EnvelopeSummary()
     /// "pote" ou "envelope", conforme o modo.
-    var potWord: String { envelopesMode ? "envelope" : "pote" }
-    var noPotName: String { "Sem \(potWord)" }
-    func envelopeSummary(_ m: String) -> EnvelopeSummary { Engine.envelopes(budget, m, today: today) }
+    var potWord: String { mode.itemSingular }
+    var noPotName: String { mode.noItem }
+    func envelopeSummary(_ m: String) -> EnvelopeSummary {
+        if m == month && !monthEnvelopes.month.isEmpty { return monthEnvelopes }
+        if m == now && !currentEnvelopes.month.isEmpty { return currentEnvelopes }
+        return Engine.envelopes(budget, m, today: today)
+    }
     /// Quanto resta no pote (ou no envelope) para escolher ao registrar.
     func available(_ m: String, _ id: String) -> Int { envelopesMode ? envelopeSummary(m).remaining(id) : calc.envelope(m, id).avail }
     var planFilter = MonthView.Filter.all
+    var envelopeFilter = EnvelopesView.Filter.all
     /// A folha de distribuir está aberta.
     var planEditing = false
     var showingSettings = false
@@ -76,6 +96,7 @@ final class AppModel: SyncHost {
         }
     }
     private var previous: Budget?
+    private var previousMode: AppMode?
     @ObservationIgnored lazy var sync: SyncController = { let s = SyncController(); s.host = self; return s }()
     @ObservationIgnored private lazy var historyStore: HistoryStore = HistoryStore(
         writeOptions: [.atomic, .completeFileProtectionUnlessOpen],
@@ -97,7 +118,7 @@ final class AppModel: SyncHost {
     init() {
         // Lê antes da primeira renderização para não mostrar valores por um instante ao abrir o app.
         hideDebts = UserDefaults.standard.bool(forKey: Self.hideDebtsKey)
-        envelopesMode = AppMode.envelopes
+        mode = AppMode.current
         month = Dates.month(Dates.from(.now))
         load()
     }
@@ -131,7 +152,7 @@ final class AppModel: SyncHost {
     func potName(_ id: String?) -> String {
         guard let id, id != noCategory else { return noPotName }
         if let c = cardId(id) { return "Fatura \(accountName(c))" }
-        return budget.cats[id]?.name ?? "Pote removido"
+        return budget.cats[id]?.name ?? "\(potWord.capitalizedFirst) removido"
     }
 
     // ---------- mudanças ----------
@@ -147,7 +168,7 @@ final class AppModel: SyncHost {
         let afterUser = b
         let posted = Engine.postDue(&b, today: today)
         let afterDue = b
-        previous = budget; previousHistory = nil; finished = nil
+        previous = budget; previousHistory = nil; previousMode = nil; finished = nil
         budget = b
         recalc(); save()
         if saveError == nil {
@@ -163,8 +184,14 @@ final class AppModel: SyncHost {
         guard let p = previous else { return }
         let before = budget
         let restoredHistory = previousHistory
-        budget = p; previous = nil; previousHistory = nil; toast = nil
-        recalc(); save()
+        let restoredMode = previousMode
+        budget = p; previous = nil; previousHistory = nil; previousMode = nil; toast = nil
+        if let restoredMode, restoredMode != mode {
+            mode = restoredMode
+        } else {
+            recalc()
+        }
+        save()
         if let g = finished {
             saveDraft(g); finished = nil
             if saveError == nil { appendHistory(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p) }
@@ -176,6 +203,9 @@ final class AppModel: SyncHost {
                 try? saveHistory()
             }
             discardPrevious()   // desfez o "Apagar tudo"
+        } else if let restoredHistory {
+            historyStore.replace(with: restoredHistory)
+            try? saveHistory()
         } else if saveError == nil {
             appendHistory(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p)
         }
@@ -234,6 +264,8 @@ final class AppModel: SyncHost {
             planned = (budget, today)
         }
         outlook = Engine.outlook(budget, calc, today: today, plan: envelopesMode ? nil : planStatus, pooled: envelopesMode)
+        currentEnvelopes = Engine.envelopes(budget, now, today: today)
+        monthEnvelopes = month == now ? currentEnvelopes : Engine.envelopes(budget, month, today: today)
         rescheduleNotices()
     }
 
@@ -372,8 +404,17 @@ final class AppModel: SyncHost {
     func spokenBalance(_ id: String) -> String {
         refreshDay()
         if unreadable { load() }
-        guard let p = budget.cats[id] else { return "Não achei esse pote." }
-        if envelopesMode && envelopeSummary(now).values[id] == nil { return "\(p.name) não tem envelope neste mês." }
+        if unreadable || budget.isEmpty { return "Abra o Alexmoney primeiro." }
+        guard let p = budget.cats[id] else { return "Não achei esse \(potWord)." }
+        if envelopesMode {
+            let s = envelopeSummary(now)
+            guard let limit = s.values[id], limit > 0 else {
+                let spent = s.spent[id] ?? 0
+                return spent > 0 ? "\(p.name) não tem limite neste mês; você já gastou \(reais(spent))." : "\(p.name) não tem envelope neste mês."
+            }
+            let rem = s.remaining(id)
+            return rem < 0 ? "\(p.name) passou \(reais(-rem)) do limite." : "\(p.name): ainda pode gastar \(reais(rem))."
+        }
         return "\(p.name): \(reais(available(now, id)))."
     }
 
@@ -481,7 +522,8 @@ final class AppModel: SyncHost {
                 theme: saved.string(forKey: Theme.key),
                 turned: saved.string(forKey: "virada"),
                 hideDebts: hideDebts,
-                dueNotices: saved.bool(forKey: DueNotices.key)
+                dueNotices: saved.bool(forKey: DueNotices.key),
+                envelopesMode: envelopesMode
             ),
             history: history,
             exportedAt: Dates.isoTimestamp(),
@@ -516,14 +558,29 @@ final class AppModel: SyncHost {
         if let hide = copy.phone.hideDebts { hideDebts = hide }
         if let due = copy.phone.dueNotices { UserDefaults.standard.set(due, forKey: DueNotices.key) }
         guide = nil; guidePlan = nil; logFilter = .all; openAccount = nil
+        let oldHistory = history
+        let oldMode = mode
         historyStore.replace(with: copy.history)
         try saveHistory()
         let restored = copy.budget()
         var afterDue = restored
         Engine.postDue(&afterDue, today: today)
-        previous = broken ? nil : budget; previousHistory = nil; finished = nil
+        previous = broken ? nil : budget; previousHistory = broken ? nil : oldHistory; previousMode = broken ? nil : oldMode; finished = nil
         budget = afterDue
-        recalc(); save()
+        let targetMode: AppMode
+        if let env = copy.phone.envelopesMode {
+            targetMode = env ? .envelopes : .pots
+        } else if restored.envelopes.isEmpty {
+            targetMode = .pots
+        } else {
+            targetMode = mode
+        }
+        if targetMode != mode {
+            mode = targetMode       // didSet já chama recalc() com o budget novo
+        } else {
+            recalc()
+        }
+        save()
         if saveError == nil {
             appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: restored, after: afterDue)
         }
@@ -621,6 +678,7 @@ final class AppModel: SyncHost {
     func openGuide() {
         var g = (try? Data(contentsOf: Self.draft)).flatMap { try? JSONDecoder().decode(Guide.self, from: $0) } ?? Guide(today: today)
         g.resume(today: today)
+        if envelopesMode && g.step == .give { g.step = .pots }
         guide = g
         go(to: g.step)
     }
@@ -646,7 +704,8 @@ final class AppModel: SyncHost {
     func finishGuide() {
         guard let g = guide, !isDemo else { return }
         let base = guideBase
-        change("Orçamento montado", action: "guide", source: .guide) { $0 = g.finish(on: base, today: today) }
+        let useEnvelopes = envelopesMode
+        change("Orçamento montado", action: "guide", source: .guide) { $0 = g.finish(on: base, today: today, envelopes: useEnvelopes) }
         finished = g; guide = nil; guidePlan = nil; month = now; section = .home
         if saveError != nil { saveDraft(g); return }          // sem gravar o orçamento, as respostas continuam guardadas
         hasDraft = false
@@ -668,6 +727,19 @@ final class AppModel: SyncHost {
     #endif
 
     func begin() { change(action: "begin", source: .manual, label: "Orçamento iniciado") { $0 = Seed.starter() } }
-    func startDemo() { guide = nil; showingSettings = false; isDemo = true; previous = nil; historyStore.replace(with: []); budget = Seed.demo(today: today); for id in ["mer", "res", "via"] { budget.cats[id]?.pinned = true }; month = now; section = .home; change { _ in } }
+    func startDemo() {
+        guide = nil; showingSettings = false; isDemo = true; previous = nil
+        historyStore.replace(with: [])
+        budget = Seed.demo(today: today)
+        for id in ["mer", "res", "via"] { budget.cats[id]?.pinned = true }
+        month = now; section = .home
+        if envelopesMode {
+            var vals = Engine.envelopeSuggestion(budget, now)
+            if vals["via"] == nil { vals["via"] = 40_000 }
+            let total = max(500_000, vals.values.reduce(0, +) + 50_000)
+            budget.setEnvelopes(now, total: total, values: vals)
+        }
+        change { _ in }
+    }
     func leaveDemo() { guide = nil; showingSettings = false; toast = nil; month = now; section = .home; load() }
 }
