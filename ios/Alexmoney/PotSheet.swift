@@ -408,7 +408,7 @@ struct DistributeSheet: View {
                 }
             }
             let missed = !fixing && mode == .need ? leftOut(changes) : []
-            if !fixing && mode == .need { essentials }
+            if !fixing && mode == .need { EssentialsPicker(changed: rebuild) }
             if plan.isEmpty { Section { Text(fixing ? "Nenhum pote tem dinheiro para devolver. Quando entrar renda, ela cobre a diferença." : missed.isEmpty ? "Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa." : "Não há dinheiro livre para distribuir.").foregroundStyle(Color.soft) } }
             steps(out: false, "Entra nos potes")
             steps(out: true, "Sai dos potes")
@@ -430,20 +430,6 @@ struct DistributeSheet: View {
             }
         }
         .onAppear { mode = start; rebuild() }
-    }
-
-    private var essentials: some View {
-        let marked = model.pots.filter(\.essential)
-        return Section {
-            DisclosureGroup(marked.isEmpty ? "Marcar potes essenciais" : "Essenciais: \(marked.map(\.name).formatted(.list(type: .and).locale(br)))") {
-                ForEach(model.pots) { p in
-                    Toggle(p.name, isOn: Binding { p.essential } set: { on in
-                        model.essential(p.id, on)
-                        withAnimation { rebuild() }
-                    })
-                }
-            }
-        } footer: { Text("Essencial recebe a meta dele antes das dívidas. Sem meta, só o que está agendado ou no vermelho.") }
     }
 
     private func leftOut(_ changes: [Allocation]) -> [LeftOut] {
@@ -471,5 +457,133 @@ struct DistributeSheet: View {
         let l = fixing ? Engine.takeBack(model.budget, model.calc, model.month, today: model.today)
             : mode == .need ? Engine.autoAssign(model.budget, model.month, today: model.today) : Engine.assignLike(model.budget, model.calc, model.month, mode)
         plan = l.map { Step(key: $0.key, out: $0.value < 0, value: abs($0.value)) }
+    }
+}
+
+/// Marca os potes que recebem antes das dívidas.
+private struct EssentialsPicker: View {
+    @Environment(AppModel.self) private var model
+    var changed: () -> Void
+    var body: some View {
+        let marked = model.pots.filter(\.essential)
+        Section {
+            DisclosureGroup(marked.isEmpty ? "Marcar potes essenciais" : "Essenciais: \(marked.map(\.name).formatted(.list(type: .and).locale(br)))") {
+                ForEach(model.pots) { p in
+                    Toggle(p.name, isOn: Binding { p.essential } set: { on in
+                        model.essential(p.id, on)
+                        withAnimation { changed() }
+                    })
+                }
+            }
+        } footer: { Text("Essencial recebe a meta dele antes das dívidas. Sem meta, só o que está agendado ou no vermelho.") }
+    }
+}
+
+// ---------- plano do próximo dinheiro ----------
+/// O mesmo "Distribuir", antes de o dinheiro cair: guarda o destino sem mexer em saldo nem em pote. Depois que cai, a folha distribui de verdade.
+struct IncomePlanSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    private struct Step: Identifiable, Equatable { var key: String; var value: Int; var id: String { key } }
+    /// O orçamento em que o plano é calculado: o do dia em que o dinheiro entra ou, se já entrou, o de agora.
+    private struct Base { var budget = Budget(); var month = ""; var today = ""; var free = 0; var income: IncomeAhead? }
+    @State private var base = Base()
+    @State private var steps: [Step] = []
+    @State private var before: [String: Int] = [:]       // o que estava no plano, para mostrar o que mudou
+    @State private var loaded = false
+
+    var body: some View {
+        let changes = steps.filter { $0.value > 0 }.map { Allocation($0.key, $0.value) }
+        let sum = changes.reduce(0) { $0 + $1.value }, left = base.free - sum, planning = base.income != nil
+        FormSheet(title: planning ? "Planejar \(monthName(base.month))" : "Distribuir", confirm: planning ? "Salvar plano" : "Distribuir", enabled: loaded && !changes.isEmpty && left >= 0) {
+            if let a = base.income { model.change("Plano salvo") { $0.savePlan(changes, for: a) } }
+            else { model.change("Dinheiro distribuído", action: "assign", label: "Plano distribuído") { $0.applyPlan(changes, in: base.month, today: model.today) } }
+        } content: {
+            Section {
+                TotalPanel(title: planning ? "Para planejar" : "Já entrou", value: base.free, note: balance(left),
+                           level: waterLevel(max(0, left), of: base.free))
+            } footer: { Text(intro) }
+            if planning { EssentialsPicker { load(fresh: true) } }
+            section("Essenciais") { model.budget.cats[$0]?.essential == true }
+            section("Contas, dívidas e metas") { model.budget.cats[$0]?.essential != true }
+            missing(changes, left)
+            if planning && model.budget.settings.plan != nil {
+                Section { Button("Apagar plano", role: .destructive) { model.change("Plano apagado") { $0.settings.plan = nil }; dismiss() } }
+            }
+        }
+        .onAppear { if !loaded { load() } }
+    }
+
+    private func balance(_ left: Int) -> String {
+        if left < 0 { return "O plano passa \(reais(-left))" }
+        return left > 0 ? "Ainda sem destino: \(reais(left))" : "Tudo tem destino"
+    }
+    private var intro: String {
+        guard let a = base.income else {
+            let planned = before.values.reduce(0, +), short = planned - base.free
+            return short > 0 ? "São \(reais(short)) a menos que o plano. O corte começou pelo que tem menos prioridade; mude o que quiser." : "Confira o plano. Só agora o dinheiro vai para os potes."
+        }
+        let when = a.inflows.count > 1 ? "\(reais(a.value)) previstos a partir de \(dayShort(a.day))" : "\(reais(a.value)) previstos para \(dayShort(a.day))"
+        let gap = base.free - a.value
+        var other = ""
+        if gap > 0 { other = ", mais \(reais(gap)) que já estão livres" }
+        if gap < 0 { other = ", menos \(reais(-gap)) que já têm destino ou estão no vermelho" }
+        return when + other + ". Saldo e potes só mudam quando o dinheiro entrar."
+    }
+
+    @ViewBuilder private func section(_ title: String, _ belongs: @escaping (String) -> Bool) -> some View {
+        if steps.contains(where: { belongs($0.key) }) {
+            Section(title) {
+                ForEach($steps) { $s in
+                    if belongs(s.key) {
+                        HStack(spacing: 12) {
+                            Seal(symbol: model.symbol(s.key), color: model.color(s.key))
+                            VStack(alignment: .leading, spacing: 0) {
+                                AmountField(title: model.potName(s.key), value: $s.value)
+                                if base.income == nil, let old = before[s.key], old != s.value { Text("No plano: \(num(old))").font(.footnote).foregroundStyle(Color.soft).monospacedDigit() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// O que continua sem dinheiro. Tocar põe na lista, com o que ainda houver.
+    @ViewBuilder private func missing(_ changes: [Allocation], _ left: Int) -> some View {
+        let list = loaded ? leftOut(changes) : []
+        if !list.isEmpty {
+            Section {
+                ForEach(list) { l in
+                    let listed = steps.contains { $0.key == l.key }
+                    Button { steps.append(Step(key: l.key, value: min(l.value, max(0, left)))) } label: {
+                        Row(title: model.potName(l.key), detail: l.minimum > 0 ? "\(reais(l.minimum)) abaixo do mínimo" : listed ? "" : "Tocar para incluir", value: num(l.value),
+                            valueColor: cardId(l.key) == nil ? .primary : .miss, detailColor: l.minimum > 0 ? .miss : .soft) { Seal(symbol: model.symbol(l.key), color: model.color(l.key)) }
+                    }
+                    .buttonStyle(.plain).allowsHitTesting(!listed)
+                }
+            } header: { Text("Ainda falta") } footer: { if list.contains(where: { cardId($0.key) != nil }) { Text("O que faltar de uma fatura no vencimento paga juros.") } }
+        }
+    }
+    private func leftOut(_ changes: [Allocation]) -> [LeftOut] {
+        var b = base.budget
+        b.add(changes, in: base.month)
+        return Engine.leftOut(b, Engine.compute(b, until: Dates.add(base.month, 12)), base.month, today: base.today)
+    }
+
+    /// `fresh` refaz a sugestão do app em vez de abrir o plano salvo.
+    private func load(fresh: Bool = false) {
+        let status = model.planStatus, plan = model.budget.settings.plan
+        var items: [Allocation] = []
+        if let status, status.ready {
+            base = Base(budget: model.budget, month: status.month, today: model.today, free: Engine.free(model.calc, status.month))
+            items = status.items; before = plan?.values ?? [:]
+        } else if let a = model.incomeAhead {
+            let b = Engine.arrival(model.budget, a)
+            base = Base(budget: b, month: a.month, today: a.date, free: max(0, Engine.free(Engine.compute(b, until: Dates.add(a.month, 12)), a.month)), income: a)
+            items = fresh || status == nil ? Engine.autoAssign(b, a.month, today: a.date) : status!.items
+        }
+        steps = items.map { Step(key: $0.key, value: $0.value) }
+        loaded = true
     }
 }

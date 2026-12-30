@@ -85,7 +85,7 @@ extension Tx: Codable {
         if share != 0 {
             try c.encode(share, forKey: .share)
             if !who.isEmpty { try c.encode(who, forKey: .who) }
-        }
+        } else if kind == .income && !who.isEmpty { try c.encode(who, forKey: .who) }
         try c.encodeIfPresent(payback, forKey: .payback)
     }
 }
@@ -209,7 +209,7 @@ extension Pot: Codable {
 }
 
 extension Loan: Codable {
-    enum CodingKeys: String, CodingKey { case name, cat, parcel, left, rate, day, since }
+    enum CodingKeys: String, CodingKey { case name, cat, parcel, left, rate, day, since, acc, next }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let parcel = try amount(c.decode(Int.self, forKey: .parcel))
@@ -222,7 +222,9 @@ extension Loan: Codable {
         try check(rate >= 0 && rate <= 100, "Taxa de juros inválida em um empréstimo.")
         try check((1...31).contains(day), "Dia de vencimento inválido em um empréstimo.")
         if !since.isEmpty { try check(Dates.isReasonableDate(since), "Data de início inválida em um empréstimo.") }
-        self.init(name: try c.get(.name, ""), cat: try c.decode(String.self, forKey: .cat), parcel: parcel, left: left, rate: rate, day: day, since: since)
+        let next = try c.opt(.next) as String?
+        if let next { try check(Dates.isReasonableMonth(next), "Mês do débito automático inválido em um empréstimo.") }
+        self.init(name: try c.get(.name, ""), cat: try c.decode(String.self, forKey: .cat), parcel: parcel, left: left, rate: rate, day: day, since: since, acc: try c.opt(.acc), next: next)
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -233,11 +235,13 @@ extension Loan: Codable {
         if rate != 0 { try c.encode(rate, forKey: .rate) }
         try c.encode(day, forKey: .day)
         if !since.isEmpty { try c.encode(since, forKey: .since) }
+        try c.encodeIfPresent(acc, forKey: .acc)
+        try c.encodeIfPresent(next, forKey: .next)
     }
 }
 
 extension Recurring: Codable {
-    enum CodingKeys: String, CodingKey { case freq, day, next, ask, postponed }
+    enum CodingKeys: String, CodingKey { case freq, day, next, ask, postponed, nth }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let next = try c.decode(String.self, forKey: .next)
@@ -249,7 +253,9 @@ extension Recurring: Codable {
         if let postponed, !postponed.isEmpty {
             try check(Dates.isReasonableDate(postponed), "Data de adiamento inválida em um agendamento.")
         }
-        self.init(tx: try Tx(from: decoder), freq: try c.decode(Frequency.self, forKey: .freq), day: day, next: next, ask: ask, postponed: postponed)
+        let nth = try c.opt(.nth) as Int?
+        if let nth { try check((1...10).contains(nth), "Dia útil inválido em um agendamento.") }
+        self.init(tx: try Tx(from: decoder), freq: try c.decode(Frequency.self, forKey: .freq), day: day, next: next, ask: ask, postponed: postponed, nth: nth)
     }
     public func encode(to encoder: Encoder) throws {
         try tx.encode(to: encoder)
@@ -259,21 +265,39 @@ extension Recurring: Codable {
         try c.encode(next, forKey: .next)
         if ask { try c.encode(ask, forKey: .ask) }
         try c.encodeIfPresent(postponed, forKey: .postponed)
+        try c.encodeIfPresent(nth, forKey: .nth)
+    }
+}
+
+extension IncomePlan: Codable {
+    enum CodingKeys: String, CodingKey { case month, date, values }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let month = try c.decode(String.self, forKey: .month), date = try c.decode(String.self, forKey: .date)
+        try check(Dates.isReasonableMonth(month) && Dates.isReasonableDate(date), "Data inválida no plano do próximo dinheiro.")
+        self.init(month: month, date: date, values: try c.get(.values, [String: Int]()).mapValues(amount))
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(month, forKey: .month)
+        try c.encode(date, forKey: .date)
+        try c.encode(values, forKey: .values)
     }
 }
 
 extension Settings: Codable {
-    enum CodingKeys: String, CodingKey { case taxCat, taxPct }
+    enum CodingKeys: String, CodingKey { case taxCat, taxPct, plan }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let pct = try c.get(.taxPct, 0.0)
         try check(pct >= 0 && pct <= 100, "Percentual de imposto inválido.")
-        self.init(taxCat: try c.opt(.taxCat), taxPct: pct)
+        self.init(taxCat: try c.opt(.taxCat), taxPct: pct, plan: try c.opt(.plan))
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(taxCat, forKey: .taxCat)
         if taxPct != 0 { try c.encode(taxPct, forKey: .taxPct) }
+        try c.encodeIfPresent(plan, forKey: .plan)
     }
 }
 
