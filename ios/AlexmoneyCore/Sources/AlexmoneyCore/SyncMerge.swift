@@ -97,17 +97,71 @@ public enum SyncMerge {
             let useMine: Bool
             if let a = l[k], let b = r[k] {
                 if a.after != b.after || a.op != b.op {
-                    conflicts += 1
-                    let f = formatter ?? ISO8601DateFormatter()
-                    formatter = f
-                    useMine = date(local.times[k], using: f) >= date(remote.times[k], using: f)
+                    // Em meses que eram herdados em `start`, `updateEnvelope` materializa os valores herdados junto com a edição real.
+                    // Se um lado só repetiu o valor herdado e o outro mudou de verdade, aceita a edição real sem gerar conflito falso.
+                    let inheritedResolution: Bool?
+                    if a.entity == .envelope {
+                        let parts = a.id.split(separator: "/", maxSplits: 1).map(String.init)
+                        if parts.count == 2 && start.envelopes[parts[0]] == nil {
+                            let inherited = Engine.envelopePlan(start, parts[0])[parts[1]] ?? 0
+                            let localVal = local.budget.envelopes[parts[0]]?[parts[1]] ?? 0
+                            let remoteVal = remote.budget.envelopes[parts[0]]?[parts[1]] ?? 0
+                            if localVal == inherited && remoteVal != inherited {
+                                inheritedResolution = false
+                            } else if remoteVal == inherited && localVal != inherited {
+                                inheritedResolution = true
+                            } else {
+                                inheritedResolution = nil
+                            }
+                        } else {
+                            inheritedResolution = nil
+                        }
+                    } else {
+                        inheritedResolution = nil
+                    }
+                    if let resolved = inheritedResolution {
+                        useMine = resolved
+                    } else {
+                        conflicts += 1
+                        let f = formatter ?? ISO8601DateFormatter()
+                        formatter = f
+                        useMine = date(local.times[k], using: f) >= date(remote.times[k], using: f)
+                    }
                 } else {
                     useMine = remote.times[k] == nil && local.times[k] != nil
                 }
-            } else { useMine = l[k] != nil }
+            } else {
+                // Caso especial: mês herdado em `start` onde um lado zerou o envelope (materializando o mês sem a chave)
+                // e o outro lado materializou o mesmo mês mantendo o valor herdado sem alterá-lo. Não ressuscitar o zerado.
+                let single = l[k] ?? r[k]
+                if let ch = single, ch.entity == .envelope {
+                    let parts = ch.id.split(separator: "/", maxSplits: 1).map(String.init)
+                    if parts.count == 2 && start.envelopes[parts[0]] == nil {
+                        let m = parts[0], keyName = parts[1]
+                        let inherited = Engine.envelopePlan(start, m)[keyName] ?? 0
+                        let fromLocal = l[k] != nil
+                        let otherMaterialized = fromLocal ? (remote.budget.envelopes[m] != nil) : (local.budget.envelopes[m] != nil)
+                        let thisVal = fromLocal ? (local.budget.envelopes[m]?[keyName] ?? 0) : (remote.budget.envelopes[m]?[keyName] ?? 0)
+                        if otherMaterialized && thisVal == inherited {
+                            continue
+                        }
+                    }
+                }
+                useMine = l[k] != nil
+            }
             guard let change = useMine ? l[k] : r[k] else { continue }
             copy(change, from: useMine ? local.budget : remote.budget, into: &merged)
             if useMine { times[k] = local.times[k] }
+        }
+        // Proteção contra reset (`resetEnvelopesToInherited`) em um aparelho combinado com edição de 1 envelope no outro:
+        // evita deixar o mês com envelopes vivos mas `_total == nil` (teto R$ 0).
+        for (m, envDict) in merged.envelopes where !envDict.isEmpty && envDict[envelopeTotalKey] == nil {
+            let prevTotal = Engine.envelopePlan(merged, Dates.add(m, -1))[envelopeTotalKey] ?? 0
+            let sumVals = envDict.filter { $0.key != envelopeTotalKey }.values.reduce(0, +)
+            let fallback = prevTotal > 0 ? prevTotal : sumVals
+            if fallback > 0 {
+                merged.setEnvelope(m, envelopeTotalKey, fallback)
+            }
         }
         return SyncPlan(local: local.budget, merged: SyncState(budget: merged, times: times),
                         incoming: try items(from: local.budget, to: merged), outgoing: try items(from: remote.budget, to: merged),
@@ -139,8 +193,8 @@ public enum SyncMerge {
             case .envelope:
                 let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
                 if parts.count == 2 {
-                    let name = parts[1] == envelopeTotalKey ? "do mês" : now.cats[parts[1]]?.name ?? ""
-                    title = "Envelope \(name) (\(parts[0].suffix(2))/\(parts[0].prefix(4)))"
+                    let name = parts[1] == envelopeTotalKey ? "do mês" : (now.cats[parts[1]]?.name ?? "")
+                    title = (name.isEmpty ? "Envelope" : "Envelope \(name)") + " (\(parts[0].suffix(2))/\(parts[0].prefix(4)))"
                     value = b.envelopes[parts[0]]?[parts[1]] ?? 0
                 }
             }

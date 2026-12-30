@@ -1,3 +1,5 @@
+// [Modo Potes] Tela principal do orçamento com dinheiro real (`Budget.assigned`).
+// Espelho equivalente a `EnvelopesView.swift` no Modo Envelopes.
 import AlexmoneyCore
 import SwiftUI
 

@@ -163,13 +163,16 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 
 ## Modo Envelopes (só no iPhone)
 
-Escolhido em Configurações; é uma preferência do aparelho. Os lançamentos são os mesmos do modo Potes, e o envelope é o mesmo pote.
+Escolhido em Configurações ou na tela inicial; a preferência fica no aparelho e também vai na cópia (`Phone.envelopesMode`). Os lançamentos são os mesmos do modo Potes, e o envelope é o mesmo pote (`Budget.cats`). Os limites ficam separados em `Budget.envelopes`.
 
 - A pessoa diz quanto quer gastar no mês e divide em envelopes. É um plano: não distribui, não separa dinheiro e não precisa do dinheiro na conta. Dividir é opcional.
 - **Gasto do mês:** todo gasto, na conta ou no cartão (a parcela, no mês dela), menos estornos e a parte de outra pessoa. Pagar a fatura, transferir, renda, saldo inicial e ajuste não contam.
 - Ficam de fora o imposto da PJ e as parcelas de fatura parcelada, que já contaram quando a compra foi feita.
-- **Ainda posso gastar** = valor do mês − gasto. O que está agendado e as parcelas de empréstimo ainda não pagas aparecem como "ainda vão cair".
-- **Cada mês começa de novo:** um mês sem valores próprios repete os do último mês que tem. Sobra e estouro não passam adiante. Mês passado não se edita.
-- **A seguir:** usa todo o dinheiro das contas (menos o adiantado por outras pessoas), sem reservas por pote nem plano de renda.
+- **Ainda posso gastar** = valor do mês − gasto. O que está agendado e as parcelas de empréstimo ainda não pagas aparecem como "ainda vão cair". No mês atual, a faixa mostra o **ritmo diário** (`max(0, ainda posso gastar) ÷ dias restantes`, incluindo hoje).
+- **Cada mês começa de novo:** um mês sem valores próprios repete os do último mês que tem (a tela avisa quando está herdando). Sobra e estouro não passam adiante. Mês passado não se edita.
+- **Edição individual e presets:** editar um único envelope na interface usa `Budget.updateEnvelope`, que materializa primeiro o plano herdado para não apagar `_total` nem os outros envelopes. Ao definir o mês, há presets rápidos (sugestão do app, gasto do mês passado, média de 3 meses, já comprometido e zerar) e a opção de voltar a repetir o plano anterior.
+- **Virada do mês:** nos primeiros 10 dias do mês, o Início mostra quanto foi planejado, quanto foi gasto, a economia (ou estouro) e quantos envelopes ficaram dentro ou acima do limite.
+- **Guia inicial:** termina na etapa de gastos do mês (6 etapas), sem distribuição, e já salva os limites iniciais em `Budget.envelopes`.
+- **A seguir:** usa todo o dinheiro das contas (menos o adiantado por outras pessoas), sem reservas por pote nem plano de renda (`pooled: true`).
 - A cópia com envelopes usa a versão 3 do arquivo, que um app antigo (e o do Mac, por enquanto) recusa. Sem envelopes, continua na versão 2.
-- Voltar para Potes não apaga nada: o que foi gasto sem distribuir aparece como pote no negativo ou fatura sem dinheiro separado.
+- Voltar para Potes não apaga nada (inclusive `target` e `essential` dos potes são preservados): o que foi gasto sem distribuir aparece como pote no negativo ou fatura sem dinheiro separado.

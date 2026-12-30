@@ -53,7 +53,11 @@ struct InvoiceView: View {
                         .font(.subheadline)
                         .accessibilityLabel(headerSpoken)
                     Money(value: isNext ? c.toPay : i.status == .late ? i.open : i.total)
-                    if !(model.envelopesMode && isNext) { Text(status(c, i, isNext: isNext)).font(.subheadline).monospacedDigit() }
+                    if model.envelopesMode && isNext {
+                        Text(title(i.status)).font(.subheadline).monospacedDigit()
+                    } else {
+                        Text(status(c, i, isNext: isNext)).font(.subheadline).monospacedDigit()
+                    }
                     if isNext {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("Parcelas futuras").foregroundStyle(.white.opacity(0.82))
@@ -188,7 +192,7 @@ struct CheckInvoiceSheet: View {
             } content: {
                 let colors = CardColor.of(model.accountName(card))
                 Section { AmountPanel(title: "Total que aparece no banco", value: $total, note: "No app: \(reais(i.total))", color: colors.1, water: colors.0) } footer: {
-                    Text("No app, a fatura que vence em \(dayShort(i.due)) soma \(reais(i.total)). Se for diferente, o melhor é achar o lançamento que falta. Ao salvar, crio um ajuste com a diferença, sem pote.")
+                    Text("No app, a fatura que vence em \(dayShort(i.due)) soma \(reais(i.total)). Se for diferente, o melhor é achar o lançamento que falta. Ao salvar, crio um ajuste com a diferença, sem \(model.potWord).")
                 }
                 if total == 0 {
                     Section {
@@ -223,7 +227,7 @@ struct RefinanceSheet: View {
                         if extra > 0 { Hint("Você vai pagar \(reais(extra)) a mais de juros e encargos.", alert: true) }
                         Hint("Esse valor sai da fatura atual e as parcelas novas entram nas próximas.")
                         let moved = model.budget.refinanceMove(value: min(max(0, value), c.toPay), status: c)
-                        if moved > 0 { Hint("\(reais(moved)) que já estavam separados passam para o pote do parcelamento e vão pagando as parcelas.") }
+                        if !model.envelopesMode && moved > 0 { Hint("\(reais(moved)) que já estavam separados passam para o pote do parcelamento e vão pagando as parcelas.") }
                     }
                 }
             }

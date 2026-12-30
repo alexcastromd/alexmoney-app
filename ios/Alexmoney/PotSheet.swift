@@ -1,3 +1,4 @@
+// [Modo Potes: PotSheet, CoverSheet, DistributeSheet, IncomePlanSheet] | [Compartilhado: PotForm (se adapta a `AppMode`)]
 import AlexmoneyCore
 import SwiftUI
 
@@ -172,7 +173,16 @@ struct PotForm: View {
     var id: String?
     var body: some View {
         let new = Pot(name: "", group: model.budget.groupList.first ?? "Geral")
-        PotFormFields(id: id, initial: id.flatMap { model.budget.cats[$0] } ?? new, now: model.now)
+        let targetMonth = max(model.month, model.now)
+        let currentEnvLimit = id.flatMap { model.envelopeSummary(targetMonth).values[$0] } ?? 0
+        PotFormFields(
+            id: id,
+            initial: id.flatMap { model.budget.cats[$0] } ?? new,
+            now: model.now,
+            envelopesMode: model.envelopesMode,
+            targetMonth: targetMonth,
+            initialEnvLimit: currentEnvLimit
+        )
     }
 }
 
@@ -180,7 +190,11 @@ private struct PotFormFields: View {
     @Environment(AppModel.self) private var model
     let id: String?
     let initial: Pot
+    let envelopesMode: Bool
+    let targetMonth: String
+    let initialEnvLimit: Int
     @State private var p: Pot
+    @State private var envLimit: Int
     @State private var kind: GoalKind?
     @State private var value: Int
     @State private var by: String
@@ -194,10 +208,14 @@ private struct PotFormFields: View {
     @Environment(\.dismiss) private var dismiss
     private let startBy: String
 
-    init(id: String?, initial: Pot, now: String) {
+    init(id: String?, initial: Pot, now: String, envelopesMode: Bool = false, targetMonth: String = "", initialEnvLimit: Int = 0) {
         self.id = id
         self.initial = initial
+        self.envelopesMode = envelopesMode
+        self.targetMonth = targetMonth.isEmpty ? now : targetMonth
+        self.initialEnvLimit = initialEnvLimit
         self.p = initial
+        self.envLimit = initialEnvLimit
         self.kind = initial.target?.t
         self.value = initial.target?.v ?? 0
         let by = initial.target?.by ?? Dates.add(now, 6)
@@ -209,16 +227,30 @@ private struct PotFormFields: View {
         self.cap = initial.target?.cap ?? 0
     }
 
+    private var word: String { envelopesMode ? "envelope" : "pote" }
+    private var isDirty: Bool {
+        if envelopesMode {
+            return p != initial || envLimit != initialEnvLimit || (addingGroup && !newGroup.isEmpty)
+        }
+        return p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0) || refill != (initial.target?.bal ?? false) || (kind == .by && (by != startBy || yearly != (initial.target?.rep != nil))) || (addingGroup && !newGroup.isEmpty)
+    }
+
     var body: some View {
-        FormSheet(title: id == nil ? "Novo pote" : "Editar pote", dirty: p != initial || kind != initial.target?.t || value != (initial.target?.v ?? 0) || (capped ? cap : 0) != (initial.target?.cap ?? 0) || refill != (initial.target?.bal ?? false) || (kind == .by && (by != startBy || yearly != (initial.target?.rep != nil))) || (addingGroup && !newGroup.isEmpty), action: save) {
+        FormSheet(title: id == nil ? "Novo \(word)" : "Editar \(word)", dirty: isDirty, action: save) {
             let look = PotIcon.find(PotIcon.key(id ?? "", p)), env = id.map { model.envelope($0) } ?? Envelope()
             let full = max(kind == nil ? 0 : kind == .month && capped ? cap : value, env.carry + env.assigned + env.inflow)
             let level = full > 0 ? max(0, Double(env.avail) / Double(full)) : 0
             Section {
                 VStack(spacing: 10) {
-                    Jar(level: level, color: look.color, symbol: look.symbol, width: 104, moving: true)
-                    Text(p.name.isEmpty ? "Seu pote" : p.name).font(.title2.weight(.bold)).foregroundStyle(p.name.isEmpty ? Color.soft : Color.primary)
-                    Text(kind == nil || value == 0 ? "Sem meta" : "Meta de \(reais(value))").font(.subheadline).foregroundStyle(Color.soft).monospacedDigit()
+                    if envelopesMode {
+                        MiniEnvelope(color: look.color, width: 72)
+                        Text(p.name.isEmpty ? "Seu envelope" : p.name).font(.title2.weight(.bold)).foregroundStyle(p.name.isEmpty ? Color.soft : Color.primary)
+                        Text(envLimit > 0 ? "Limite de \(reais(envLimit))" : "Sem limite no mês").font(.subheadline).foregroundStyle(Color.soft).monospacedDigit()
+                    } else {
+                        Jar(level: level, color: look.color, symbol: look.symbol, width: 104, moving: true)
+                        Text(p.name.isEmpty ? "Seu pote" : p.name).font(.title2.weight(.bold)).foregroundStyle(p.name.isEmpty ? Color.soft : Color.primary)
+                        Text(kind == nil || value == 0 ? "Sem meta" : "Meta de \(reais(value))").font(.subheadline).foregroundStyle(Color.soft).monospacedDigit()
+                    }
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 8).animation(.smooth, value: look.key).heroRow()
             }
@@ -239,39 +271,49 @@ private struct PotFormFields: View {
                     Button("Criar outro grupo") { addingGroup = true }
                 }
             }
-            Section {
-                Picker(selection: $kind) {
-                    Text("Sem meta").tag(GoalKind?.none)
-                    Text("Guardar todo mês").tag(GoalKind?.some(.month))
-                    Text("Completar até").tag(GoalKind?.some(.refill))
-                    Text("Juntar até uma data").tag(GoalKind?.some(.by))
-                } label: { FieldLabel(title: "Meta", symbol: "target") }
-                if kind != nil { AmountField(title: "Valor", symbol: "banknote", value: $value) }
-                if kind == .month {
-                    Toggle("Parar ao juntar um total", isOn: $capped.animation())
-                    if capped {
-                        AmountField(title: "Total", symbol: "flag.checkered", value: $cap)
-                        let cost = Engine.usualCost(model.budget, model.calc, model.now)
-                        if cost > 0 { ForEach([3, 6], id: \.self) { n in Button("\(n) meses de gastos: \(reais(n * cost))") { cap = n * cost } } }
+            if envelopesMode {
+                if id == nil || Engine.countsInEnvelopes(model.budget, id!) {
+                    Section {
+                        AmountField(title: "Limite em \(monthName(targetMonth))", symbol: "banknote", value: $envLimit)
+                    } footer: {
+                        Hint("Deixe zero se quiser só acompanhar os gastos sem limite mensal. Repete nos próximos meses.")
                     }
                 }
-                if kind == .by {
-                    let from = min(by, model.now)
-                    Picker("Até", selection: $by) { ForEach(0..<max(121, Dates.diff(from, by) + 1), id: \.self) { let m = Dates.add(from, $0); Text(monthLong(m)).tag(m) } }
-                    Toggle("Repete todo ano", isOn: $yearly)
-                    Toggle("Repor o que sair antes da data", isOn: $refill)
-                }
-            } footer: { if let kind { Text(help(kind)) } }
-            Section {
-                Toggle("Essencial", isOn: $p.essential)
-            } footer: { Text("Com pouco dinheiro, a divisão põe este pote antes das dívidas, como mercado, moradia e saúde.") }
+            } else {
+                Section {
+                    Picker(selection: $kind) {
+                        Text("Sem meta").tag(GoalKind?.none)
+                        Text("Guardar todo mês").tag(GoalKind?.some(.month))
+                        Text("Completar até").tag(GoalKind?.some(.refill))
+                        Text("Juntar até uma data").tag(GoalKind?.some(.by))
+                    } label: { FieldLabel(title: "Meta", symbol: "target") }
+                    if kind != nil { AmountField(title: "Valor", symbol: "banknote", value: $value) }
+                    if kind == .month {
+                        Toggle("Parar ao juntar um total", isOn: $capped.animation())
+                        if capped {
+                            AmountField(title: "Total", symbol: "flag.checkered", value: $cap)
+                            let cost = Engine.usualCost(model.budget, model.calc, model.now)
+                            if cost > 0 { ForEach([3, 6], id: \.self) { n in Button("\(n) meses de gastos: \(reais(n * cost))") { cap = n * cost } } }
+                        }
+                    }
+                    if kind == .by {
+                        let from = min(by, model.now)
+                        Picker("Até", selection: $by) { ForEach(0..<max(121, Dates.diff(from, by) + 1), id: \.self) { let m = Dates.add(from, $0); Text(monthLong(m)).tag(m) } }
+                        Toggle("Repete todo ano", isOn: $yearly)
+                        Toggle("Repor o que sair antes da data", isOn: $refill)
+                    }
+                } footer: { if let kind { Text(help(kind)) } }
+                Section {
+                    Toggle("Essencial", isOn: $p.essential)
+                } footer: { Text("Com pouco dinheiro, a divisão põe este pote antes das dívidas, como mercado, moradia e saúde.") }
+            }
             Section {
                 TextRow(title: "Palavras", symbol: "text.magnifyingglass", text: $p.words, prompt: "padaria, feira")
                 TextRow(title: "Anotação", symbol: "note.text", text: $p.note)
-            } footer: { Text("Lançamentos com estas palavras caem neste pote. Separe por vírgula.") }
+            } footer: { Text("Lançamentos com estas palavras caem neste \(word). Separe por vírgula.") }
             if let id, id != model.budget.settings.taxCat, !model.budget.loans.values.contains(where: { $0.cat == id }) {
                 Section {
-                    Button("Remover pote", role: .destructive) { remove(id) }
+                    Button("Remover \(word)", role: .destructive) { remove(id) }
                 } footer: { if let removeError { Hint(removeError, alert: true) } }
             }
         }
@@ -289,30 +331,44 @@ private struct PotFormFields: View {
         var c = p
         c.name = c.name.trimmingCharacters(in: .whitespaces)
         if addingGroup { c.group = newGroup.trimmingCharacters(in: .whitespaces) }
-        if c.name.isEmpty || c.group.isEmpty { throw Invalid("Dê um nome para o pote e para o grupo.") }
-        if kind != nil && value <= 0 { throw Invalid("Informe o valor da meta.") }
-        if kind == .month && capped && cap <= 0 { throw Invalid("Informe o total a juntar.") }
-        if kind == .by && by < model.now && !yearly { throw Invalid("Escolha o mês atual ou um mês futuro.") }
-        c.words = c.words.split(separator: ",").map { Importer.plain(String($0)) }.filter { !$0.isEmpty }.joined(separator: ",")
-        c.target = kind.map { k in
-            // A data da meta já passou: a contagem recomeça agora.
-            let ended = k == .by && initial.target?.rep == nil && (initial.target?.by ?? model.now) < model.now
-            let since = initial.target?.t == k && !ended ? initial.target?.since : nil
-            return Goal(t: k, v: value, by: k == .by ? by : nil, rep: k == .by && yearly ? 12 : nil, since: since ?? model.now, cap: k == .month && capped ? cap : nil, bal: k == .by && refill)
+        if c.name.isEmpty || c.group.isEmpty { throw Invalid("Dê um nome para o \(word) e para o grupo.") }
+        if !envelopesMode {
+            if kind != nil && value <= 0 { throw Invalid("Informe o valor da meta.") }
+            if kind == .month && capped && cap <= 0 { throw Invalid("Informe o total a juntar.") }
+            if kind == .by && by < model.now && !yearly { throw Invalid("Escolha o mês atual ou um mês futuro.") }
+            c.target = kind.map { k in
+                // A data da meta já passou: a contagem recomeça agora.
+                let ended = k == .by && initial.target?.rep == nil && (initial.target?.by ?? model.now) < model.now
+                let since = initial.target?.t == k && !ended ? initial.target?.since : nil
+                return Goal(t: k, v: value, by: k == .by ? by : nil, rep: k == .by && yearly ? 12 : nil, since: since ?? model.now, cap: k == .month && capped ? cap : nil, bal: k == .by && refill)
+            }
         }
+        // No modo Envelopes preservamos `initial.target` e `initial.essential` caso a pessoa volte para Potes.
+        c.words = c.words.split(separator: ",").map { Importer.plain(String($0)) }.filter { !$0.isEmpty }.joined(separator: ",")
         c.hidden = false
         if id == nil { c.id = Budget.newId(); c.ord = (model.budget.catList.last?.ord ?? 0) + 1 }
-        model.change("Pote salvo") { b in
+        let saveEnv = envelopesMode
+        let limitToSave = envLimit
+        let m = targetMonth
+        let didChangeLimit = limitToSave != initialEnvLimit || (id == nil && limitToSave > 0)
+        model.change("\(word.capitalizedFirst) salvo") { b in
             b.cats[c.id] = c
             if !b.groups.contains(c.group) { b.groups.append(c.group) }
+            if saveEnv && didChangeLimit {
+                b.updateEnvelope(m, c.id, limitToSave)
+            }
         }
     }
 
     private func remove(_ id: String) {
         do {
             var hid = false
-            try model.change("Pote removido") { hid = try $0.removeCategory(id, available: model.calc.envelope(model.now, id).avail) }
-            if hid { model.toast?.text = "Pote escondido; o histórico continua" }
+            let ignoreBalance = envelopesMode
+            let from = envelopesMode ? model.now : nil
+            try model.change("\(word.capitalizedFirst) removido") {
+                hid = try $0.removeCategory(id, available: model.calc.envelope(model.now, id).avail, ignoreBalance: ignoreBalance, fromMonth: from)
+            }
+            if hid { model.toast?.text = "\(word.capitalizedFirst) escondido; o histórico continua" }
             dismiss()
         } catch { removeError = (error as? Invalid)?.message }
     }
