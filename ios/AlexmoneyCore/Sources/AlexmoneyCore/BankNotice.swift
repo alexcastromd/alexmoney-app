@@ -13,13 +13,15 @@ public struct BankNotice: Equatable, Sendable {
 }
 
 extension Importer {
-    private static let declined = Rx("negad|recusad|nao (foi )?(aprovad|autorizad)|cancelad|estorn|fatura (fechou|fechada|disponivel|vence|paga)|vence (hoje|amanha|em)|lembrete|agendad|pagamento (da|de) (sua )?fatura|recebemos")
-    private static let got = Rx("recebeu|recebid[oa]"), spent = Rx("compra|voce (pagou|enviou|fez)|pagamento (aprovado|realizado|efetuado)|pix (enviado|realizado)|transferencia enviada|debito aprovado")
-    private static let amountText = Rx("r\\$ ?(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,\\d{1,2})?", ci: true), notTheValue = Rx("(limite|disponivel|saldo)[^\\d]{0,25}$")
+    private static let declined = Rx("negad|recusad|bloquead|nao (foi )?(aprovad|autorizad|realizad)|tentativa de compra|cancelad|estorn|fatura (fechou|fechada|disponivel|vence|paga)|vence (hoje|amanha|em)|lembrete|agendad|pagamento (da|de) (sua )?fatura|recebemos")
+    private static let got = Rx("recebeu|recebid[oa]"), spent = Rx("compra|voce (pagou|enviou|fez|transferiu)|pagamento (?:de (?:boleto )?(?:(?:no valor )?de )?r\\$ ?[\\d.,]+ |de boleto )?(aprovado|realizado|efetuado)|pix (?:(?:no credito|de r\\$ ?[\\d.,]+|em \\d{1,2} ?x) )*(enviado|realizado|aprovado)|pix no credito\\b[^\\n]*\\bem \\d{1,2} ?x\\b|transferencia enviada|debito aprovado")
+    private static let amountText = Rx("r\\$\\s*(?:\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,\\d{1,2})?", ci: true), notTheValue = Rx("(limite|disponivel|saldo)[^\\d]{0,25}$")
     private static let inTimes = Rx("\\bem (\\d{1,2}) ?x\\b")
-    private static let end = "(?=[.;!\\n]|,| (?:no|com|para o|pelo) (?:o )?(?:seu )?cart[aã]o| em \\d| no valor| às? \\d| \\d{1,2}/\\d| - |$)"
-    private static let atPlace = Rx("\\b(?:em|no|na) (?!\\d)(.+?)" + end, ci: true), toWhom = Rx("\\bpara (?!\\d)(.+?)" + end, ci: true), fromWhom = Rx("\\bde (?!\\d)(.+?)" + end, ci: true)
-    private static let notAPlace = Rx("^(o |a )?(seu|sua|cart|credito|debito|conta|valor|r\\$|pix|compra|final|fatura)")
+    private static let end = "(?=[.;!\\n]|,| (?:no|com|para o|pelo) (?:o )?(?:seu )?cart[aã]o| no (?:d[eé]bito|cr[eé]dito)\\b| em \\d| no valor| às? \\d| \\d{1,2}/\\d| - |$)"
+    private static let atPlace = Rx("(?=\\b(?:em|no|na)[ \\u00a0](?!dia\\s+\\d)(.+?)" + end + ")", ci: true), toWhom = Rx("(?=\\bpara[ \\u00a0](.+?)" + end + ")", ci: true), fromWhom = Rx("(?=\\bde[ \\u00a0](.+?)" + end + ")", ci: true)
+    private static let notAPlace = Rx("^(?:(?:o |a )?(?:seu|sua|cart(?:ao|oes)|credito|debito|conta|valor|pix|compra|final|fatura|boleto)\\b|r\\$|\\d{1,2}\\s*x\\b|\\d{1,2}/\\d{1,2}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}(?::\\d{2}|h(?:\\d{2})?\\b)|\\d+(?:\\.\\d{3})*(?:,\\d{1,2}\\b|$))")
+    private static let pixWord = Rx("\\b(?:pix|transferencia|transferiu)\\b"), pixCreditWord = Rx("\\bpix\\b[^\\n]*\\bno credito\\b|\\bno credito\\b[^\\n]*\\bpix\\b")
+    private static let boletoWord = Rx("\\bboleto\\b"), debitWord = Rx("\\bdebito\\b")
 
     /// Só devolve algo quando o texto diz claramente que houve uma compra, um Pix ou um recebimento.
     public static func readNotice(_ text: String) -> BankNotice? {
@@ -29,10 +31,12 @@ extension Importer {
         if !buy && !income { return nil }
         let found = amountText.all(text).first { m in !notTheValue.test(plain(String(text[..<m.range.lowerBound]))) }
         guard let found, let v = money(found.text), v > 0 else { return nil }
-        let pix = flat.contains("pix") || flat.contains("transferencia")
-        let res = income ? [fromWhom] : pix ? [toWhom, atPlace] : [atPlace]
+        let pixCredit = pixCreditWord.test(flat)
+        let pix = pixWord.test(flat)
+        let boleto = boletoWord.test(flat)
+        let res = income ? [fromWhom] : (pix || boleto) ? [toWhom, atPlace] : [atPlace, toWhom]
         let place = res.lazy.flatMap { $0.all(text) }.compactMap { $0.groups[1]?.trimmingCharacters(in: .whitespaces) }.first { !notAPlace.test(plain($0)) } ?? ""
-        let card = !income && !pix && !flat.contains("debito")
+        let card = !income && (pixCredit || (!pix && !boleto && !debitWord.test(flat)))
         let n = card ? inTimes.first(flat).flatMap { $0.groups[1].flatMap { Int($0) } } ?? 1 : 1
         return BankNotice(kind: income ? .income : .expense, v: v, place: place, n: (1...48).contains(n) ? n : 1, card: card)
     }
