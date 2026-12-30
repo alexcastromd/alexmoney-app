@@ -89,8 +89,15 @@ extension Engine {
         var planned = Dictionary((plan?.items ?? []).map { ($0.key, $0.value) }, uniquingKeysWith: +)
         func isPlanned(_ x: Inflow) -> Bool { Dates.month(x.posted) == plan?.month && b.recs[x.rec].map { !isTheirs($0.tx) } == true }
         let total = plan?.total ?? 0
-        var owed = min(total, inflows.filter(isPlanned).reduce(0) { $0 + $1.value })
-        var saved = min(total - owed, max(0, cash)), arrived = 0
+        let plannedInflows = inflows.filter(isPlanned).reduce(0) { $0 + $1.value }
+        var remaining = total, saved = 0, owed = 0, arrived = 0
+        if plan?.ready == true {
+            saved = min(total, max(0, cash))
+            owed = min(total - saved, plannedInflows)
+        } else {
+            owed = min(total, plannedInflows)
+            saved = min(total - owed, max(0, cash))
+        }
         cash -= saved
         /// Usa na conta o que o plano reservou para ela.
         func follow(_ i: Int) {
@@ -100,6 +107,15 @@ extension Engine {
             let later = min(arrived, want - now, bills[i].missing)
             arrived -= later; bills[i].expected += later
             planned[k] = want - now - later
+            remaining -= now + later
+        }
+        /// Libera parte da reserva do plano quando outro dinheiro pagou a conta antes.
+        func release(_ i: Int, _ paid: Int) {
+            guard paid > 0, let k = key(bills[i]), let want = planned[k], want > 0 else { return }
+            let drop = min(want, paid)
+            planned[k] = want - drop
+            remaining -= drop
+            owed = min(owed, max(0, remaining - saved - arrived))
         }
 
         var open: [Int] = [], i = 0, j = 0
@@ -113,6 +129,7 @@ extension Engine {
                     follow(x)
                     let v = min(coming, bills[x].missing)
                     bills[x].expected += v; coming -= v
+                    release(x, v)
                     if bills[x].missing == 0 { bills[x].completeOn = inflows[j].date }
                 }
                 open.removeAll { bills[$0].missing == 0 }
@@ -131,6 +148,7 @@ extension Engine {
                 cash -= have; bills[i].ready += have
                 let v = min(coming, bills[i].missing)
                 coming -= v; bills[i].expected += v
+                release(i, have + v)
                 if bills[i].missing > 0 { open.append(i) } else if bills[i].expected > 0 { bills[i].completeOn = inflows[j - 1].date }
                 i += 1
             }
