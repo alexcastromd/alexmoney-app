@@ -1,19 +1,22 @@
 # alexmoney
 
-Orçamento pessoal por potes, adaptado ao Brasil: faturas, parcelas, renda PJ e empréstimos.
+Orçamento pessoal por potes ou envelopes, adaptado ao Brasil: faturas, parcelas, renda PJ, empréstimos e contas divididas.
 
-- `app/engine.js`: cálculos. As regras estão em [docs/REGRAS.md](docs/REGRAS.md).
+Para agentes de IA e contribuidores: leia [AGENTS.md](AGENTS.md) e [docs/MODOS.md](docs/MODOS.md) antes de editar — os dois modos compartilham os mesmos lançamentos, mas usam regras e telas diferentes.
+
+- `app/engine.js`: cálculos da versão web. As regras estão em [docs/REGRAS.md](docs/REGRAS.md).
 - `app/import.js`: OFX, CSV, JSON ([formato](docs/IMPORTAR.md)), duplicados e lançamento por texto.
 - `app/guide.js`: guia do começo, que monta o orçamento a partir das respostas.
 - `app/store.js`: gravação e sincronização no banco da página publicada no Claude.
 - `app/app.js`, `app/style.css`: telas. `app/icons.js`: ícones e cores. `app/fonts/`: Gabarito e Figtree (licença OFL). `app/seed.js`: categorias iniciais e demonstração.
 
-Não há etapa de build. Publique os arquivos de `app/` como estão.
+Não há etapa de build na web. Publique os arquivos de `app/` como estão.
 
 ```
-npm test        # cálculos e importação
-npm run e2e     # fluxo no navegador (precisa do Playwright)
-npm run dev     # abre localmente, sem salvar dados
+npm test                                     # cálculos e importação (web)
+npm run e2e                                  # fluxo no navegador (precisa do Playwright)
+npm run dev                                  # abre localmente, sem salvar dados
+swift test --package-path ios/AlexmoneyCore  # testes do núcleo Swift
 ```
 
 ## App para Mac (`mac/`)
@@ -24,7 +27,7 @@ SwiftUI para macOS 13, sem Xcode: usa os cálculos de `ios/AlexmoneyCore`. Com a
 bash mac/build.sh      # gera mac/build/Alexmoney.app
 ```
 
-Os dados ficam em `~/Library/Application Support/Alexmoney`. Para trazer o orçamento do iPhone, exporte uma cópia lá e use "Importar cópia".
+Os dados ficam em `~/Library/Application Support/Alexmoney`. Para trazer o orçamento do iPhone, exporte uma cópia lá e use "Importar cópia" (atenção: cópias versão 3 com o modo Envelopes exigem recompilar/atualizar o app do Mac antes de importar ou sincronizar).
 
 ### Sincronizar Mac e iPhone
 
@@ -40,12 +43,13 @@ No `AlexmoneyCore`, não use `if` ou `switch` como valor sem `return`: o Swift 5
 
 ## App para iPhone (`ios/`)
 
-Versão nativa em SwiftUI, para iOS 27. Abra `ios/Alexmoney.xcodeproj` no Xcode 27.
+Versão nativa em SwiftUI, para iOS 27 (foco principal do projeto). Abra `ios/Alexmoney.xcodeproj` no Xcode 27.
 
-- `ios/AlexmoneyCore/`: os mesmos cálculos e importação, em Swift, com os mesmos testes. Uma regra nova precisa entrar aqui e em `app/engine.js`.
-- `ios/Alexmoney/`: telas. `AppModel.swift` guarda o orçamento em um arquivo no aparelho; não há sincronização com a versão web.
-- Para trazer os dados da web: lá, "Exportar tudo"; no app, "Importar uma cópia" na tela inicial ou "Restaurar cópia" em Configurações, na aba Contas. O caminho inverso também funciona, mas o que foi apagado no app não some da web. Restaurar uma cópia no app troca o orçamento inteiro pelo dela; o de antes fica guardado.
+- **Dois modos de uso (escolhidos em Configurações):** **Potes** (orçamento com o dinheiro que existe nas contas, reserva automática de faturas e plano do próximo dinheiro) e **Envelopes** (plano mensal por limite de gasto em cada envelope, reiniciando todo mês com os mesmos valores).
+- `ios/AlexmoneyCore/`: motor financeiro (`Engine.swift`, `Envelopes.swift`, `Outlook.swift`, `IncomePlan.swift`, `Stats.swift`), importação em lote, cópia com histórico/integridade SHA-256, sincronização pelo GitHub e testes em Swift.
+- `ios/Alexmoney/`: telas (`AppModel.swift` guarda o orçamento e o histórico no aparelho), avisos locais de vencimento e ações nos Atalhos do iPhone.
+- **Cópias (exportar/restaurar):** o iPhone abre cópias antigas da web (v1) e gera cópias v2/v3 com histórico e conferência de integridade. Para restaurar, use "Importar uma cópia" na tela inicial ou "Cópia" em Configurações (no Início). Restaurar uma cópia substitui o orçamento inteiro pelo dela; o de antes fica guardado para recuperar. A versão web ainda lê apenas cópias v1.
 
-O GitHub Actions (`.github/workflows/ios.yml`) testa o núcleo e compila o app só quando pedido, pelo botão "Run workflow" na aba Actions. O arquivo gerado não tem assinatura: para instalar no iPhone é preciso assinar com uma conta da Apple.
+### Gerar o app pelo GitHub Actions
 
-O workflow `Fotos` fotografa as telas no simulador, com dados fictícios. No campo "Só estas telas" dá para pedir algumas, como `mes pote-escuro`. No fim da página da execução, baixe `fotos`: `todas.jpg` junta todas em uma imagem. Uma tela nova entra na lista de `ios/fotos.sh` e em `show`, em `RootView.swift`.
+O workflow **Gerar IPA** (`.github/workflows/build-ipa.yml`) compila o app apenas quando disparado manualmente na aba Actions ("Run workflow"), usando `xcode-27` por padrão (com `macos-26` e `macos-26-intel` como alternativas). O artefato gerado é `Alexmoney-ipa`, sem assinatura: para instalar no iPhone é preciso assinar com uma conta da Apple.

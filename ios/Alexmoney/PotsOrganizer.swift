@@ -1,7 +1,8 @@
+// [Compartilhado: Potes e Envelopes] Organização de categorias (`Budget.cats`) e grupos (`Budget.groups`).
 import AlexmoneyCore
 import SwiftUI
 
-/// Potes e grupos num lugar só: ordem, nome dos grupos e os potes escondidos.
+/// Potes/envelopes e grupos num lugar só: ordem, nome dos grupos e itens escondidos.
 struct PotsOrganizer: View {
     @Environment(AppModel.self) private var model
     @State private var sheet: Sheet?
@@ -16,12 +17,13 @@ struct PotsOrganizer: View {
 
     var body: some View {
         let groups = potGroups, hidden = model.budget.catList.filter(\.hidden)
+        let singular = model.mode.itemSingular, plural = model.mode.itemPlural
         List {
             Section {
                 ForEach(groups, id: \.name) { g in
                     Button { name = g.name; renaming = g.name } label: {
                         HStack(spacing: 12) {
-                            Row(title: g.name, detail: "\(g.pots.count) \(g.pots.count == 1 ? "pote" : "potes")") { Seal(symbol: "folder.fill", color: .brand) }
+                            Row(title: g.name, detail: "\(g.pots.count) \(g.pots.count == 1 ? singular : plural)") { Seal(symbol: "folder.fill", color: .brand) }
                             Text("Renomear").font(.subheadline.weight(.semibold)).foregroundStyle(Color.brand)
                             handle
                         }
@@ -37,7 +39,11 @@ struct PotsOrganizer: View {
                     ForEach(g.pots) { p in
                         Button { sheet = .editPot(p.id) } label: {
                             HStack(spacing: 12) {
-                                Jar(level: potLevel(p, model.envelope(p.id)), color: model.color(p.id), symbol: model.symbol(p.id), width: 30)
+                                if model.envelopesMode {
+                                    MiniEnvelope(color: model.color(p.id))
+                                } else {
+                                    Jar(level: potLevel(p, model.envelope(p.id)), color: model.color(p.id), symbol: model.symbol(p.id), width: 30)
+                                }
                                 Text(p.name).fontWeight(.medium).frame(maxWidth: .infinity, alignment: .leading)
                                 handle
                             }
@@ -55,19 +61,19 @@ struct PotsOrganizer: View {
                         HStack(spacing: 12) {
                             Seal(symbol: model.symbol(p.id), color: model.color(p.id))
                             Text(p.name).frame(maxWidth: .infinity, alignment: .leading)
-                            Button("Mostrar") { model.change("Pote de volta") { $0.cats[p.id]?.hidden = false } }
+                            Button("Mostrar") { model.change("\(singular.capitalizedFirst) de volta") { $0.cats[p.id]?.hidden = false } }
                                 .buttonStyle(.bordered).accessibilityLabel("Mostrar \(p.name)")
                         }
                     }
-                } header: { Text("Potes escondidos") } footer: { Text("São os removidos que já tinham histórico. Voltam sem meta.") }
+                } header: { Text("\(plural.capitalizedFirst) escondidos") } footer: { Text(model.envelopesMode ? "São os removidos que já tinham histórico." : "São os removidos que já tinham histórico. Voltam sem meta.") }
                 .listRowBackground(Color.card)
             }
         }
         .pageBackground()
-        .navigationTitle("Potes e grupos")
+        .navigationTitle("\(plural.capitalizedFirst) e grupos")
         .navigationBarTitleDisplayMode(.inline)
         .bandBar()
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button("Novo pote", systemImage: "plus") { sheet = .editPot(nil) } } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("Novo \(singular)", systemImage: "plus") { sheet = .editPot(nil) } } }
         .alert("Renomear grupo", isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }, presenting: renaming) { old in
             TextField("Nome do grupo", text: $name)
             Button("Salvar") {
@@ -93,7 +99,7 @@ struct PotsOrganizer: View {
         ids.move(fromOffsets: from, toOffset: to)
         guard let last = ids.lastIndex(where: { moved.contains($0) }) else { return }
         let before = last + 1 < ids.count ? ids[last + 1] : nil
-        model.change("Pote movido") {
+        model.change("\(model.potWord.capitalizedFirst) movido") {
             $0.reorderGroups($0.groupList)          // a ordem dos grupos não muda junto
             $0.moveCategories(moved, to: g.name, before: before)
         }

@@ -291,7 +291,7 @@ struct AccountView: View {
     private func detail(_ t: Tx) -> String {
         var p = [dayShort(t.date)]
         if t.kind == .transfer { p.append(t.to == id ? "de \(model.accountTag(t.acc))" : "para \(model.accountTag(t.to))") }
-        if t.isPurchase { p.append(t.isSplit ? "\(t.split!.count) potes" : model.potName(t.cat)) }
+        if t.isPurchase { p.append(t.isSplit ? "\(t.split!.count) \(model.mode.itemPlural)" : model.potName(t.cat)) }
         return p.joined(separator: ", ")
     }
     private func quick(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
@@ -488,9 +488,19 @@ private struct AccountFields: View {
     private func archive(_ a: Account) {
         guard model.budget.accounts[a.id] != nil else { archiveError = "Conta não encontrada."; return }
         if !a.archived {
-            let set = model.calc.envelope(model.now, cardKey(a.id)).avail
-            let left = a.isCard ? (model.card(a.id)?.list.contains { $0.open > 0 } ?? false) || set != 0 : Engine.accountBalance(model.budget, a.id) != 0
-            if left { archiveError = a.isCard ? "Este cartão ainda tem fatura em aberto ou dinheiro separado." : "Zere o saldo antes de encerrar."; return }
+            if a.isCard {
+                let openInvoices = model.card(a.id)?.list.contains { $0.open > 0 } ?? false
+                if model.envelopesMode {
+                    let hasDebt = openInvoices || (model.card(a.id)?.toPay ?? 0) > 0 || (model.card(a.id)?.upcoming ?? 0) > 0
+                    if hasDebt { archiveError = "Este cartão ainda tem fatura ou parcelas em aberto."; return }
+                } else {
+                    let set = model.calc.envelope(model.now, cardKey(a.id)).avail
+                    if openInvoices || set != 0 { archiveError = "Este cartão ainda tem fatura em aberto ou dinheiro separado."; return }
+                }
+            } else if Engine.accountBalance(model.budget, a.id) != 0 {
+                archiveError = "Zere o saldo antes de encerrar."
+                return
+            }
         }
         model.change(a.archived ? "Reaberta" : "Encerrada") { $0.accounts[a.id]?.archived.toggle() }
         dismiss()
@@ -548,11 +558,17 @@ private struct LoanFields: View {
 
     var body: some View {
         let paidThisMonth = old.map { Engine.loanPaidThisMonth(model.budget, $0, month: model.now) } ?? false
+        let isNew = old == nil
+        let useEnvelopes = model.envelopesMode
+        let currentMonth = model.now
         FormSheet(title: old?.name ?? "Novo empréstimo", dirty: dirty) {
             if let old, model.budget.loans[old.id] == nil { throw Invalid("Empréstimo não encontrado.") }
             try model.change("Empréstimo salvo") {
                 let key = try $0.saveLoan(id: old?.id, name: name.trimmingCharacters(in: .whitespaces), parcel: parcel, left: left ?? 0, rate: rate ?? 0, day: min(31, max(1, day ?? 1)), today: model.today)
                 try $0.setLoanDebit(key, acc: auto ? acc : nil, today: model.today)
+                if isNew && useEnvelopes, let cat = $0.loans[key]?.cat, parcel > 0 {
+                    $0.updateEnvelope(currentMonth, cat, parcel)
+                }
             }
         } content: {
             let n = min(1200, max(0, left ?? 0)), total = max(old?.left ?? n, n, 1)
@@ -578,7 +594,12 @@ private struct LoanFields: View {
                 DayField(title: "Dia do vencimento", symbol: "calendar", value: $day)
                 PercentField(title: "Juros ao mês, em %", symbol: "percent", value: $rate)
             } footer: {
-                Text((old != nil ? "O app conta as parcelas pelo total gasto neste pote em cada mês. " : "Vou criar um pote com a parcela como meta mensal. ") + "O saldo é estimado pela tabela Price; o valor do contrato pode variar.")
+                let intro = old != nil
+                    ? "O app conta as parcelas pelo total gasto neste \(model.potWord) em cada mês. "
+                    : model.envelopesMode
+                    ? "Vou criar um envelope com o valor da parcela. "
+                    : "Vou criar um pote com a parcela como meta mensal. "
+                Text(intro + "O saldo é estimado pela tabela Price; o valor do contrato pode variar.")
             }
             if !model.cashAccounts.isEmpty {
                 Section {
@@ -589,7 +610,7 @@ private struct LoanFields: View {
                     if auto { AccountPicker(title: "Sai de", symbol: "building.columns", accounts: model.cashAccounts, selection: $acc) }
                 } footer: { Text(autoNote) }
             }
-            if let old { Button("Remover", role: .destructive) { model.change("Removido; o pote continua") { $0.removeLoan(old.id) }; dismiss() } }
+            if let old { Button("Remover", role: .destructive) { model.change("Removido; o \(model.potWord) continua") { $0.removeLoan(old.id) }; dismiss() } }
         }
         .sheet(item: $paying) { PayLoanSheet(id: $0.id) }
     }
@@ -600,7 +621,7 @@ private struct LoanFields: View {
     }
     private var autoNote: String {
         if !auto { return "Ligue se o banco debita a parcela sozinho." }
-        if let old, Engine.hasSchedule(model.budget, old.cat) { return "Já há um gasto agendado neste pote, e ele vale no lugar do débito automático. Apague o agendado para usar este." }
+        if let old, Engine.hasSchedule(model.budget, old.cat) { return "Já há um gasto agendado neste \(model.potWord), e ele vale no lugar do débito automático. Apague o agendado para usar este." }
         return "O app lança a parcela no vencimento ou no dia útil seguinte, a partir da próxima. Se o banco não debitar, apague o lançamento."
     }
 }
@@ -629,7 +650,7 @@ struct PayLoanSheet: View {
                     TotalPanel(
                         title: loan.name,
                         value: amount,
-                        note: "Pote: \(model.potName(loan.cat)) · vão faltar \(max(0, s.left - 1)) \(max(0, s.left - 1) == 1 ? "parcela" : "parcelas")"
+                        note: "\(model.potWord.capitalizedFirst): \(model.potName(loan.cat)) · vão faltar \(max(0, s.left - 1)) \(max(0, s.left - 1) == 1 ? "parcela" : "parcelas")"
                     )
                 }
                 Section {
@@ -637,7 +658,7 @@ struct PayLoanSheet: View {
                     AmountField(title: "Valor pago", symbol: "banknote", value: $amount)
                     DateRow(title: "Data", symbol: "calendar", date: Binding { chosenDate } set: { date = $0 })
                 } footer: {
-                    Text("O app lança o gasto no pote do empréstimo e desconta uma parcela sozinho, sem contar em dobro.")
+                    Text("O app lança o gasto no \(model.potWord) do empréstimo e desconta uma parcela sozinho, sem contar em dobro.")
                 }
             } else {
                 Text("Empréstimo não encontrado.").foregroundStyle(Color.soft)

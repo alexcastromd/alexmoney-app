@@ -1,3 +1,4 @@
+// [Compartilhado: Potes e Envelopes] Estatísticas de período, categorias e futuro; adapta textos e limites ao `AppMode`.
 import AlexmoneyCore
 import Charts
 import SwiftUI
@@ -44,7 +45,7 @@ struct AnalysisView: View {
 
     private var tabPicker: some View {
         Picker("Seção", selection: $tab.animation()) {
-            ForEach(SectionTab.allCases) { s in Text(s.rawValue).tag(s) }
+            ForEach(SectionTab.allCases) { s in Text(s == .pots && model.envelopesMode ? "Envelopes" : s.rawValue).tag(s) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -130,7 +131,7 @@ struct AnalysisView: View {
             }
         }
 
-        goals
+        if model.envelopesMode { envelopeVsIncome } else { goals }
         wealth
         age
     }
@@ -161,15 +162,17 @@ struct AnalysisView: View {
 
     @ViewBuilder private var potsTab: some View {
         let period = months(span)
-        let stats = Engine.potStats(model.calc, months: period, current: model.now)
+        let rawStats = Engine.potStats(model.calc, months: period, current: model.now)
+        let stats = model.envelopesMode ? rawStats.filter { Engine.countsInEnvelopes(model.budget, $0.id) } : rawStats
         let total = stats.reduce(0) { $0 + $1.total }
         let top = stats.first?.total ?? 1
+        let envValues = model.envelopesMode && span == 1 ? model.envelopeSummary(model.now).values : [:]
 
         Band {
             VStack(alignment: .leading, spacing: 4) {
-                Text(span == 1 ? "Por pote em \(monthName(model.now))" : "Por pote em \(span) meses").font(.subheadline)
+                Text(span == 1 ? "Por \(model.potWord) em \(monthName(model.now))" : "Por \(model.potWord) em \(span) meses").font(.subheadline)
                 Money(value: total)
-                Text("Toque em um pote para ver evolução e onde gastou").font(.footnote).opacity(0.9)
+                Text("Toque em um \(model.potWord) para ver evolução e onde gastou").font(.footnote).opacity(0.9)
             }
             .accessibilityElement(children: .combine)
         }
@@ -187,7 +190,11 @@ struct AnalysisView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text(model.potName(stat.id)).fontWeight(.medium).foregroundStyle(Color.primary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                Text("\(Int((stat.share * 100).rounded()))%").font(.subheadline).foregroundStyle(Color.soft)
+                                if let limit = envValues[stat.id], limit > 0 {
+                                    Text("de \(num(limit))").font(.caption).foregroundStyle(stat.total > limit ? Color.miss : Color.soft)
+                                } else {
+                                    Text("\(Int((stat.share * 100).rounded()))%").font(.subheadline).foregroundStyle(Color.soft)
+                                }
                                 Text(num(stat.total)).fontWeight(.semibold).foregroundStyle(Color.primary).fixedSize()
                             }
                             .monospacedDigit()
@@ -311,6 +318,23 @@ struct AnalysisView: View {
 
     // ---------- blocos herdados da Análise ----------
 
+    @ViewBuilder private var envelopeVsIncome: some View {
+        let planned = model.envelopeSummary(model.now).total
+        let usual = Engine.usualIncomeForEnvelopes(model.budget, model.calc, model.now)
+        if planned > 0 {
+            header("Plano de envelopes e renda")
+            Card {
+                LabeledContent("Seu plano de envelopes", value: num(planned)).cardRow()
+                LabeledContent("Costuma entrar por mês (líquido)", value: usual > 0 ? num(usual) : "Sem dados").cardRow()
+            }
+            if planned > usual && usual > 0 {
+                note("Seu plano passa \(reais(planned - usual)) do que costuma entrar por mês. Vale ajustar algum envelope.", alert: true)
+            } else if usual > 0 {
+                note("Cabe na sua renda e sobram \(reais(usual - planned)) para guardar.")
+            }
+        }
+    }
+
     @ViewBuilder private var goals: some View {
         let goals = model.goalTotal, parcels = model.parcelTotal, ask = goals + parcels, usual = model.usualIncome
         if ask > 0 {
@@ -362,6 +386,10 @@ private struct PotStatsDetailView: View {
     var body: some View {
         let detail = Engine.potDetail(model.budget, model.calc, catId: catId, months: months(span), current: model.now)
         let color = model.color(catId)
+        let envHist = model.envelopesMode ? Engine.envelopeHistory(model.budget, key: catId, until: model.now, count: 6) : []
+        let envLimit = model.envelopesMode ? (model.envelopeSummary(model.now).values[catId] ?? 0) : 0
+        let histWithLimit = envHist.filter { $0.limit > 0 && $0.spent > 0 }
+        let withinCount = histWithLimit.filter { $0.spent <= $0.limit }.count
 
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -393,14 +421,20 @@ private struct PotStatsDetailView: View {
                 GroupTitle(title: "Evolução nos últimos 6 meses")
                     .padding(.horizontal, side).padding(.top, 20).padding(.bottom, 10)
                 Card {
-                    PotMonthlyChart(monthly: detail.monthly, color: color, current: model.now).padding(16)
+                    let chartMonths = model.envelopesMode
+                        ? envHist.map { MonthValue(month: $0.month, value: max(0, $0.spent)) }
+                        : detail.monthly
+                    PotMonthlyChart(monthly: chartMonths, color: color, current: model.now, limit: envLimit > 0 ? envLimit : nil).padding(16)
                 }
-                if let hi = detail.highestMonth {
+                if envLimit > 0 {
+                    Hint("Limite atual: \(reais(envLimit))/mês" + (histWithLimit.isEmpty ? "" : " · dentro do limite em \(withinCount) de \(histWithLimit.count) \(histWithLimit.count == 1 ? "mês" : "meses")"))
+                        .font(.footnote).padding(.horizontal, inner).padding(.top, 8)
+                } else if let hi = detail.highestMonth {
                     Hint("Maior mês: \(monthLong(hi.month)) com \(reais(hi.value)).")
                         .font(.footnote).padding(.horizontal, inner).padding(.top, 8)
                 }
 
-                GroupTitle(title: "Onde você gastou neste pote", total: detail.places.isEmpty ? nil : "\(detail.places.count)")
+                GroupTitle(title: "Onde você gastou neste \(model.potWord)", total: detail.places.isEmpty ? nil : "\(detail.places.count)")
                     .padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
                 Card {
                     ForEach(detail.places) { place in
@@ -457,13 +491,23 @@ private struct PotMonthlyChart: View {
     var monthly: [MonthValue]
     var color: Color
     var current: String
+    var limit: Int? = nil
     var body: some View {
-        Chart(monthly) { x in
-            BarMark(x: .value("Mês", monthAbbr(x.month)), y: .value("Reais", Double(x.value) / 100))
-                .foregroundStyle(x.month == current ? color : color.opacity(0.45))
-                .cornerRadius(5)
-                .accessibilityLabel(monthLong(x.month))
-                .accessibilityValue(reais(x.value))
+        Chart {
+            ForEach(monthly) { x in
+                BarMark(x: .value("Mês", monthAbbr(x.month)), y: .value("Reais", Double(x.value) / 100))
+                    .foregroundStyle(x.month == current ? color : color.opacity(0.45))
+                    .cornerRadius(5)
+                    .accessibilityLabel(monthLong(x.month))
+                    .accessibilityValue(reais(x.value))
+            }
+            if let limit, limit > 0 {
+                RuleMark(y: .value("Limite", Double(limit) / 100))
+                    .foregroundStyle(Color.miss.opacity(0.75))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    .accessibilityLabel("Limite mensal")
+                    .accessibilityValue(reais(limit))
+            }
         }
         .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let n = v.as(Double.self) { Text(n.formatted(.number.notation(.compactName).locale(br))) } } } }
         .frame(height: 170)

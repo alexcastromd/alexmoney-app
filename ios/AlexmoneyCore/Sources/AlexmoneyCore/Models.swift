@@ -178,6 +178,8 @@ public struct Budget: Equatable, Sendable {
     public var recs: [String: Recurring] = [:]
     /// Mês → pote → valor distribuído. A fatura de um cartão usa a chave `cardKey`.
     public var assigned: [String: [String: Int]] = [:]
+    /// Só no iPhone, modo Envelopes: mês → `envelopeTotalKey` ou pote → valor. Não mexe no dinheiro.
+    public var envelopes: [String: [String: Int]] = [:]
     public var tx: [String: Tx] = [:]
     public init() {}
 

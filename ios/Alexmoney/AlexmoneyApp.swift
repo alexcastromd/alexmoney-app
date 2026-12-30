@@ -16,9 +16,9 @@ struct AlexmoneyApp: App {
                     model.refreshDay()
                     if model.unreadable { model.retry() }
                     model.drainNotices()
-                    Task { await model.sync.automatic() }
                 }
-                .task {
+                .task(id: phase) {
+                    guard phase == .active else { return }
                     model.drainNotices()
                     await model.sync.automatic()
                 }

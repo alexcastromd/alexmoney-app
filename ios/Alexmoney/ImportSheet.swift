@@ -306,7 +306,7 @@ struct ImportSheet: View {
         }
 
         Section("Orçamento e planejamento") {
-            kindRow(.distribution)
+            if !model.envelopesMode { kindRow(.distribution) }
             kindRow(.pots)
             kindRow(.accounts)
             kindRow(.scheduledLoans)
@@ -1333,6 +1333,7 @@ private struct TypedItemRow: View {
 
 /// Linha de lançamento (fatura, extrato ou lista avulsa), com ícone e controles específicos do tipo.
 private struct ImportLine: View {
+    @Environment(AppModel.self) private var model
     var row: ImportRow
     /// Já com as contas e os potes que vêm no lote.
     var staged: Budget
@@ -1385,10 +1386,10 @@ private struct ImportLine: View {
                 switch t.kind {
                 case .expense, .refund:
                     if let parts = t.split {
-                        Text(parts.map { "\($0.cat.flatMap { staged.cats[$0]?.name } ?? "Sem pote") \(reais($0.v))" }.joined(separator: " + "))
+                        Text(parts.map { "\($0.cat.flatMap { staged.cats[$0]?.name } ?? model.noPotName) \(reais($0.v))" }.joined(separator: " + "))
                             .font(.subheadline).foregroundStyle(.secondary)
                     } else {
-                        PotPicker(title: "Pote", selection: Binding { t.cat } set: { edit.catSet = true; edit.cat = $0 }, budget: staged)
+                        PotPicker(title: model.potWord.capitalizedFirst, selection: Binding { t.cat } set: { edit.catSet = true; edit.cat = $0 }, budget: staged)
                             .font(.subheadline)
                     }
                 case .transfer:
