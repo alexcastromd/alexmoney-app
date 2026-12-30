@@ -1,6 +1,9 @@
 import AlexmoneyCore
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Estado do app: o orçamento, o que é calculado a partir dele e a gravação em disco.
 @MainActor @Observable
@@ -77,6 +80,24 @@ final class AppModel: SyncHost {
     }
     private var previous: Budget?
     @ObservationIgnored lazy var sync: SyncController = { let s = SyncController(); s.host = self; return s }()
+    @ObservationIgnored private lazy var persistence: BudgetPersistence = {
+        BudgetPersistence(
+            fileURL: Self.file,
+            historyURL: Self.historyFile,
+            onSaveResult: { [weak self] error in
+                await MainActor.run {
+                    guard let self else { return }
+                    self.saveError = error == nil ? nil : Self.saveErrorMessage
+                }
+            },
+            onHistoryAppended: { [weak self] events in
+                await MainActor.run {
+                    guard let self, !self.historyUnreadable else { return }
+                    self.history.append(contentsOf: events)
+                }
+            }
+        )
+    }()
     private var previousHistory: [HistoryEvent]?
     /// Respostas do guia do começo, enquanto ele está aberto.
     var guide: Guide?
@@ -141,13 +162,12 @@ final class AppModel: SyncHost {
         let afterDue = b
         previous = budget; previousHistory = nil; finished = nil
         budget = b
-        recalc(); save()
-        if saveError == nil {
-            appendHistory(action: action, source: source, label: label ?? message, before: before, after: afterUser)
-            if posted > 0 {
-                appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue)
-            }
+        recalc()
+        var jobs = [HistoryJob(action: action, source: source, label: label ?? message, before: before, after: afterUser)]
+        if posted > 0 {
+            jobs.append(HistoryJob(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue))
         }
+        enqueuePersist(history: jobs)
         toast = message.map { Toast(text: $0, canUndo: true) }
     }
 
@@ -156,21 +176,22 @@ final class AppModel: SyncHost {
         let before = budget
         let restoredHistory = previousHistory
         budget = p; previous = nil; previousHistory = nil; toast = nil
-        recalc(); save()
+        recalc()
         if let g = finished {
             saveDraft(g); finished = nil
-            if saveError == nil { appendHistory(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p) }
+            enqueuePersist(history: [HistoryJob(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p)])
         } else if guide != nil && !p.isEmpty {
             guide = nil; guidePlan = nil; hasDraft = false
             try? FileManager.default.removeItem(at: Self.draft)
             if let restoredHistory {
                 history = restoredHistory
                 historyUnreadable = false
-                try? saveHistory()
+                persistence.enqueueReplaceHistory(restoredHistory, unreadable: false, writeToDisk: true)
             }
+            enqueuePersist()
             discardPrevious()   // desfez o "Apagar tudo"
-        } else if saveError == nil {
-            appendHistory(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p)
+        } else {
+            enqueuePersist(history: [HistoryJob(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p)])
         }
     }
 
@@ -199,10 +220,8 @@ final class AppModel: SyncHost {
         }
         previous = before; previousHistory = nil; finished = nil
         budget = b
-        recalc(); save()
-        if saveError == nil {
-            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: before, after: b)
-        }
+        recalc()
+        enqueuePersist(history: [HistoryJob(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: before, after: b)])
     }
 
     private func recalc() {
@@ -242,7 +261,7 @@ final class AppModel: SyncHost {
     private static let queue = "atalhos", last = "atalho-ultimo"
 
     /// Com o iPhone bloqueado o orçamento não abre: o aviso espera e entra quando o app for aberto.
-    func logNotice(_ n: Notice) -> String {
+    func logNotice(_ n: Notice) async -> String {
         refreshDay()
         if unreadable, lastLoadAt.map({ abs(Date.now.timeIntervalSince($0)) >= Self.loadRetryWindow }) ?? true {
             load()
@@ -251,10 +270,14 @@ final class AppModel: SyncHost {
             var waiting = waitingNotices()
             waiting.append(n)
             UserDefaults.standard.set(try? JSONEncoder().encode(waiting), forKey: Self.queue)
+            await flushPersistence()
             return "Guardado. Entra quando você abrir o app."
         }
-        if budget.isEmpty { return "Monte seu orçamento no app antes de usar o atalho." }
-        return record(n)
+        if budget.isEmpty {
+            await flushPersistence()
+            return "Monte seu orçamento no app antes de usar o atalho."
+        }
+        return await record(n)
     }
 
     private enum ParsedNotice {
@@ -289,18 +312,15 @@ final class AppModel: SyncHost {
         Engine.postDue(&b, today: today)
         let afterDue = b
         budget = b
-        recalc(); save()
-        if saveError != nil {
-            budget = before; previous = nil; recalc()
-            return
-        }
         previous = before; previousHistory = nil; finished = nil
+        recalc()
         UserDefaults.standard.set(seen, forKey: Self.last)
         UserDefaults.standard.removeObject(forKey: Self.queue)
-        appendHistory(action: "shortcut", source: .shortcut, label: "Lançado pelo atalho", before: before, after: afterUser)
+        var jobs = [HistoryJob(action: "shortcut", source: .shortcut, label: "Lançado pelo atalho", before: before, after: afterUser)]
         if afterDue != afterUser {
-            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue)
+            jobs.append(HistoryJob(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue))
         }
+        enqueuePersist(history: jobs)
         toast = Toast(text: "Lançado pelo atalho", canUndo: true)
     }
 
@@ -327,15 +347,21 @@ final class AppModel: SyncHost {
         seen.filter { abs(at - $0.value) < 120 }.merging([key: at]) { $1 }
     }
 
-    private func record(_ n: Notice) -> String {
+    private func record(_ n: Notice) async -> String {
         let seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
         let t: Tx, key: String
         switch parseNotice(n, in: budget, seen: seen) {
         case .ok(let parsed, let k): t = parsed; key = k
-        case .skip(let message): return message
+        case .skip(let message):
+            await flushPersistence()
+            return message
         }
         do { try change("Lançado pelo atalho", action: "shortcut", source: .shortcut) { b in try b.validate(t, today: today); b.put(t) } }
-        catch { return (error as? Invalid)?.message ?? "Não consegui lançar." }
+        catch {
+            await flushPersistence()
+            return (error as? Invalid)?.message ?? "Não consegui lançar."
+        }
+        await flushPersistence()
         if saveError != nil { return "Lançado, mas não consegui salvar. Abra o app." }
         UserDefaults.standard.set(markSeen(seen, key: key, at: n.at), forKey: Self.last)
         return "Lançado \(reais(t.v))" + (t.desc.isEmpty ? "" : " em \(t.desc)") + ", \(accountName(t.acc))."
@@ -364,22 +390,27 @@ final class AppModel: SyncHost {
 
     // ---------- sincronização ----------
     var syncFolder: URL { .applicationSupportDirectory }
-    func syncSnapshot() -> (budget: Budget, history: [HistoryEvent])? {
-        unreadable || isDemo || guide != nil || historyUnreadable ? nil : (budget, history)
+    func syncSnapshot() async -> (budget: Budget, history: [HistoryEvent])? {
+        await flushPersistence()
+        return unreadable || isDemo || guide != nil || historyUnreadable ? nil : (budget, history)
     }
-    func syncApply(_ plan: SyncPlan) -> Bool {
-        if syncSnapshot() == nil { return false }
+    func syncApply(_ plan: SyncPlan) async -> Bool {
+        if await syncSnapshot() == nil { return false }
         let before = budget
         var b = budget
         do { try SyncMerge.apply(plan, to: &b) } catch { return false }
         let merged = b
         Engine.postDue(&b, today: today)
         if b == before { return true }
-        budget = b; recalc(); save()
+        budget = b; recalc()
+        var jobs = [HistoryJob(action: "sync", source: .system, label: "Sincronizado", before: before, after: merged)]
+        if b != merged {
+            jobs.append(HistoryJob(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: merged, after: b))
+        }
+        enqueuePersist(history: jobs)
+        await flushPersistence()
         if saveError != nil { budget = before; recalc(); return false }
         previous = nil; previousHistory = nil; finished = nil; toast = nil      // desfazer depois apagaria na nuvem o que veio de lá
-        appendHistory(action: "sync", source: .system, label: "Sincronizado", before: before, after: merged)
-        appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: merged, after: b)
         return true
     }
 
@@ -388,6 +419,7 @@ final class AppModel: SyncHost {
     private static let old = URL.applicationSupportDirectory.appending(path: "alexmoney-anterior.json")
     private static let historyFile = URL.applicationSupportDirectory.appending(path: "alexmoney-historico.jsonl")
     private static let oldHistory = URL.applicationSupportDirectory.appending(path: "alexmoney-historico-anterior.jsonl")
+    private static let saveErrorMessage = "Não consegui salvar. Suas últimas mudanças ainda estão só nesta tela."
 
     private func load() {
         lastLoadAt = .now
@@ -405,55 +437,20 @@ final class AppModel: SyncHost {
                 historyUnreadable = true
             }
         }
+        persistence.enqueueReplaceHistory(history, unreadable: historyUnreadable, writeToDisk: false)
         hasDraft = FileManager.default.fileExists(atPath: Self.draft.path)
         hasPrevious = FileManager.default.fileExists(atPath: Self.old.path)
         postDueIfNeeded()
         previous = nil
     }
 
-    private func save() {
+    private func enqueuePersist(history jobs: [HistoryJob] = []) {
         if isDemo || unreadable { return }
-        do {
-            try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-            try backup().write(to: Self.file, options: [.atomic, .completeFileProtectionUnlessOpen])
-            saveError = nil
-        } catch { saveError = "Não consegui salvar. Suas últimas mudanças ainda estão só nesta tela." }
+        persistence.enqueue(budget: budget, today: today, history: historyUnreadable ? [] : jobs)
     }
 
-    private func appendHistory(action: String?, source: HistorySource, label: String?, before: Budget, after: Budget) {
-        if isDemo || unreadable || historyUnreadable { return }
-        let nextSeq = (history.last?.seq ?? 0) + 1
-        let prevHash = history.last?.hash
-        guard let event = try? History.makeEvent(
-            seq: nextSeq,
-            at: Dates.isoTimestamp(),
-            action: action,
-            source: source,
-            label: label,
-            before: before,
-            after: after,
-            prevHash: prevHash
-        ) else { return }
-        history.append(event)
-        appendHistoryLine(event)
-    }
-
-    private func appendHistoryLine(_ event: HistoryEvent) {
-        guard let line = try? History.encodeLine(event) else { return }
-        do {
-            try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-            if !FileManager.default.fileExists(atPath: Self.historyFile.path) {
-                try line.write(to: Self.historyFile, options: [.atomic, .completeFileProtectionUnlessOpen])
-            } else {
-                let handle = try FileHandle(forWritingTo: Self.historyFile)
-                defer { try? handle.close() }
-                try handle.seekToEnd()
-                try handle.write(contentsOf: line)
-                try handle.synchronize()
-            }
-        } catch {
-            try? saveHistory()
-        }
+    func flushPersistence() async {
+        await persistence.flush()
     }
 
     private func saveHistory() throws {
@@ -479,12 +476,13 @@ final class AppModel: SyncHost {
         }
     }
 
-    func retry() { if unreadable { load() } else { save() } }
+    func retry() { if unreadable { load() } else { enqueuePersist() } }
     func backup() throws -> Data { try Backup.encode(budget, today: today) }
     var exportFilename: String { "alexmoney-\(Dates.exportStamp())" }
 
     /// A cópia que a pessoa leva: orçamento, ajustes do iPhone e histórico de ações (sem o orçamento anterior guardado).
-    func exportCopy() throws -> Data {
+    func exportCopy() async throws -> Data {
+        await flushPersistence()
         let saved = UserDefaults.standard
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         return try Backup.encode(
@@ -508,7 +506,8 @@ final class AppModel: SyncHost {
     /// Restaurar troca o orçamento inteiro e o histórico pela cópia. Os de agora ficam guardados em outro arquivo, como em "Apagar tudo".
     /// O orçamento antigo que cópias v1 trazem não é importado.
     /// Também é a saída quando o arquivo está ilegível.
-    func restore(_ copy: Backup) throws {
+    func restore(_ copy: Backup) async throws {
+        await flushPersistence()
         let fm = FileManager.default
         let broken = unreadable
         if broken {                                   // o arquivo que não abriu fica guardado, com outro nome
@@ -530,15 +529,16 @@ final class AppModel: SyncHost {
         guide = nil; guidePlan = nil; logFilter = .all; openAccount = nil
         history = copy.history
         try saveHistory()
+        persistence.enqueueReplaceHistory(history, unreadable: false, writeToDisk: false)
         let restored = copy.budget()
         var afterDue = restored
         Engine.postDue(&afterDue, today: today)
         previous = broken ? nil : budget; previousHistory = nil; finished = nil
         budget = afterDue
-        recalc(); save()
-        if saveError == nil {
-            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: restored, after: afterDue)
-        }
+        recalc()
+        let jobs = afterDue != restored ? [HistoryJob(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: restored, after: afterDue)] : []
+        enqueuePersist(history: jobs)
+        await flushPersistence()
         toast = Toast(text: "Cópia restaurada", canUndo: !broken)
         sync.forget()
     }
@@ -560,8 +560,9 @@ final class AppModel: SyncHost {
     }
 
     /// Tira os dados do app e abre o guia. O orçamento e o histórico ficam em outro arquivo, para recuperar depois.
-    func reset() {
+    func reset() async {
         if isDemo { return }
+        await flushPersistence()
         do {
             try backup().write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])
             try saveOldHistory()
@@ -571,6 +572,7 @@ final class AppModel: SyncHost {
             }
         } catch { toast = Toast(text: "Não consegui apagar. Tente de novo.", failed: true); return }
         previous = budget; previousHistory = history; history = []; historyUnreadable = false
+        persistence.enqueueReplaceHistory([], unreadable: false, writeToDisk: false)
         finished = nil; budget = Budget(); saveError = nil
         logFilter = .all; showingSettings = false; section = .home; month = now
         recalc()
@@ -580,7 +582,8 @@ final class AppModel: SyncHost {
     }
 
     /// Volta ao orçamento de antes do "Apagar tudo". O atual, se houver, toma o lugar dele no arquivo guardado.
-    func recover() {
+    func recover() async {
+        await flushPersistence()
         do {
             let b = try Backup.load(Data(contentsOf: Self.old))
             let oldHist: [HistoryEvent]
@@ -597,13 +600,14 @@ final class AppModel: SyncHost {
             history = oldHist; historyUnreadable = false
             sync.forget()
             try saveHistory()
+            persistence.enqueueReplaceHistory(oldHist, unreadable: false, writeToDisk: false)
             var afterDue = b
             Engine.postDue(&afterDue, today: today)
             budget = afterDue
-            recalc(); save()
-            if saveError == nil {
-                appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: b, after: afterDue)
-            }
+            recalc()
+            let jobs = afterDue != b ? [HistoryJob(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: b, after: afterDue)] : []
+            enqueuePersist(history: jobs)
+            await flushPersistence()
             previous = nil; previousHistory = nil; toast = Toast(text: "Orçamento recuperado")      // a volta é por Configurações
             if saveError != nil { return }
             if let current {
@@ -657,12 +661,35 @@ final class AppModel: SyncHost {
         let base = guideBase
         change("Orçamento montado", action: "guide", source: .guide) { $0 = g.finish(on: base, today: today) }
         finished = g; guide = nil; guidePlan = nil; month = now; section = .home
-        if saveError != nil { saveDraft(g); return }          // sem gravar o orçamento, as respostas continuam guardadas
-        hasDraft = false
-        try? FileManager.default.removeItem(at: Self.draft)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.flushPersistence()
+            if self.saveError != nil {
+                self.saveDraft(g)          // sem gravar o orçamento, as respostas continuam guardadas
+                return
+            }
+            if self.guide == nil {
+                self.hasDraft = false
+                try? FileManager.default.removeItem(at: Self.draft)
+            }
+        }
     }
-    /// O app saiu da tela: o que foi digitado na etapa atual não se perde.
-    func pause() { if let g = guide { saveDraft(g) } }
+    /// O app saiu da tela: o que foi digitado na etapa atual não se perde, e gravações pendentes terminam no disco.
+    func pause() {
+        if let g = guide { saveDraft(g) }
+        flushInBackground()
+    }
+    private func flushInBackground() {
+        #if canImport(UIKit)
+        let token = BackgroundTaskToken(name: "AlexmoneySaveFlush")
+        Task {
+            await persistence.flush()
+            token.end()
+        }
+        #else
+        Task { await persistence.flush() }
+        #endif
+    }
     /// O rascunho fica em outro arquivo: o orçamento só muda ao concluir.
     private func saveDraft(_ g: Guide) {
         if isDemo { return }
@@ -680,3 +707,23 @@ final class AppModel: SyncHost {
     func startDemo() { guide = nil; showingSettings = false; isDemo = true; previous = nil; budget = Seed.demo(today: today); for id in ["mer", "res", "via"] { budget.cats[id]?.pinned = true }; month = now; section = .home; change { _ in } }
     func leaveDemo() { guide = nil; showingSettings = false; toast = nil; month = now; section = .home; load() }
 }
+
+#if canImport(UIKit)
+@MainActor
+private final class BackgroundTaskToken {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor in self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        let current = id
+        id = .invalid
+        UIApplication.shared.endBackgroundTask(current)
+    }
+}
+#endif

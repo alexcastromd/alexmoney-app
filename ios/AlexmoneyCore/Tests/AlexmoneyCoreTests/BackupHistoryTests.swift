@@ -11,6 +11,25 @@ func sha256Vectors() {
     #expect(SHA256.hex(String(repeating: "a", count: 1_000_000)) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
 }
 
+@Test("SHA-256: paridade byte a byte entre CryptoKit e implementação em Swift puro")
+func sha256ParityWithPureSwift() throws {
+    let samples: [Data] = [
+        Data(),
+        Data("abc".utf8),
+        Data(repeating: 0x61, count: 55),
+        Data(repeating: 0x61, count: 56),
+        Data(repeating: 0x61, count: 63),
+        Data(repeating: 0x61, count: 64),
+        Data(repeating: 0x61, count: 65),
+        Data("orçamento-2026-café-R$1.234,56".utf8),
+        Data((0..<256).map { UInt8($0) }),
+        try Backup.encode(mk([start(100_000), buy("cc", "mer", 5_000, "2026-01-10")]), today: "2026-01-20"),
+    ]
+    for sample in samples {
+        #expect(SHA256.digest(sample) == SHA256.pureSwiftDigest(sample))
+    }
+}
+
 @Test("Dates: isoTimestamp, exportStamp e validação de faixa")
 func datesHelpers() {
     let sp = TimeZone(secondsFromGMT: -3 * 3600)!

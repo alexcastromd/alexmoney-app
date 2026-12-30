@@ -1,5 +1,8 @@
-// SHA-256 (FIPS 180-4) em Swift puro, para rodar igual no iPhone e no Linux sem depender do CryptoKit.
+// SHA-256 (FIPS 180-4): usa CryptoKit com aceleração de hardware no iOS/macOS e mantém Swift puro no Linux.
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 public enum SHA256 {
     private static let k: [UInt32] = [
@@ -19,6 +22,14 @@ public enum SHA256 {
     }
 
     public static func digest(_ data: Data) -> [UInt8] {
+        #if canImport(CryptoKit)
+        return Array(CryptoKit.SHA256.hash(data: data))
+        #else
+        return pureSwiftDigest(data)
+        #endif
+    }
+
+    internal static func pureSwiftDigest(_ data: Data) -> [UInt8] {
         var bytes = [UInt8](data)
         let bitLen = UInt64(bytes.count) &* 8
         bytes.append(0x80)
