@@ -321,6 +321,7 @@ private struct TxEditor: View {
         if t.isPurchase && !t.isSplit && t.cat == nil && amount > 0 { return ("\(model.noPotName), escolha um", nil, true) }
         guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", nil, false) }
         let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.own }
+        let avail: Int
         if model.envelopesMode {
             if !Engine.countsInEnvelopes(model.budget, cat) {
                 return ("Fora dos envelopes", nil, false)
@@ -336,8 +337,11 @@ private struct TxEditor: View {
                 }
                 return ("Sem limite definido", nil, false)
             }
+            avail = s.remaining(cat)
+        } else {
+            avail = model.calc.envelope(line.month, cat).avail
         }
-        let before = model.available(line.month, cat) + old, after = before - line.own, name = model.potName(cat)
+        let before = avail + old, after = before - line.own, name = model.potName(cat)
         if after < 0 { return ("Passa \(reais(-after)) do \(model.potWord) \(name)", 0.05, true) }
         let how = result.n > 1 && t.kind == .expense ? "\(result.n)x de \(num(Engine.parcels(amount, result.n)[1])), sobram" : result.share > 0 && t.kind == .expense ? "Sua parte é \(num(amount - result.share)), sobram" : "Sobram"
         return ("\(how) \(reais(after)) em \(name)", waterLevel(after, of: max(before, after)), false)
@@ -441,14 +445,14 @@ private struct TxEditor: View {
     }
 
     private var potLine: some View {
-        let m = Dates.month(t.date)
-        let envValues = model.envelopesMode ? model.envelopeSummary(m).values : [:]
+        let month = Dates.month(t.date)
+        let summary = model.envelopesMode ? model.envelopeSummary(month) : nil
         return Menu {
             ForEach(quickPots) { p in
-                let hasLimit = !model.envelopesMode || (envValues[p.id] ?? 0) > 0
+                let hasLimit = summary == nil || (summary?.values[p.id] ?? 0) > 0
                 Toggle(isOn: Binding { t.cat == p.id } set: { _ in t.cat = p.id; pickedPot = true }) {
                     Text(p.name)
-                    Text(hasLimit ? reais(model.available(m, p.id)) : "Sem limite")
+                    Text(hasLimit ? reais(summary?.remaining(p.id) ?? model.calc.envelope(month, p.id).avail) : "Sem limite")
                     Image(systemName: model.symbol(p.id))
                 }
             }
@@ -897,10 +901,11 @@ private struct PotChooser: View {
     var body: some View {
         let q = Importer.plain(query)
         let all = model.budget.catList.filter { (!$0.hidden || $0.id == selection) && (q.isEmpty || Importer.plain($0.name).contains(q)) }
+        let summary = model.envelopesMode ? model.envelopeSummary(month) : nil
         List {
             Group {
                 ForEach(model.budget.groupList.filter { g in all.contains { $0.group == g } }, id: \.self) { g in
-                    Section(g) { ForEach(all.filter { $0.group == g }) { row($0) } }
+                    Section(g) { ForEach(all.filter { $0.group == g }) { row($0, summary: summary) } }
                 }
                 if q.isEmpty { Button("Deixar sem \(model.potWord)", systemImage: "tray") { selection = nil; dismiss() } }
             }
@@ -911,9 +916,9 @@ private struct PotChooser: View {
         .navigationTitle(model.potWord.capitalizedFirst)
         .navigationBarTitleDisplayMode(.inline)
     }
-    private func row(_ p: Pot) -> some View {
-        let hasLimit = !model.envelopesMode || (model.envelopeSummary(month).values[p.id] ?? 0) > 0
-        let v = model.available(month, p.id)
+    private func row(_ p: Pot, summary: EnvelopeSummary?) -> some View {
+        let hasLimit = summary == nil || (summary?.values[p.id] ?? 0) > 0
+        let v = summary?.remaining(p.id) ?? model.calc.envelope(month, p.id).avail
         return Button { selection = p.id; dismiss() } label: {
             HStack(spacing: 8) {
                 Row(
