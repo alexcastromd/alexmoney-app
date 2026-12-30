@@ -123,3 +123,44 @@ func noticeEntry() {
     #expect(t?.acc == "nu" && t?.v == 4_590 && t?.cat == "mer")
     #expect(Importer.entry(b, Importer.readNotice(pixText)!, text: pixText, from: "Nubank", today: "2026-03-20")?.acc == "ncc")
 }
+
+@Test("crédito de fatura anterior abate o saldo antes de calcular o mínimo")
+func priorCardCreditAppliedBeforeMinimum() throws {
+    var b = mk([
+        buy("c", "mer", 20_000, "2026-01-15", kind: .refund),
+        buy("c", "mer", 100_000, "2026-02-15"),
+    ])
+    b.accounts["c"] = Account(id: "c", name: "Cartão Teste", type: .card, close: 3, due: 10, minPct: 15)
+
+    // Antes do vencimento (2026-03-10): saldo em aberto de R$ 800,00 => mínimo de 15% = R$ 120,00.
+    let status = try #require(Engine.cardStatus(b, Engine.compute(b, until: "2026-04"), "c", today: "2026-03-08"))
+    #expect(status.toPay == 80_000)
+    #expect(status.minPayment == 12_000)
+
+    // Sem pagamento após o vencimento: fatura segue em atraso, não no rotativo.
+    let unpaid = Engine.invoices(b, "c", today: "2026-03-11").list
+    let marchUnpaid = try #require(unpaid.first { $0.inv == "2026-03" })
+    #expect(marchUnpaid.late)
+    #expect(!marchUnpaid.revolving)
+
+    // Pagando os R$ 120,00 até o vencimento: entra no rotativo.
+    var paid = b
+    paid.put(pay("c", 12_000, "2026-03-10"))
+    let paidInvoices = Engine.invoices(paid, "c", today: "2026-03-11").list
+    let marchPaid = try #require(paidInvoices.first { $0.inv == "2026-03" })
+    #expect(marchPaid.late)
+    #expect(marchPaid.revolving)
+}
+
+@Test("crédito anterior maior que a fatura atual zera o pagamento mínimo")
+func priorCardCreditExceedingBillZeroesMinimum() throws {
+    var b = mk([
+        buy("c", "mer", 120_000, "2026-01-15", kind: .refund),
+        buy("c", "mer", 100_000, "2026-02-15"),
+    ])
+    b.accounts["c"] = Account(id: "c", name: "Cartão Teste", type: .card, close: 3, due: 10, minPct: 15)
+
+    let status = try #require(Engine.cardStatus(b, Engine.compute(b, until: "2026-04"), "c", today: "2026-03-08"))
+    #expect(status.toPay == 0)
+    #expect(status.minPayment == 0)
+}
