@@ -1006,4 +1006,76 @@ func cardShortfallDeductsVisiblePotOverCard() {
     #expect(Engine.leftOut(future, calc, "2026-02", today: today) == [LeftOut(key: "mer", value: 60_000)])
 }
 
+@Test("parcelar fatura com atraso quita a fatura vencida primeiro e reduz o pagamento mínimo")
+func refinanceClearsOverdueInvoiceFirst() throws {
+    // Cartão nu fecha dia 3, vence dia 10 (mínimo padrão de 15%).
+    // Compra em 01/04 entra na fatura 2026-04 (vence 10/04); compra em 15/04 entra na fatura 2026-05 (vence 11/05).
+    var b = mk([
+        start(500_000, "cc", "2026-04-01"),
+        buy("nu", "mer", 100_000, "2026-04-01"),
+        buy("nu", "laz", 60_000, "2026-04-15"),
+    ])
+    let today = "2026-04-20"
+    let before = try #require(Engine.cardStatus(b, Engine.compute(b, until: "2026-06"), "nu", today: today))
+    #expect(before.rolled == 100_000)
+    #expect(before.next.inv == "2026-05")
+    #expect(before.next.open == 60_000)
+    #expect(before.toPay == 160_000)
+
+    try b.refinance(card: "nu", value: 100_000, parcels: 4, parcel: 30_000, status: before, today: today)
+
+    let after = try #require(Engine.cardStatus(b, Engine.compute(b, until: "2026-06"), "nu", today: today))
+    #expect(after.rolled == 0)
+    #expect(after.next.inv == "2026-05")
+    #expect(after.next.open == 60_000)
+    #expect(after.minPayment == 9_000)
+}
+
+@Test("parcelar fatura quita múltiplas faturas vencidas em ordem cronológica, aplica sobra na atual e registra moved uma única vez")
+func refinanceClearsMultipleOverdueAndRecordsMovedOnce() throws {
+    // 2026-03: 500,00 com pagamento parcial de 100,00 -> 400,00 em aberto (vencida).
+    // 2026-04: 600,00 em aberto (vencida).
+    // 2026-05: 500,00 em aberto (próxima fatura).
+    var b = mk(
+        [
+            start(500_000, "cc", "2026-03-01"),
+            buy("nu", "mer", 50_000, "2026-03-01"),
+            pay("nu", 10_000, "2026-03-12"),
+            buy("nu", "mer", 60_000, "2026-04-01"),
+            buy("nu", "laz", 50_000, "2026-04-15"),
+        ],
+        ["2026-04": ["card:nu": 50_000]]
+    )
+    let today = "2026-04-20"
+    let before = try #require(Engine.cardStatus(b, Engine.compute(b, until: "2026-06"), "nu", today: today))
+    #expect(before.rolled == 100_000)
+    #expect(before.next.inv == "2026-05")
+    #expect(before.next.open == 50_000)
+    #expect(before.toPay == 150_000)
+
+    // Parcela 1.200,00: quita 400,00 de 2026-03, 600,00 de 2026-04 e abate 200,00 de 2026-05.
+    try b.refinance(card: "nu", value: 120_000, parcels: 4, parcel: 35_000, status: before, today: today)
+
+    let calc = Engine.compute(b, until: "2026-06")
+    let after = try #require(Engine.cardStatus(b, calc, "nu", today: today))
+    #expect(after.rolled == 0)
+    #expect(after.next.inv == "2026-05")
+    #expect(after.next.open == 30_000)
+
+    let invMarch = try #require(after.list.first { $0.inv == "2026-03" })
+    let invApril = try #require(after.list.first { $0.inv == "2026-04" })
+    #expect(invMarch.total == 10_000 && invMarch.paid == 10_000 && invMarch.open == 0 && !invMarch.late)
+    #expect(invApril.total == 0 && invApril.open == 0 && !invApril.late)
+
+    let adjusts = b.tx.values.filter { $0.kind == .adjust }
+    #expect(adjusts.count == 3)
+    #expect(adjusts.filter { $0.moved > 0 }.count == 1)
+    #expect(adjusts.reduce(0) { $0 + $1.moved } == 20_000)
+
+    // Repetir o mês passado não repete a passagem do dinheiro separado.
+    let nextAlloc = Engine.assignLike(b, calc, "2026-05", .last)
+    #expect(nextAlloc.first { $0.key == "par" } == nil)
+}
+
+
 

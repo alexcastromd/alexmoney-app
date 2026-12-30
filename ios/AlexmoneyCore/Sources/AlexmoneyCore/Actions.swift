@@ -135,7 +135,18 @@ extension Budget {
         if moved > 0 {
             for (key, v) in [(cardKey(id), -moved), ("par", moved)] { assign(month, key, (assigned[month]?[key] ?? 0) + v) }
         }
-        put(Tx(kind: .adjust, acc: id, v: -value, date: today, desc: "Fatura parcelada", inv: status.next.inv, moved: moved))
+        var remaining = value
+        var movedToRecord = moved
+        for inv in status.list where inv.late && inv.open > 0 {
+            if remaining <= 0 { break }
+            let part = min(remaining, inv.open)
+            put(Tx(kind: .adjust, acc: id, v: -part, date: today, desc: "Fatura parcelada", inv: inv.inv, moved: movedToRecord))
+            movedToRecord = 0
+            remaining -= part
+        }
+        if remaining > 0 {
+            put(Tx(kind: .adjust, acc: id, v: -remaining, date: today, desc: "Fatura parcelada", inv: status.next.inv, moved: movedToRecord))
+        }
         put(Tx(acc: id, cat: "par", v: n * p, date: today, desc: "Parcelamento de fatura", n: n, inv: Dates.add(status.next.inv, 1)))
     }
 
