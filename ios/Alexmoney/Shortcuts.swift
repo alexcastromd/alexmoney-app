@@ -57,7 +57,7 @@ struct LogNoticeIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Lançar no Alexmoney \(\.$text)") }
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
-        let message = AppModel.shared.logNotice(.init(text: text ?? "", value: value ?? "", place: place ?? "", from: from ?? ""))
+        let message = await AppModel.shared.logNotice(.init(text: text ?? "", value: value ?? "", place: place ?? "", from: from ?? ""))
         return .result(dialog: "\(message)")
     }
 }
@@ -73,7 +73,7 @@ struct LogWalletIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Lançar \(\.$value) em \(\.$place) no cartão \(\.$account)") }
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
-        let message = AppModel.shared.logNotice(.init(value: value, place: place ?? "", from: account?.name ?? "", account: account?.id))
+        let message = await AppModel.shared.logNotice(.init(value: value, place: place ?? "", from: account?.name ?? "", account: account?.id))
         return .result(dialog: "\(message)")
     }
 }
@@ -91,7 +91,7 @@ struct QuickExpenseIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let v = Importer.money(value), v > 0 else { throw $value.needsValueError("Não entendi o valor. Quanto foi?") }
-        let message = AppModel.shared.logNotice(.init(value: value, place: place, account: account.id, pot: pot.id, manual: true))
+        let message = await AppModel.shared.logNotice(.init(value: value, place: place, account: account.id, pot: pot.id, manual: true))
         return .result(dialog: "\(message)")
     }
 }

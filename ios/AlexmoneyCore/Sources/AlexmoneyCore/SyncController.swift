@@ -6,9 +6,9 @@ import Foundation
 /// O que o app precisa oferecer para sincronizar.
 @MainActor public protocol SyncHost: AnyObject {
     /// O orçamento e o histórico de agora; nada quando não dá para sincronizar.
-    func syncSnapshot() -> (budget: Budget, history: [HistoryEvent])?
+    func syncSnapshot() async -> (budget: Budget, history: [HistoryEvent])?
     /// Grava aqui o que veio da nuvem. Devolve falso se não conseguiu.
-    func syncApply(_ plan: SyncPlan) -> Bool
+    func syncApply(_ plan: SyncPlan) async -> Bool
     var syncFolder: URL { get }
 }
 
@@ -73,7 +73,7 @@ import Foundation
     }
 
     public func check(quiet: Bool) async {
-        guard let config, !working, review == nil, let host, let now = host.syncSnapshot() else { return }
+        guard let config, !working, review == nil, let host, let now = await host.syncSnapshot() else { return }
         working = true
         defer { working = false }
         checked = Date()
@@ -105,7 +105,7 @@ import Foundation
         var again = false
         do {
             if try await session(config).upload(plan, today: Dates.from(Date())) {
-                if host.syncApply(plan) {
+                if await host.syncApply(plan) {
                     try save(plan.merged)
                     say("Sincronizado.")
                 } else {
