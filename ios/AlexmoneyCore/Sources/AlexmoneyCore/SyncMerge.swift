@@ -43,8 +43,8 @@ public enum SyncMerge {
         return out
     }
 
-    private static func date(_ iso: String?) -> Date {
-        iso.flatMap { ISO8601DateFormatter().date(from: $0) } ?? .distantPast
+    private static func date(_ iso: String?, using formatter: ISO8601DateFormatter) -> Date {
+        iso.flatMap { formatter.date(from: $0) } ?? .distantPast
     }
 
     private static func copy(_ c: HistoryChange, from s: Budget, into b: inout Budget) {
@@ -62,23 +62,44 @@ public enum SyncMerge {
         }
     }
 
+    private static func isBlank(_ budget: Budget) -> Bool {
+        budget.cats.isEmpty
+            && budget.accounts.isEmpty
+            && budget.tx.isEmpty
+            && budget.loans.isEmpty
+            && budget.recs.isEmpty
+            && budget.groups.isEmpty
+            && budget.settings == Settings()
+            && !budget.assigned.values.contains { month in
+                month.values.contains { $0 != 0 }
+            }
+    }
+
     /// `base`: o último estado em comum. `remote` e `version`: o que está na nuvem, se já houver.
     public static func plan(base: SyncState?, local: SyncState, remote: SyncState?, version: String?) throws -> SyncPlan {
         guard let remote else {
             return SyncPlan(local: local.budget, merged: local, incoming: [], outgoing: try items(from: Budget(), to: local.budget), conflicts: 0, version: nil)
         }
         // Aparelho novo, ainda sem nada: fica igual à nuvem.
-        let start = local.budget.isEmpty && local.budget.tx.isEmpty && base == nil ? remote.budget : base?.budget ?? Budget()
-        let mine = local.budget.isEmpty && base == nil ? [] : try History.diff(from: start, to: local.budget)
+        let isBlankLocal = base == nil && isBlank(local.budget)
+        let start = isBlankLocal ? remote.budget : (base?.budget ?? Budget())
+        let mine = isBlankLocal ? [] : try History.diff(from: start, to: local.budget)
         let theirs = try History.diff(from: start, to: remote.budget)
         let l = Dictionary(mine.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
         let r = Dictionary(theirs.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
         var merged = start, times = remote.times, conflicts = 0
+        var formatter: ISO8601DateFormatter?
         for k in Set(l.keys).union(r.keys) {
             let useMine: Bool
             if let a = l[k], let b = r[k] {
-                if a.after != b.after || a.op != b.op { conflicts += 1 }
-                useMine = date(local.times[k]) >= date(remote.times[k])
+                if a.after != b.after || a.op != b.op {
+                    conflicts += 1
+                    let f = formatter ?? ISO8601DateFormatter()
+                    formatter = f
+                    useMine = date(local.times[k], using: f) >= date(remote.times[k], using: f)
+                } else {
+                    useMine = remote.times[k] == nil && local.times[k] != nil
+                }
             } else { useMine = l[k] != nil }
             guard let change = useMine ? l[k] : r[k] else { continue }
             copy(change, from: useMine ? local.budget : remote.budget, into: &merged)

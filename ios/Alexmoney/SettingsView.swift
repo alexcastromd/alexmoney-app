@@ -28,6 +28,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var size
     @State private var sheet: Sheet?
+    @State private var dueTask: Task<Void, Never>?
     @AppStorage(DueNotices.key) private var due = false
 
     private enum Page: Hashable { case pots, automatic, sync, data }
@@ -60,6 +61,10 @@ struct SettingsView: View {
         .overlay(alignment: .bottom) { ToastView(inset: 24) }
         .presentationDragIndicator(.visible)
         .preferredColorScheme(theme.scheme ?? behind)
+        .onDisappear {
+            dueTask?.cancel()
+            dueTask = nil
+        }
     }
 
     private func header(_ title: String) -> some View { GroupTitle(title: title).padding(.horizontal, side).padding(.top, 22).padding(.bottom, 10) }
@@ -139,11 +144,18 @@ struct SettingsView: View {
                 line("Avisar vencimentos", "bell.fill", .potRed) {
                     Toggle("Avisar vencimentos", isOn: $due).labelsHidden()
                         .onChange(of: due) { _, on in
-                            Task {
-                                if on, await DueNotices.ask() == false {
-                                    due = false
-                                    model.toast = .init(text: "Libere as notificações do Alexmoney em Ajustes", failed: true)
+                            dueTask?.cancel()
+                            dueTask = Task {
+                                if on {
+                                    let granted = await DueNotices.ask()
+                                    guard !Task.isCancelled else { return }
+                                    if !granted {
+                                        due = false
+                                        model.toast = .init(text: "Libere as notificações do Alexmoney em Ajustes", failed: true)
+                                        return
+                                    }
                                 }
+                                guard !Task.isCancelled else { return }
                                 model.rescheduleNotices()
                             }
                         }

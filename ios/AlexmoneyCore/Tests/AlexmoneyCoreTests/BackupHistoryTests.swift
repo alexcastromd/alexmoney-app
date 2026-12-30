@@ -275,3 +275,24 @@ func historyDiffChainAndJSONL() throws {
     #expect(restored.budget() == expected)
     #expect(restored.meta?.counts?.months == 0)
 }
+
+@Test("Histórico: orçamentos idênticos retornam diff vazio e nenhum evento")
+func historyIdenticalBudgetsReturnEmptyAndNil() throws {
+    let empty = Budget()
+    #expect(try History.diff(from: empty, to: empty).isEmpty)
+    #expect(try History.makeEvent(seq: 1, at: "2026-01-10T09:00:00-03:00", before: empty, after: empty) == nil)
+
+    var populated = Budget()
+    populated.settings = Settings(taxCat: "imp", taxPct: 12.5)
+    populated.groups = ["Casa", "Dia a dia"]
+    populated.accounts["cc"] = Account(id: "cc", name: "Conta", type: .cash)
+    populated.cats["mer"] = Pot(id: "mer", name: "Mercado", group: "Dia a dia")
+    populated.loans["l1"] = Loan(id: "l1", name: "Carro", cat: "mer", parcel: 50_000, left: 10, rate: 1.5, day: 10, since: "2026-01-01")
+    populated.recs["r1"] = Recurring(id: "r1", tx: Tx(acc: "cc", cat: "mer", v: 10_000, desc: "Internet"), freq: .month, day: 15, next: "2026-02-15")
+    populated.put(Tx(id: "t1", kind: .expense, acc: "cc", cat: "mer", v: 5_000, date: "2026-01-10", desc: "Padaria"))
+    populated.assign("2026-01", "mer", 20_000)
+
+    let copy = populated
+    #expect(try History.diff(from: populated, to: copy).isEmpty)
+    #expect(try History.makeEvent(seq: 1, at: "2026-01-10T09:00:00-03:00", action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: populated, after: copy) == nil)
+}

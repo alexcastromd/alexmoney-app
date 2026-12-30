@@ -120,21 +120,55 @@ export function compute(state, until) {
       else { c.cashOut += l.out; cash -= l.out; }
     }
 
+    const potIds = Object.keys(cats).filter((id) => !id.startsWith('card:')).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const posFunded = {};
+    for (const id of potIds) {
+      const c = cats[id];
+      const purchases = Object.values(c.cardOut).reduce((a, b) => a + Math.max(0, b), 0);
+      const avail0 = c.carry + c.assigned + c.inflow - (c.cashOut + purchases);
+      let gap = Math.min(Math.max(0, -avail0), purchases);
+      for (const acc of Object.keys(c.cardOut).reverse()) {   // o cartão usado por último fica descoberto primeiro
+        if (c.cardOut[acc] <= 0) continue;
+        const miss = Math.min(gap, c.cardOut[acc]);
+        gap -= miss;
+        posFunded[acc] = (posFunded[acc] || 0) + c.cardOut[acc] - miss;
+      }
+    }
+
+    // Só libera dinheiro de volta para o envelope até a reserva disponível no cartão.
+    const released = {};
+    for (const id of cards) {
+      const p = cat(cardKey(id));
+      let availReserve = Math.max(0, p.carry + p.assigned + (posFunded[id] || 0) - (pay[id] || 0));
+      for (const potId of potIds) {
+        if (availReserve <= 0) break;
+        const v = cats[potId].cardOut[id] || 0;
+        if (v >= 0) continue;
+        const back = Math.min(-v, availReserve);
+        availReserve -= back;
+        (released[potId] ||= {})[id] = back;
+      }
+    }
+
     const funded = {};
-    for (const [id, c] of Object.entries(cats)) {
-      if (id.startsWith('card:')) continue;
-      const net = Object.values(c.cardOut).reduce((a, b) => a + b, 0);
-      c.spent = c.cashOut + net;
+    for (const id of potIds) {
+      const c = cats[id];
+      const purchases = Object.values(c.cardOut).reduce((a, b) => a + Math.max(0, b), 0);
+      const refunded = Object.entries(c.cardOut).reduce((a, [acc, v]) => a + (v < 0 ? released[id]?.[acc] || 0 : 0), 0);
+      c.spent = c.cashOut + purchases - refunded;
       c.avail = c.carry + c.assigned + c.inflow - c.spent;
       // Dinheiro cobre primeiro o que já saiu da conta; o que falta fica no crédito, até o total gasto no cartão.
-      const purchases = Object.values(c.cardOut).reduce((a, b) => a + Math.max(0, b), 0);
       c.overCard = Math.min(Math.max(0, -c.avail), purchases);
       c.overCash = Math.max(0, -c.avail) - c.overCard;
       let gap = c.overCard;
       for (const acc of Object.keys(c.cardOut).reverse()) {   // o cartão usado por último fica descoberto primeiro
-        const miss = Math.min(gap, Math.max(0, c.cardOut[acc]));
-        gap -= miss;
-        funded[acc] = (funded[acc] || 0) + c.cardOut[acc] - miss;
+        if (c.cardOut[acc] > 0) {
+          const miss = Math.min(gap, c.cardOut[acc]);
+          gap -= miss;
+          funded[acc] = (funded[acc] || 0) + c.cardOut[acc] - miss;
+        } else if (c.cardOut[acc] < 0) {
+          funded[acc] = (funded[acc] || 0) - (released[id]?.[acc] || 0);
+        }
       }
     }
     for (const id of cards) {
