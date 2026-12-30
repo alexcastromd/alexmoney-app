@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Registrar e editar: o essencial em poucas linhas e o resto numa barra presa ao teclado, sem rolar a tela.
 struct TxForm: View {
-    enum Mode { case new, edit(String), recurring(String), pay(String), interest(String), transfer(String), refund(String), receive(String) }
+    enum Mode { case new, edit(String), recurring(String), pay(String), interest(String), transfer(String), topUp(String), refund(String), receive(String) }
     @Environment(AppModel.self) private var model
     var mode: Mode
 
@@ -15,6 +15,10 @@ struct TxForm: View {
         case .recurring(let id): if let r = b.recs[id] { TxEditor(initial: r.next(), isNew: false, rec: r) }
         case .pay(let card): TxEditor(initial: Tx(kind: .transfer, acc: model.cashAccounts.first?.id ?? "", to: card, v: model.card(card)?.toPay ?? 0, date: model.today, desc: "Pagamento da fatura"))
         case .transfer(let id): TxEditor(initial: Tx(kind: .transfer, acc: id, to: model.cashAccounts.first { $0.id != id }?.id, date: model.today))
+        case .topUp(let id):
+            // Leva para a conta o que falta, da que tem mais saldo.
+            let from = model.cashAccounts.filter { $0.id != id }.max { Engine.accountBalance(b, $0.id) < Engine.accountBalance(b, $1.id) }
+            TxEditor(initial: Tx(kind: .transfer, acc: from?.id ?? "", to: id, v: Engine.accountGaps(b, today: model.today).first { $0.id == id }?.lack ?? 0, date: model.today))
         case .refund(let id): if let t = b.tx[id] { TxEditor(initial: Engine.refund(of: t, b.accounts, today: model.today)) }
         case .receive(let id):
             // Ao salvar, a dívida some da lista antes de a janela fechar: o formulário não pode depender dela.
@@ -94,6 +98,10 @@ private struct TxEditor: View {
     @State private var text: String
     @State private var freq: Frequency?
     @State private var ask: Bool
+    /// Só no mensal: cai no enésimo dia útil, e não num dia fixo.
+    @State private var nth: Int?
+    /// Renda que é de outra pessoa: paga as contas dela e não conta como renda.
+    @State private var theirs: Bool
     @State private var pj: Bool
     @State private var negative: Bool
     @State private var error: String?
@@ -126,6 +134,8 @@ private struct TxEditor: View {
         self.text = initial.desc
         self.freq = rec?.freq
         self.ask = rec?.ask ?? false
+        self.nth = rec?.nth
+        self.theirs = initial.kind == .income && !initial.who.isEmpty
         self.pj = initial.tax > 0
         self.negative = initial.v < 0
         self.pickedPot = initial.cat != nil
@@ -133,7 +143,7 @@ private struct TxEditor: View {
         self.halved = initial.share == 0
     }
 
-    private enum Choice: Hashable { case pot, date, split, share, tax, note }
+    private enum Choice: Hashable { case pot, date, split, share, owner, tax, note }
 
     private var fixed: Bool { initial.kind == .start || initial.kind == .adjust }
     /// Lançamento comum, ou agendado para entrar uma única vez.
@@ -176,7 +186,8 @@ private struct TxEditor: View {
         if x.taxCat == nil { x.tax = 0 }
         if !canShare || !sharing { x.share = 0; x.who = "" } else { x.who = x.who.trimmingCharacters(in: .whitespaces) }
         if x.kind != .income { x.payback = nil }
-        if x.payback != nil { x.tax = 0; x.taxCat = nil }
+        if x.kind == .income && theirs && x.payback == nil { x.who = t.who.trimmingCharacters(in: .whitespaces) }
+        if x.payback != nil || !x.who.isEmpty && x.kind == .income { x.tax = 0; x.taxCat = nil }
         return x
     }
     /// Gasto ou estorno à vista e de um pote só: dá para outra pessoa devolver uma parte.
@@ -243,12 +254,13 @@ private struct TxEditor: View {
         .onChange(of: pj) { _, on in if on { suggestTax() } }
         .onChange(of: t.acc) { if !fixed { t.inv = nil } }
         .onChange(of: t.date) { if !fixed { t.inv = nil } }
+        .onChange(of: freq) { _, f in if f != .month { nth = nil } }
         .onChange(of: t.to) { old, _ in fillPayment(before: old) }
         .onChange(of: text) { understand() }
         .onChange(of: naming) { _, on in if !on { tidy() } }
     }
 
-    private var dirty: Bool { result != initial || freq != rec?.freq || ask != (rec?.ask ?? false) }
+    private var dirty: Bool { result != initial || freq != rec?.freq || ask != (rec?.ask ?? false) || nth != rec?.nth }
     private var title: String { rec != nil ? "Agendado" : fixed ? TxRow.title(initial.kind) : isNew ? "Registrar" : "Editar" }
 
     private var hero: some View {
@@ -289,6 +301,7 @@ private struct TxEditor: View {
         if fixed || rec != nil { return ("", nil, false) }
         if later { return (ask ? "Fica agendado; pergunto em \(dayShort(t.date))" : "Fica agendado e entra em \(dayShort(t.date))", nil, false) }
         switch move {
+        case .income where theirs && t.payback == nil: return (t.who.isEmpty ? "Diga de quem é" : "Fica para as contas de \(t.who)", nil, false)
         case .income: return (t.payback == nil ? "Entra no dinheiro livre" : "Volta para o dinheiro livre", nil, false)
         case .transfer: return ("Não muda os potes", nil, false)
         case .payment:
@@ -360,9 +373,27 @@ private struct TxEditor: View {
                 accountLine(t.kind == .income ? "Entrou em" : "Conta", t.acc, t.kind == .income ? cash : accounts) { t.acc = $0; pickedAccount = true; cardBefore = nil }
             }
             dateLine
+            if freq == .month { dayLine }
             if scheduling { askLine }
         }
         .sensoryFeedback(.selection, trigger: t.cat)
+    }
+
+    /// Num dia fixo do mês, ou num dia útil, como o salário.
+    private var dayLine: some View {
+        let label = nth.map { "\($0)º dia útil" } ?? "Dia \(Dates.day(t.date))"
+        return Menu {
+            Picker("Todo mês", selection: Binding { nth } set: { pickNth($0) }) {
+                Text("Num dia fixo").tag(Int?.none)
+                ForEach(1...10, id: \.self) { Text("\($0)º dia útil").tag(Int?.some($0)) }
+            }
+        } label: { line("Todo mês", label) { FieldIcon(symbol: "calendar.badge.clock") } }
+        .menuOrder(.fixed).buttonStyle(.plain).accessibilityLabel("Todo mês: \(label)")
+    }
+    /// Em um lançamento novo, hoje também pode ser o dia.
+    private func pickNth(_ n: Int?) {
+        if let n { setDate(Dates.nextBusinessDay(n, after: isNew ? Dates.add(days: -1, to: model.today) : model.today)) }
+        nth = n
     }
 
     private var askLine: some View {
@@ -472,7 +503,7 @@ private struct TxEditor: View {
     private var dateLabel: String {
         t.date == model.today ? "Hoje" : t.date == Dates.add(days: -1, to: model.today) ? "Ontem" : t.date.prefix(4) == model.today.prefix(4) ? dayShort(t.date) : dayNumeric(t.date)
     }
-    private func setDate(_ d: String) { t.date = d; pickedDate = true }
+    private func setDate(_ d: String) { t.date = d; pickedDate = true; nth = nil }
 
     /// Fecha o teclado antes de abrir uma página dentro da mesma janela.
     private func open(_ c: Choice) { typing = false; naming = false; choosing = c }
@@ -495,6 +526,7 @@ private struct TxEditor: View {
                     if let parts = t.split, parts.count == 2, parts[1].v == 0, parts[1].cat == nil { t.cat = parts[0].cat; t.split = nil }
                 }
         case .share: page("Outra pessoa") { sharingFields }
+        case .owner: page("De outra pessoa") { ownerFields }
         case .tax: page("Renda da PJ") { taxField }
         case .note: page("Nota") { noteField.onAppear { noting = true } }
         }
@@ -524,11 +556,29 @@ private struct TxEditor: View {
                     AmountField(title: "Parte dessa pessoa", value: Binding { t.share } set: { if $0 != t.share { halved = false; t.share = $0 } }).cardRow()
                 }
             }
+            if sharing && amount > 0 && t.share != amount && t.kind == .expense {
+                Button("Essa pessoa paga tudo") { halved = false; t.share = amount }.buttonStyle(.bordered).padding(.horizontal, inner)
+            }
             if sharing && t.share > 0 && t.share <= amount {
                 Text(t.kind == .refund ? "Abate \(reais(t.share)) do que essa pessoa deve." : "O pote conta \(reais(amount - t.share)). Os outros \(reais(t.share)) ficam em A receber.")
                     .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)
             }
         }
+    }
+    private var ownerFields: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Fields {
+                Toggle("O dinheiro é de outra pessoa", isOn: Binding { theirs } set: { own($0) }).cardRow()
+                if theirs { TextRow(title: "Quem", text: $t.who, prompt: "Nome").cardRow() }
+            }
+            Text("Paga o que essa pessoa deve e guarda o resto para as próximas contas dela. Não conta como sua renda nem entra no dinheiro livre.")
+                .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)
+        }
+    }
+    private func own(_ on: Bool) {
+        withAnimation { theirs = on }
+        if on { pj = false }
+        if on && t.who.isEmpty { t.who = model.budget.txList.last { !$0.who.isEmpty }?.who ?? "" }
     }
     private func share(_ on: Bool) {
         withAnimation { sharing = on }
@@ -576,10 +626,14 @@ private struct TxEditor: View {
                 Button { if !sharing { share(true) }; open(.share) } label: { option(sharing && !t.who.isEmpty ? t.who : "Pessoa", "person.2", on: sharing && canShare) }
                     .off(!canShare).accessibilityLabel("Outra pessoa paga parte")
             }
+            if t.kind == .income && t.payback == nil {
+                Button { if !theirs { own(true) }; open(.owner) } label: { option(theirs && !t.who.isEmpty ? t.who : "Pessoa", "person", on: theirs) }
+                    .accessibilityLabel("O dinheiro é de outra pessoa")
+            }
             if canTax {
                 Button { pj = true; open(.tax) } label: { option("PJ", "building.columns", on: pj) }.accessibilityLabel("Veio da PJ")
             }
-            if t.kind == .income && rec == nil && (!owed.isEmpty || t.payback != nil) { paybackOption }
+            if t.kind == .income && rec == nil && !theirs && (!owed.isEmpty || t.payback != nil) { paybackOption }
             Button { open(.note) } label: { option("Nota", "note.text", on: !t.note.isEmpty) }
         }
         .buttonStyle(.plain).padding(4)
@@ -649,7 +703,7 @@ private struct TxEditor: View {
     }
 
     private var canSplit: Bool { t.kind == .expense && t.split == nil && once && !sharing }
-    private var canTax: Bool { t.kind == .income && t.payback == nil && model.budget.settings.taxCat != nil }
+    private var canTax: Bool { t.kind == .income && t.payback == nil && !theirs && model.budget.settings.taxCat != nil }
     private var canRepeat: Bool { t.kind != .refund && t.split == nil && result.n == 1 && (isNew || rec != nil) }
 
     @ViewBuilder private var splitting: some View {
@@ -748,10 +802,11 @@ private struct TxEditor: View {
     }
     private func save() throws {
         var x = result
+        if x.kind == .income && theirs && x.payback == nil && x.who.isEmpty { throw Invalid("Diga de quem é o dinheiro.") }
         if isNew && move == .payment && x.desc.isEmpty { x.desc = "Pagamento da fatura" }
         if let f = freq ?? (later || rec != nil ? Frequency.once : nil) {
             try model.change(f != .once ? "Agendado" : later ? "Agendado para \(dayShort(x.date))" : "\(move.title): \(reais(x.v))") {
-                try $0.schedule(x, f, id: rec?.id, ask: ask, today: model.today)
+                try $0.schedule(x, f, id: rec?.id, ask: ask, nth: f == .month ? nth : nil, today: model.today)
                 if !isNew && rec == nil { $0.tx[initial.id] = nil }      // o lançamento virou agendado
             }
             return
