@@ -415,28 +415,32 @@ public struct Phone: Codable, Equatable, Sendable {
     public var hideDebts: Bool?
     /// Avisos locais de vencimento.
     public var dueNotices: Bool?
+    /// Preferência de modo no iPhone (true = Envelopes, false = Potes).
+    public var envelopesMode: Bool?
     /// Mantido só para ler cópias v1 antigas. Nunca é gravado na exportação.
     public var previous: String?
 
-    public init(theme: String? = nil, turned: String? = nil, hideDebts: Bool? = nil, dueNotices: Bool? = nil, previous: String? = nil) {
+    public init(theme: String? = nil, turned: String? = nil, hideDebts: Bool? = nil, dueNotices: Bool? = nil, envelopesMode: Bool? = nil, previous: String? = nil) {
         self.theme = theme
         self.turned = turned
         self.hideDebts = hideDebts
         self.dueNotices = dueNotices
+        self.envelopesMode = envelopesMode
         self.previous = previous
     }
 
     public var isEmpty: Bool {
-        theme == nil && turned == nil && hideDebts == nil && dueNotices == nil
+        theme == nil && turned == nil && hideDebts == nil && dueNotices == nil && envelopesMode == nil
     }
 
-    enum CodingKeys: String, CodingKey { case theme, turned, hideDebts, dueNotices, previous }
+    enum CodingKeys: String, CodingKey { case theme, turned, hideDebts, dueNotices, envelopesMode, previous }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(theme, forKey: .theme)
         try c.encodeIfPresent(turned, forKey: .turned)
         try c.encodeIfPresent(hideDebts, forKey: .hideDebts)
         try c.encodeIfPresent(dueNotices, forKey: .dueNotices)
+        try c.encodeIfPresent(envelopesMode, forKey: .envelopesMode)
         // `previous` nunca é exportado para não vazar o orçamento antigo dentro de uma cópia nova.
     }
 }
@@ -627,6 +631,11 @@ public struct Backup {
         }
         for l in built.loans.values where !validPotRef(l.cat) {
             foundWarnings.insert("Um empréstimo aponta para um pote removido.")
+        }
+        for envMap in built.envelopes.values {
+            for k in envMap.keys where k != envelopeTotalKey && !validPotRef(k) {
+                foundWarnings.insert("Um envelope aponta para uma categoria removida.")
+            }
         }
         for r in built.recs.values where built.accounts[r.tx.acc] == nil {
             foundWarnings.insert("Um agendamento aponta para uma conta removida.")

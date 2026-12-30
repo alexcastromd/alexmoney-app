@@ -2,6 +2,8 @@
 
 Orçamento pessoal por potes ou envelopes, adaptado ao Brasil: faturas, parcelas, renda PJ, empréstimos e contas divididas.
 
+Para agentes de IA e contribuidores: leia [AGENTS.md](AGENTS.md) e [docs/MODOS.md](docs/MODOS.md) antes de editar — os dois modos compartilham os mesmos lançamentos, mas usam regras e telas diferentes.
+
 - `app/engine.js`: cálculos da versão web. As regras estão em [docs/REGRAS.md](docs/REGRAS.md).
 - `app/import.js`: OFX, CSV, JSON ([formato](docs/IMPORTAR.md)), duplicados e lançamento por texto.
 - `app/guide.js`: guia do começo, que monta o orçamento a partir das respostas.

@@ -77,7 +77,7 @@ public struct Guide: Codable, Equatable, Sendable {
     private func tax(of r: Income, on b: Budget) -> Int { r.company && b.settings.taxCat != nil ? Int((Double(r.v) * b.settings.taxPct / 100).rounded()) : 0 }
 
     /// O que falta corrigir na etapa.
-    public func problem(_ at: Step? = nil) -> String? {
+    public func problem(_ at: Step? = nil, envelopes: Bool = false) -> String? {
         func bad(_ d: Int?) -> Bool { d.map { !(1...31).contains($0) } ?? true }
         func wrong(_ v: Int) -> Bool { v < 0 || v > maxAmount }
         switch at ?? step {
@@ -103,8 +103,10 @@ public struct Guide: Codable, Equatable, Sendable {
                 if l.day != nil && bad(l.day) { return "O dia do vencimento vai de 1 a 31." }
             }
         case .pots:
-            if pots.values.contains(where: { wrong($0.v) }) { return "Confira os valores dos potes." }
-            for p in extra where !p.isBlank { if p.name.isBlank || wrong(p.answer.v) { return "Dê um nome e um valor para cada pote novo." } }
+            let item = envelopes ? "envelope" : "pote"
+            let items = envelopes ? "envelopes" : "potes"
+            if pots.values.contains(where: { wrong($0.v) }) { return "Confira os valores dos \(items)." }
+            for p in extra where !p.isBlank { if p.name.isBlank || wrong(p.answer.v) { return "Dê um nome e um valor para cada \(item) novo." } }
         }
         return nil
     }
@@ -178,10 +180,27 @@ public struct Guide: Codable, Equatable, Sendable {
         return Preview(budget: b, money: Engine.free(calc, m), coming: coming, rows: rows)
     }
 
-    /// Junta o que a pessoa distribuiu ao orçamento montado.
-    public func finish(on base: Budget, today: String) -> Budget {
+    /// Junta o que a pessoa distribuiu ao orçamento montado (no Modo Potes) ou cria os envelopes do mês (no Modo Envelopes).
+    public func finish(on base: Budget, today: String, envelopes: Bool = false) -> Budget {
         var b = build(on: base, today: today)
-        for (key, v) in give where v > 0 { b.assign(Dates.month(today), key, v) }
+        let m = Dates.month(today)
+        if envelopes {
+            var values: [String: Int] = [:]
+            for (id, a) in pots where a.v > 0 && b.cats[id] != nil {
+                values[id] = a.v
+            }
+            for p in extra where !p.isBlank && p.answer.v > 0 {
+                values[p.id] = p.answer.v
+            }
+            for l in loans where !l.isBlank && l.parcel > 0 {
+                values[l.id + "c"] = l.parcel
+            }
+            if !values.isEmpty {
+                b.setEnvelopes(m, total: values.values.reduce(0, +), values: values)
+            }
+            return b
+        }
+        for (key, v) in give where v > 0 { b.assign(m, key, v) }
         return b
     }
 }

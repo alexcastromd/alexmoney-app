@@ -171,10 +171,10 @@ struct Band<Content: View>: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, AppMode.envelopes ? 36 : 16)
+            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, AppMode.isEnvelopes ? 36 : 16)
             .foregroundStyle(.white)
             .background { ZStack { color; if let level { Water(level: level, color: water) } } }
-            .clipShape(AppMode.envelopes ? AnyShape(Flap()) : AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26)))
+            .clipShape(AppMode.isEnvelopes ? AnyShape(Flap()) : AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26)))
             .background(alignment: .top) { color.frame(height: 700).offset(y: -699) }      // ao puxar a tela para baixo
             .animation(.smooth(duration: 0.6), value: level)
     }
@@ -345,7 +345,7 @@ struct TxRow: View {
         if let detail { return detail }
         var p = [model.accountTag(tx.acc)]
         if tx.kind == .transfer { p.append("para \(model.accountTag(tx.to))") }
-        if tx.isPurchase { p.append(tx.isSplit ? "\(tx.split!.count) potes" : model.potName(tx.cat)) }
+        if tx.isPurchase { p.append(tx.isSplit ? "\(tx.split!.count) \(model.mode.itemPlural)" : model.potName(tx.cat)) }
         if tx.share > 0 { p.append("\(tx.who.isEmpty ? "outra pessoa" : tx.who) paga \(reais(tx.share))") }
         if tx.payback != nil { p.append("devolução") }
         if tx.n > 1 { p.append("\(tx.n)x") }
@@ -468,7 +468,7 @@ struct PotPicker: View {
     var body: some View {
         let b = budget ?? model.budget
         Picker(title, selection: $selection) {
-            Text(AppMode.envelopes ? "Sem envelope" : "Sem pote").tag(String?.none)
+            Text(AppMode.isEnvelopes ? "Sem envelope" : "Sem pote").tag(String?.none)
             ForEach(b.groupList, id: \.self) { g in
                 let pots = b.catList.filter { $0.group == g && (!$0.hidden || $0.id == selection) }
                 if !pots.isEmpty { Section(g) { ForEach(pots) { Text($0.name).tag(String?.some($0.id)) } } }

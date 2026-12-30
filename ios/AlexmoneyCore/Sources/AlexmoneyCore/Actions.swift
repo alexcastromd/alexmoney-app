@@ -182,14 +182,37 @@ extension Budget {
         cats[l.cat]?.target = nil
     }
 
-    /// Se o pote já foi usado, só esconde, para o histórico continuar. Devolve true se escondeu.
-    public mutating func removeCategory(_ id: String, available: Int) throws -> Bool {
-        if available != 0 { throw Invalid("Este pote ainda tem saldo. Mova o dinheiro ou cubra o estouro antes.") }
+    /// Se o pote/envelope já foi usado, só esconde, para o histórico continuar. Devolve true se escondeu.
+    /// No Modo Envelopes (`ignoreBalance: true`, `fromMonth: now`):
+    /// - o saldo do Modo Potes não impede a remoção;
+    /// - preserva `Pot.target` caso o usuário volte para Potes;
+    /// - não apaga retroativamente limites de meses passados (`m < fromMonth`).
+    public mutating func removeCategory(_ id: String, available: Int, ignoreBalance: Bool = false, fromMonth: String? = nil) throws -> Bool {
+        if !ignoreBalance && available != 0 { throw Invalid("Este pote ainda tem saldo. Mova o dinheiro ou cubra o estouro antes.") }
+        let hasPastEnvelope = fromMonth.map { from in
+            envelopes.contains { $0.key < from && ($0.value[id] ?? 0) != 0 }
+        } ?? false
         let used = recs.values.contains { $0.tx.cat == id || $0.tx.taxCat == id }
             || tx.values.contains { t in t.cat == id || t.taxCat == id || (t.split ?? []).contains { $0.cat == id } }
             || assigned.values.contains { ($0[id] ?? 0) != 0 }
-        for m in Array(envelopes.keys) { setEnvelope(m, id, 0) }
-        if used { cats[id]?.hidden = true; cats[id]?.target = nil } else { cats[id] = nil }
+            || hasPastEnvelope
+        if let from = fromMonth {
+            let hadInherited = envelopes[from] == nil && (Engine.envelopePlan(self, from)[id] ?? 0) > 0
+            if hadInherited {
+                updateEnvelope(from, id, 0)
+            }
+            for m in Array(envelopes.keys) where m >= from {
+                setEnvelope(m, id, 0)
+            }
+        } else {
+            for m in Array(envelopes.keys) { setEnvelope(m, id, 0) }
+        }
+        if used {
+            cats[id]?.hidden = true
+            if !ignoreBalance { cats[id]?.target = nil }
+        } else {
+            cats[id] = nil
+        }
         return used
     }
 

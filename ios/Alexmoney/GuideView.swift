@@ -1,3 +1,6 @@
+// [Compartilhado: Potes e Envelopes] Guia inicial de configuração.
+// No Modo Envelopes termina na etapa `.pots` (6 etapas) e salva os limites em `Budget.envelopes`.
+// No Modo Potes segue até `.give` (7 etapas) e distribui o dinheiro em `Budget.assigned`.
 import AlexmoneyCore
 import SwiftUI
 
@@ -15,6 +18,7 @@ struct GuideView: View {
 
     private var guide: Guide { model.guide ?? Guide(today: model.today) }
     private var step: Guide.Step { guide.step }
+    private var totalSteps: Int { model.envelopesMode ? Guide.Step.allCases.count - 1 : Guide.Step.allCases.count }
 
     var body: some View {
         NavigationStack {
@@ -22,10 +26,10 @@ struct GuideView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 12) {
-                            ProgressView(value: Double(step.rawValue + 1), total: Double(Guide.Step.allCases.count)).tint(.brand)
-                            Text("\(step.rawValue + 1) de \(Guide.Step.allCases.count)").font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(Color.soft)
+                            ProgressView(value: Double(step.rawValue + 1), total: Double(totalSteps)).tint(.brand)
+                            Text("\(step.rawValue + 1) de \(totalSteps)").font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(Color.soft)
                         }
-                        .accessibilityElement(children: .ignore).accessibilityLabel("Etapa \(step.rawValue + 1) de \(Guide.Step.allCases.count)")
+                        .accessibilityElement(children: .ignore).accessibilityLabel("Etapa \(step.rawValue + 1) de \(totalSteps)")
                         Text(question).font(.title.weight(.bold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                         Text(help).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                     }
@@ -65,7 +69,7 @@ struct GuideView: View {
 
     private func next() {
         hideKeyboard()
-        error = guide.problem()
+        error = guide.problem(envelopes: model.envelopesMode)
         if error != nil {
             if step == .cards, let c = guide.filledCards.first(where: { $0.close == nil || $0.due == nil || $0.close == $0.due }) { withAnimation { opened = c.id } }
             return
@@ -118,7 +122,7 @@ struct GuideView: View {
         case .cards: "Seus cartões"
         case .income: "O que entra"
         case .loans: "Empréstimos"
-        case .pots: "Seus potes"
+        case .pots: model.envelopesMode ? "Seus envelopes" : "Seus potes"
         case .give: "Distribuir"
         }
     }
@@ -140,7 +144,10 @@ struct GuideView: View {
         case .cards: "Toque no banco e diga os dias da fatura. " + (guide.fromFirst ? "Deixe os valores em branco se for importar as faturas." : "Pegue os valores no app do banco.")
         case .income: "Salário, bolsa, aluguel recebido. O app lança sozinho quando o dia chegar; até lá, não conta como dinheiro seu."
         case .loans: "Toque no que você paga todo mês. Compras parceladas no cartão não entram aqui."
-        case .pots: "Uma ideia já serve, e dá para mudar depois. Deixe em branco o que não usa. Marque o que já pagou em \(monthName(model.now))."
+        case .pots:
+            model.envelopesMode
+                ? "Defina o limite que quer gastar por mês em cada envelope. Deixe em branco o que não usa; dá para mudar depois."
+                : "Uma ideia já serve, e dá para mudar depois. Deixe em branco o que não usa. Marque o que já pagou em \(monthName(model.now))."
         case .give where (model.guidePlan?.money ?? 0) <= 0: "Ainda não há dinheiro para distribuir. Conclua agora e distribua quando a renda cair."
         case .give: "Você tem \(reais(model.guidePlan?.money ?? 0)). Já sugeri uma divisão: primeiro o que vence antes, depois os outros potes. Mude o que quiser."
         }
@@ -346,14 +353,19 @@ struct GuideView: View {
             Section {
                 TextRow(title: "Nome", symbol: "character.cursor.ibeam", text: r.name, prompt: "Cachorro")
                 answer("Por mês", r.answer)
-            } header: { header("Pote novo", \.extra, row, always: true) }
+            } header: { header(model.envelopesMode ? "Envelope novo" : "Pote novo", \.extra, row, always: true) }
         }
-        more("Criar outro pote") { $0.extra.append(.init()) }
+        more(model.envelopesMode ? "Criar outro envelope" : "Criar outro pote") { $0.extra.append(.init()) }
+        if model.envelopesMode && guide.fromFirst {
+            Section {} footer: {
+                Text("Depois de concluir, vá em Contas e use \"Importar extrato\" para trazer o que aconteceu desde o dia 1.")
+            }
+        }
     }
     private func answer(_ title: String, _ a: Binding<Guide.Answer>) -> some View {
         VStack(spacing: 8) {
             AmountField(title: title, value: a.v)
-            if a.wrappedValue.v > 0 { Toggle("Já paguei este mês", isOn: a.done).font(.subheadline).foregroundStyle(Color.soft) }
+            if !model.envelopesMode && a.wrappedValue.v > 0 { Toggle("Já paguei este mês", isOn: a.done).font(.subheadline).foregroundStyle(Color.soft) }
         }
     }
 
