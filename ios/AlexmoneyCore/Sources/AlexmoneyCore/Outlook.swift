@@ -158,10 +158,15 @@ extension Engine {
             let name = r.tx.desc.isEmpty ? r.tx.cat.flatMap { b.cats[$0]?.name } ?? "Conta agendada" : r.tx.desc
             out.append(Bill(id: "agendado-\(r.id)-\(r.next)", date: today, name: name, amount: r.tx.v, source: .scheduled(r.id), overdue: r.next))
         }
-        let scheduled = Set(b.recs.values.filter { $0.tx.kind == .expense && !b.isCard($0.tx.acc) }.compactMap(\.tx.cat)), month = Dates.month(today)
-        for l in b.loanList where !scheduled.contains(l.cat) && loanStatus(b, l).left > 0 && !loanPaidThisMonth(b, l, month: month) {
-            let due = Dates.businessDay(Dates.dayIn(month, max(1, l.day)))
-            if due < today && due >= l.since { out.append(Bill(id: "emprestimo-\(l.id)-\(month)", date: today, name: l.name, amount: l.parcel, source: .loan(l.id), overdue: due)) }
+        let scheduled = Set(b.recs.values.filter { $0.tx.kind == .expense && !b.isCard($0.tx.acc) }.compactMap(\.tx.cat)), month = Dates.month(today), prev = Dates.add(month, -1)
+        for l in b.loanList where !scheduled.contains(l.cat) && loanStatus(b, l).left > 0 {
+            for m in [prev, month] where !loanPaidThisMonth(b, l, month: m) {
+                let raw = Dates.dayIn(m, max(1, l.day)), due = Dates.businessDay(raw)
+                if m == prev && Dates.month(due) != month { continue }
+                if (l.since.isEmpty || raw >= l.since) && due < today {
+                    out.append(Bill(id: "emprestimo-\(l.id)-\(m)", date: today, name: l.name, amount: l.parcel, source: .loan(l.id), overdue: due))
+                }
+            }
         }
         return out.sorted { ($0.date, $0.overdue ?? "9", $0.id) < ($1.date, $1.overdue ?? "9", $1.id) }
     }

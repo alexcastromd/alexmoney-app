@@ -218,3 +218,65 @@ func payLoanMultiplePartialPaymentsAndRefund() throws {
     #expect(Engine.accountBalance(b, "cc") == 100_000)
     #expect(Engine.loanStatus(b, loan).left == 1)
 }
+
+@Test("empréstimo com vencimento no fim do mês que rola para o mês seguinte aparece nos lembretes, previsão e paga no mês original")
+func loanMonthEndRolloverRemindersOutlookAndPayments() throws {
+    // Empréstimo fictício de R$ 2.000,00 (200_000 centavos) com vencimento dia 31:
+    // 2026-05-31 é domingo e rola para o dia útil seguinte, 2026-06-01 (segunda).
+    var b = mk([start(600_000, "cc", "2026-05-01")])
+    let loanId = try b.saveLoan(id: nil, name: "Financiamento", parcel: 200_000, left: 12, rate: 0, day: 31, today: "2026-05-01")
+    let loan = try #require(b.loans[loanId])
+
+    // Em 2026-06-01, o lembrete da parcela de maio (que rolou para 2026-06-01) deve aparecer.
+    let remindersJun1 = Engine.reminders(b, today: "2026-06-01", days: 60).filter { $0.source == .loan(loanId) }
+    #expect(remindersJun1.contains { $0.id == "emprestimo-\(loanId)-2026-05" && $0.due == "2026-06-01" && $0.amount == 200_000 })
+    #expect(remindersJun1.contains { $0.id == "emprestimo-\(loanId)-2026-06" && $0.due == "2026-06-30" && $0.amount == 200_000 })
+
+    // Em 2026-06-02 sem pagamento, a parcela de maio aparece como vencida na previsão (Outlook).
+    let outlookJun2 = Engine.outlook(b, Engine.compute(b, until: "2026-07"), today: "2026-06-02")
+    let overdueMay = outlookJun2.bills.first { $0.id == "emprestimo-\(loanId)-2026-05" }
+    #expect(overdueMay?.overdue == "2026-06-01")
+    #expect(overdueMay?.date == "2026-06-02")
+    #expect(overdueMay?.amount == 200_000)
+
+    // Pagar em 2026-06-01 deve creditar maio (com data bruta 2026-05-31), deixando junho em aberto.
+    try b.payLoan(loanId, acc: "cc", date: "2026-06-01", today: "2026-06-01")
+    #expect(b.tx["loan-\(loanId)-2026-05"]?.date == "2026-05-31")
+    #expect(b.tx["loan-\(loanId)-2026-05"]?.v == 200_000)
+    #expect(Engine.loanPaidThisMonth(b, loan, month: "2026-05"))
+    #expect(!Engine.loanPaidThisMonth(b, loan, month: "2026-06"))
+    let outlookAfterMay = Engine.outlook(b, Engine.compute(b, until: "2026-07"), today: "2026-06-02")
+    #expect(!outlookAfterMay.bills.contains { $0.id == "emprestimo-\(loanId)-2026-05" })
+
+    // Pagar a parcela de junho em 2026-06-30 deve funcionar, totalizando R$ 4.000,00 pagos.
+    try b.payLoan(loanId, acc: "cc", date: "2026-06-30", today: "2026-06-30")
+    #expect(b.tx["loan-\(loanId)-2026-06"]?.date == "2026-06-30")
+    #expect(b.tx["loan-\(loanId)-2026-06"]?.v == 200_000)
+    #expect(Engine.loanPaidThisMonth(b, loan, month: "2026-06"))
+    let totalPaid = b.tx.values.filter { $0.cat == loan.cat && $0.kind == .expense }.reduce(0) { $0 + $1.v }
+    #expect(totalPaid == 400_000)
+    #expect(Engine.accountBalance(b, "cc") == 200_000)
+    #expect(Engine.loanStatus(b, loan).left == 10)
+
+    // Débito automático ligado em 2026-06-01 deve incluir a parcela rolada de maio e lançar em 2026-05-31.
+    var bAuto = mk([start(600_000, "cc", "2026-05-01")])
+    let autoId = try bAuto.saveLoan(id: nil, name: "Financiamento Auto", parcel: 200_000, left: 12, rate: 0, day: 31, today: "2026-05-01")
+    try bAuto.setLoanDebit(autoId, acc: "cc", today: "2026-06-01")
+    #expect(bAuto.tx["loan-\(autoId)-2026-05"]?.date == "2026-05-31")
+    #expect(bAuto.tx["loan-\(autoId)-2026-05"]?.v == 200_000)
+    #expect(bAuto.loans[autoId]?.next == "2026-06")
+
+    // Empréstimo novo criado em 2026-06-01 (since posterior a 2026-05-31) nunca fabrica parcela de maio.
+    var bNew = mk([start(600_000, "cc", "2026-06-01")])
+    let newId = try bNew.saveLoan(id: nil, name: "Novo Empréstimo", parcel: 200_000, left: 12, rate: 0, day: 31, today: "2026-06-01")
+    let newLoan = try #require(bNew.loans[newId])
+    #expect(!Engine.reminders(bNew, today: "2026-06-01", days: 60).contains { $0.id == "emprestimo-\(newId)-2026-05" })
+    #expect(!Engine.outlook(bNew, Engine.compute(bNew, until: "2026-07"), today: "2026-06-02").bills.contains { $0.id == "emprestimo-\(newId)-2026-05" })
+    try bNew.setLoanDebit(newId, acc: "cc", today: "2026-06-01")
+    #expect(bNew.tx["loan-\(newId)-2026-05"] == nil)
+    #expect(bNew.loans[newId]?.next == "2026-06")
+    try bNew.payLoan(newId, acc: "cc", date: "2026-06-01", today: "2026-06-01")
+    #expect(bNew.tx["loan-\(newId)-2026-05"] == nil)
+    #expect(bNew.tx["loan-\(newId)-2026-06"]?.date == "2026-06-01")
+    #expect(Engine.loanPaidThisMonth(bNew, newLoan, month: "2026-06"))
+}

@@ -87,7 +87,22 @@ extension Budget {
         guard Dates.isDate(date) else { throw Invalid("Informe a data.") }
         guard date <= today else { throw Invalid("Esta data ainda não chegou.") }
         if !loan.since.isEmpty && date < loan.since { throw Invalid("A data não pode ser anterior ao início do empréstimo.") }
-        let m = Dates.month(date)
+        let dateMonth = Dates.month(date)
+        let prev = Dates.add(dateMonth, -1)
+        let prevRaw = Dates.dayIn(prev, max(1, loan.day))
+        let prevDue = Engine.loanDue(loan, prev)
+        let isRollover = Dates.month(prevDue) == dateMonth
+            && (loan.since.isEmpty || prevRaw >= loan.since)
+            && !Engine.loanPaidThisMonth(self, loan, month: prev)
+        let m: String
+        let txDate: String
+        if isRollover {
+            m = prev
+            txDate = prevRaw
+        } else {
+            m = dateMonth
+            txDate = date
+        }
         guard !Engine.loanPaidThisMonth(self, loan, month: m) else { throw Invalid("A parcela deste mês já foi paga.") }
         let baseId = "loan-\(loan.id)-\(m)"
         var txId = baseId
@@ -96,7 +111,7 @@ extension Budget {
             txId = "\(baseId)-\(seq)"
             seq += 1
         }
-        let t = Tx(id: txId, kind: .expense, acc: acc, cat: loan.cat, v: amount, date: date, desc: loan.name)
+        let t = Tx(id: txId, kind: .expense, acc: acc, cat: loan.cat, v: amount, date: txDate, desc: loan.name)
         try validate(t, today: today)
         put(t)
         // Se havia agendado de gasto para o mesmo pote neste mês, avança para não lançar em dobro depois.
@@ -171,8 +186,19 @@ extension Budget {
         loans[id]?.acc = acc
         if l.acc == nil || l.next == nil {
             let m = Dates.month(today)
-            let ahead = Engine.loanDue(l, m) >= today && !Engine.loanPaidThisMonth(self, l, month: m)
-            loans[id]?.next = ahead ? m : Dates.add(m, 1)
+            let prev = Dates.add(m, -1)
+            let prevRaw = Dates.dayIn(prev, max(1, l.day))
+            let prevDue = Engine.loanDue(l, prev)
+            let prevAhead = Dates.month(prevDue) == m
+                && (l.since.isEmpty || prevRaw >= l.since)
+                && prevDue >= today
+                && !Engine.loanPaidThisMonth(self, l, month: prev)
+            if prevAhead {
+                loans[id]?.next = prev
+            } else {
+                let ahead = Engine.loanDue(l, m) >= today && !Engine.loanPaidThisMonth(self, l, month: m)
+                loans[id]?.next = ahead ? m : Dates.add(m, 1)
+            }
         }
         Engine.postDue(&self, today: today)
     }
