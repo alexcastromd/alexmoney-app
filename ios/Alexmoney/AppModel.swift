@@ -243,47 +243,87 @@ final class AppModel: SyncHost {
         return record(n)
     }
 
+    private enum ParsedNotice {
+        case ok(Tx, key: String)
+        case skip(String)
+    }
+
     func drainNotices() {
         if unreadable || isDemo || guide != nil || budget.isEmpty { return }
         let waiting = waitingNotices()
         if waiting.isEmpty { return }
-        var remaining: [Notice] = []
-        for (idx, n) in waiting.enumerated() {
-            let before = budget
-            _ = record(n)
-            if saveError != nil {
-                if budget != before { budget = before; previous = nil; recalc() }
-                remaining = Array(waiting[idx...])
-                break
+        let before = budget
+        var b = budget
+        var seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
+        var mutated = false
+        for n in waiting {
+            guard case .ok(let t, let key) = parseNotice(n, in: b, seen: seen) else { continue }
+            do {
+                try b.validate(t, today: today)
+                b.put(t)
+                seen = markSeen(seen, key: key, at: n.at)
+                mutated = true
+            } catch {
+                continue
             }
         }
-        if remaining.isEmpty {
+        if !mutated {
             UserDefaults.standard.removeObject(forKey: Self.queue)
-        } else {
-            UserDefaults.standard.set(try? JSONEncoder().encode(remaining), forKey: Self.queue)
+            return
         }
+        let afterUser = b
+        Engine.postDue(&b, today: today)
+        let afterDue = b
+        budget = b
+        recalc(); save()
+        if saveError != nil {
+            budget = before; previous = nil; recalc()
+            return
+        }
+        previous = before; previousHistory = nil; finished = nil
+        UserDefaults.standard.set(seen, forKey: Self.last)
+        UserDefaults.standard.removeObject(forKey: Self.queue)
+        appendHistory(action: "shortcut", source: .shortcut, label: "Lançado pelo atalho", before: before, after: afterUser)
+        if afterDue != afterUser {
+            appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: afterUser, after: afterDue)
+        }
+        toast = Toast(text: "Lançado pelo atalho", canUndo: true)
     }
 
     private func waitingNotices() -> [Notice] {
         UserDefaults.standard.data(forKey: Self.queue).flatMap { try? JSONDecoder().decode([Notice].self, from: $0) } ?? []
     }
 
-    private func record(_ n: Notice) -> String {
+    private func parseNotice(_ n: Notice, in b: Budget, seen: [String: Double]) -> ParsedNotice {
         let read: BankNotice?
         if let v = Importer.money(n.value), v > 0 {
-            read = BankNotice(kind: .expense, v: v, place: n.place, card: n.account.flatMap { budget.accounts[$0]?.isCard } ?? !Importer.plain(n.from).contains("debito"))
+            read = BankNotice(kind: .expense, v: v, place: n.place, card: n.account.flatMap { b.accounts[$0]?.isCard } ?? !Importer.plain(n.from).contains("debito"))
         } else { read = Importer.readNotice(n.text) }
-        guard let read else { return "Não reconheci uma compra nesse texto. Nada foi lançado." }
-        guard var t = Importer.entry(budget, read, text: n.text, from: n.from, today: n.date) else { return "Cadastre a conta ou o cartão no app antes." }
-        if let a = n.account, budget.accounts[a] != nil { t.acc = a; if !budget.isCard(a) { t.n = 1 } }
-        if t.kind == .expense, let p = n.pot, budget.cats[p] != nil { t.cat = p }
+        guard let read else { return .skip("Não reconheci uma compra nesse texto. Nada foi lançado.") }
+        guard var t = Importer.entry(b, read, text: n.text, from: n.from, today: n.date) else { return .skip("Cadastre a conta ou o cartão no app antes.") }
+        if let a = n.account, b.accounts[a] != nil { t.acc = a; if !b.isCard(a) { t.n = 1 } }
+        if t.kind == .expense, let p = n.pot, b.cats[p] != nil { t.cat = p }
         // A Carteira e o app do banco podem avisar a mesma compra, um logo depois do outro.
-        let key = "\(t.kind.rawValue) \(t.v)", seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
-        if n.manual != true, let before = seen[key], abs(n.at - before) < 120 { return "Essa compra já foi lançada." }
+        let key = "\(t.kind.rawValue) \(t.v)"
+        if n.manual != true, let before = seen[key], abs(n.at - before) < 120 { return .skip("Essa compra já foi lançada.") }
+        return .ok(t, key: key)
+    }
+
+    private func markSeen(_ seen: [String: Double], key: String, at: Double) -> [String: Double] {
+        seen.filter { abs(at - $0.value) < 120 }.merging([key: at]) { $1 }
+    }
+
+    private func record(_ n: Notice) -> String {
+        let seen = UserDefaults.standard.dictionary(forKey: Self.last) as? [String: Double] ?? [:]
+        let t: Tx, key: String
+        switch parseNotice(n, in: budget, seen: seen) {
+        case .ok(let parsed, let k): t = parsed; key = k
+        case .skip(let message): return message
+        }
         do { try change("Lançado pelo atalho", action: "shortcut", source: .shortcut) { b in try b.validate(t, today: today); b.put(t) } }
         catch { return (error as? Invalid)?.message ?? "Não consegui lançar." }
         if saveError != nil { return "Lançado, mas não consegui salvar. Abra o app." }
-        UserDefaults.standard.set(seen.filter { abs(n.at - $0.value) < 120 }.merging([key: n.at]) { $1 }, forKey: Self.last)
+        UserDefaults.standard.set(markSeen(seen, key: key, at: n.at), forKey: Self.last)
         return "Lançado \(reais(t.v))" + (t.desc.isEmpty ? "" : " em \(t.desc)") + ", \(accountName(t.acc))."
     }
 
