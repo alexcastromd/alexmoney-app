@@ -6,6 +6,10 @@ public let noCategory = "_"                                          // pseudoca
 public func cardKey(_ id: String) -> String { "card:" + id }         // pote de pagamento de um cartão
 public func cardId(_ key: String) -> String? { key.hasPrefix("card:") ? String(key.dropFirst(5)) : nil }
 
+enum EngineTrace {
+    @TaskLocal static var onCompute: (() -> Void)?
+}
+
 /// Uma parcela de um lançamento, com o seu mês de orçamento e a sua fatura.
 public struct Line: Identifiable, Sendable {
     public var tx: Tx
@@ -338,6 +342,7 @@ public enum Engine {
     // ---------- orçamento ----------
     /// Calcula todos os meses, do primeiro lançamento até `until`.
     public static func compute(_ b: Budget, until: String) -> Calc {
+        EngineTrace.onCompute?()
         let accounts = b.accounts, txs = b.txList
         let cards = b.accountList.filter(\.isCard).map(\.id)
         var lines: [String: [Line]] = [:], byMonth: [String: [Tx]] = [:]
@@ -353,125 +358,10 @@ public enum Engine {
         var carry: [String: Int] = [:], rta = 0, lost = 0, cash = 0, m = start
         var tabs: [String: Tab] = [:], held = 0
         while m <= until {
-            var cats: [String: Envelope] = [:]
-            for (id, v) in carry { cats[id, default: Envelope()].carry = v }
-            for c in cards where cats[cardKey(c)] == nil { cats[cardKey(c)] = Envelope() }
-            var income = 0, earned = 0, total = 0
-            for (id, v) in b.assigned[m] ?? [:] where v != 0 { cats[id, default: Envelope()].assigned = v; total += v }
-
-            var pay: [String: Int] = [:]
-            for t in byMonth[m] ?? [] {
-                if let k = owner(t, b) { tabs[k, default: Tab()].add(t) }
-                let isCard = accounts[t.acc]?.isCard ?? false
-                switch t.kind {
-                case .income:
-                    // Devolução: volta para o livre, mas não é renda nova.
-                    if t.payback != nil || isTheirs(t) { income += t.v; cash += t.v; break }
-                    // A fatia de imposto da PJ entra direto no pote de impostos; só o resto fica livre.
-                    var tax = 0
-                    if let k = t.taxCat, t.tax != 0 { tax = t.tax; cats[k, default: Envelope()].inflow += tax }
-                    income += t.v - tax; earned += t.v - tax; cash += t.v
-                case .start, .adjust:
-                    if !isCard { income += t.v; cash += t.v }
-                case .transfer:
-                    if let to = t.to, accounts[to]?.isCard == true { pay[to, default: 0] += t.v; cash -= t.v }
-                case .expense, .refund: break
-                }
-            }
-            var positiveTheirs: [String: Int] = [:], refundTheirs: [String: Int] = [:]
-            for l in lines[m] ?? [] {
-                var c = cats[l.cat] ?? Envelope()
-                if l.isCard {
-                    if let i = c.cardOut.firstIndex(where: { $0.acc == l.tx.acc }) { c.cardOut[i].v += l.own } else { c.cardOut.append(.init(acc: l.tx.acc, v: l.own)) }
-                    // A parte da outra pessoa também precisa estar separada para pagar a fatura.
-                    if l.theirs >= 0 {
-                        positiveTheirs[l.tx.acc, default: 0] += l.theirs
-                        income -= l.theirs                              // sai do livre até a pessoa devolver
-                    } else {
-                        refundTheirs[l.tx.acc, default: 0] += -l.theirs
-                    }
-                } else {
-                    c.cashOut += l.own; cash -= l.out
-                    income -= l.theirs                                  // sai do livre até a pessoa devolver
-                }
-                cats[l.cat] = c
-            }
-
-            let potIds = cats.keys.filter { cardId($0) == nil }.sorted()
-            var posFunded: [String: Int] = [:]
-            for id in potIds {
-                let c = cats[id]!
-                let purchases = c.cardOut.reduce(0) { $0 + max(0, $1.v) }
-                let avail0 = c.carry + c.assigned + c.inflow - (c.cashOut + purchases)
-                var gap = min(max(0, -avail0), purchases)
-                for o in c.cardOut.reversed() where o.v > 0 {           // o cartão usado por último fica descoberto primeiro
-                    let miss = min(gap, o.v)
-                    gap -= miss
-                    posFunded[o.acc, default: 0] += o.v - miss
-                }
-            }
-
-            // Só libera dinheiro de volta para o pote (ou para o livre em conta dividida) até a reserva disponível no cartão.
-            var released: [String: [String: Int]] = [:], releasedTheirs: [String: Int] = [:]
-            for id in cards {
-                let p = cats[cardKey(id)] ?? Envelope()
-                var availReserve = max(0, p.carry + p.assigned + (posFunded[id] ?? 0) + (positiveTheirs[id] ?? 0) - (pay[id] ?? 0))
-                for potId in potIds {
-                    guard availReserve > 0, let o = cats[potId]?.cardOut.first(where: { $0.acc == id }), o.v < 0 else { continue }
-                    let back = min(-o.v, availReserve)
-                    availReserve -= back
-                    released[potId, default: [:]][id] = back
-                }
-                if availReserve > 0, let req = refundTheirs[id], req > 0 {
-                    let back = min(req, availReserve)
-                    availReserve -= back
-                    releasedTheirs[id] = back
-                    income += back
-                }
-            }
-
-            var funded: [String: Int] = [:]
-            for id in potIds {
-                var c = cats[id]!
-                let purchases = c.cardOut.reduce(0) { $0 + max(0, $1.v) }
-                let refunded = c.cardOut.reduce(0) { $0 + ($1.v < 0 ? (released[id]?[$1.acc] ?? 0) : 0) }
-                c.spent = c.cashOut + purchases - refunded
-                c.avail = c.carry + c.assigned + c.inflow - c.spent
-                // Dinheiro cobre primeiro o que já saiu da conta; o que falta fica no crédito, até o total gasto no cartão.
-                c.overCard = min(max(0, -c.avail), purchases)
-                c.overCash = max(0, -c.avail) - c.overCard
-                var gap = c.overCard
-                for o in c.cardOut.reversed() {          // o cartão usado por último fica descoberto primeiro
-                    if o.v > 0 {
-                        let miss = min(gap, o.v)
-                        gap -= miss
-                        funded[o.acc, default: 0] += o.v - miss
-                    } else if o.v < 0 {
-                        funded[o.acc, default: 0] -= released[id]?[o.acc] ?? 0
-                    }
-                }
-                cats[id] = c
-            }
-            for id in cards {
-                var p = cats[cardKey(id)] ?? Envelope()
-                p.funded = (funded[id] ?? 0) + (positiveTheirs[id] ?? 0) - (releasedTheirs[id] ?? 0)
-                p.paid = pay[id] ?? 0; p.spent = p.paid
-                p.avail = p.carry + p.assigned + p.funded - p.paid
-                p.overCash = max(0, -p.avail)
-                cats[cardKey(id)] = p
-            }
-
-            // O que outra pessoa adiantou fica guardado até ter conta dela para pagar.
-            let kept = tabs.values.reduce(0) { $0 + $1.held }
-            income -= kept - held; held = kept
-            rta += income - total - lost
-            lost = 0; carry = [:]
-            var overCard = 0
-            for (id, c) in cats {
-                lost += c.overCash; overCard += c.overCard
-                if c.avail > 0 { carry[id] = c.avail }
-            }
-            calc.months[m] = MonthResult(month: m, cats: cats, income: income, earned: earned, assigned: total, rta: rta, overCash: lost, overCard: overCard, cash: cash, held: held)
+            calc.months[m] = computeMonth(
+                b, m, accounts: accounts, cards: cards, byMonth: byMonth, lines: lines,
+                carry: &carry, rta: &rta, lost: &lost, cash: &cash, tabs: &tabs, held: &held
+            )
             m = Dates.add(m, 1)
         }
         return calc
@@ -868,29 +758,426 @@ public enum Engine {
         }
     }
 
+    /// Executa o cálculo de um único mês, avançando o estado acumulado (`carry`, `rta`, `lost`, `cash`, `tabs`, `held`).
+    private static func computeMonth(
+        _ b: Budget,
+        _ m: String,
+        accounts: [String: Account],
+        cards: [String],
+        byMonth: [String: [Tx]],
+        lines: [String: [Line]],
+        carry: inout [String: Int],
+        rta: inout Int,
+        lost: inout Int,
+        cash: inout Int,
+        tabs: inout [String: Tab],
+        held: inout Int
+    ) -> MonthResult {
+        var cats: [String: Envelope] = [:]
+        for (id, v) in carry { cats[id, default: Envelope()].carry = v }
+        for c in cards where cats[cardKey(c)] == nil { cats[cardKey(c)] = Envelope() }
+        var income = 0, earned = 0, total = 0
+        for (id, v) in b.assigned[m] ?? [:] where v != 0 { cats[id, default: Envelope()].assigned = v; total += v }
+
+        var pay: [String: Int] = [:]
+        for t in byMonth[m] ?? [] {
+            if let k = owner(t, b) { tabs[k, default: Tab()].add(t) }
+            let isCard = accounts[t.acc]?.isCard ?? false
+            switch t.kind {
+            case .income:
+                if t.payback != nil || isTheirs(t) { income += t.v; cash += t.v; break }
+                var tax = 0
+                if let k = t.taxCat, t.tax != 0 { tax = t.tax; cats[k, default: Envelope()].inflow += tax }
+                income += t.v - tax; earned += t.v - tax; cash += t.v
+            case .start, .adjust:
+                if !isCard { income += t.v; cash += t.v }
+            case .transfer:
+                if let to = t.to, accounts[to]?.isCard == true { pay[to, default: 0] += t.v; cash -= t.v }
+            case .expense, .refund: break
+            }
+        }
+        var positiveTheirs: [String: Int] = [:], refundTheirs: [String: Int] = [:]
+        for l in lines[m] ?? [] {
+            var c = cats[l.cat] ?? Envelope()
+            if l.isCard {
+                if let i = c.cardOut.firstIndex(where: { $0.acc == l.tx.acc }) { c.cardOut[i].v += l.own } else { c.cardOut.append(.init(acc: l.tx.acc, v: l.own)) }
+                if l.theirs >= 0 {
+                    positiveTheirs[l.tx.acc, default: 0] += l.theirs
+                    income -= l.theirs
+                } else {
+                    refundTheirs[l.tx.acc, default: 0] += -l.theirs
+                }
+            } else {
+                c.cashOut += l.own; cash -= l.out
+                income -= l.theirs
+            }
+            cats[l.cat] = c
+        }
+
+        let potIds = cats.keys.filter { cardId($0) == nil }.sorted()
+        var posFunded: [String: Int] = [:]
+        for id in potIds {
+            let c = cats[id]!
+            let purchases = c.cardOut.reduce(0) { $0 + max(0, $1.v) }
+            let avail0 = c.carry + c.assigned + c.inflow - (c.cashOut + purchases)
+            var gap = min(max(0, -avail0), purchases)
+            for o in c.cardOut.reversed() where o.v > 0 {
+                let miss = min(gap, o.v)
+                gap -= miss
+                posFunded[o.acc, default: 0] += o.v - miss
+            }
+        }
+
+        var released: [String: [String: Int]] = [:], releasedTheirs: [String: Int] = [:]
+        for id in cards {
+            let p = cats[cardKey(id)] ?? Envelope()
+            var availReserve = max(0, p.carry + p.assigned + (posFunded[id] ?? 0) + (positiveTheirs[id] ?? 0) - (pay[id] ?? 0))
+            for potId in potIds {
+                guard availReserve > 0, let o = cats[potId]?.cardOut.first(where: { $0.acc == id }), o.v < 0 else { continue }
+                let back = min(-o.v, availReserve)
+                availReserve -= back
+                released[potId, default: [:]][id] = back
+            }
+            if availReserve > 0, let req = refundTheirs[id], req > 0 {
+                let back = min(req, availReserve)
+                availReserve -= back
+                releasedTheirs[id] = back
+                income += back
+            }
+        }
+
+        var funded: [String: Int] = [:]
+        for id in potIds {
+            var c = cats[id]!
+            let purchases = c.cardOut.reduce(0) { $0 + max(0, $1.v) }
+            let refunded = c.cardOut.reduce(0) { $0 + ($1.v < 0 ? (released[id]?[$1.acc] ?? 0) : 0) }
+            c.spent = c.cashOut + purchases - refunded
+            c.avail = c.carry + c.assigned + c.inflow - c.spent
+            c.overCard = min(max(0, -c.avail), purchases)
+            c.overCash = max(0, -c.avail) - c.overCard
+            var gap = c.overCard
+            for o in c.cardOut.reversed() {
+                if o.v > 0 {
+                    let miss = min(gap, o.v)
+                    gap -= miss
+                    funded[o.acc, default: 0] += o.v - miss
+                } else if o.v < 0 {
+                    funded[o.acc, default: 0] -= released[id]?[o.acc] ?? 0
+                }
+            }
+            cats[id] = c
+        }
+        for id in cards {
+            var p = cats[cardKey(id)] ?? Envelope()
+            p.funded = (funded[id] ?? 0) + (positiveTheirs[id] ?? 0) - (releasedTheirs[id] ?? 0)
+            p.paid = pay[id] ?? 0; p.spent = p.paid
+            p.avail = p.carry + p.assigned + p.funded - p.paid
+            p.overCash = max(0, -p.avail)
+            cats[cardKey(id)] = p
+        }
+
+        let kept = tabs.values.reduce(0) { $0 + $1.held }
+        income -= kept - held; held = kept
+        rta += income - total - lost
+        lost = 0; carry = [:]
+        var overCard = 0
+        for (id, c) in cats {
+            lost += c.overCash; overCard += c.overCard
+            if c.avail > 0 { carry[id] = c.avail }
+        }
+        return MonthResult(month: m, cats: cats, income: income, earned: earned, assigned: total, rta: rta, overCash: lost, overCard: overCard, cash: cash, held: held)
+    }
+
     /// Distribui o dinheiro livre por prioridade. Devolve o que somar em cada pote, sem mudar o orçamento.
     /// Com dinheiro curto, o que está no fim da fila fica sem: veja `leftOut`.
     /// Com `within`, nenhum pote passa do valor planejado: com menos dinheiro, o corte segue a mesma ordem de prioridade.
     public static func autoAssign(_ b: Budget, _ m: String, today: String, until: String? = nil, within: [String: Int]? = nil) -> [Allocation] {
         let until = until ?? Dates.add(m, 12), now = Dates.month(today), soon = upcoming(b, m, today: today)
-        var s = b, plan: [Allocation] = [], calc = compute(s, until: until), room = within
+        var plan: [Allocation] = [], calc = compute(b, until: until), room = within
+        let accounts = b.accounts
+        let allCardIds = b.accountList.filter(\.isCard).map(\.id)
+
+        // Identifica lançamentos de cartão divididos com outra pessoa no mês `m` e estornos futuros (`refundTheirs`),
+        // que são o único caso em que mudar `assigned[m]` pode alterar `income` de meses futuros `k > m`.
+        var positiveTheirs: [String: Int] = [:], refundTheirs: [String: Int] = [:]
+        var hasFutureRefundTheirs = false
+        for t in b.tx.values where t.isPurchase && t.share != 0 && !t.isSplit && t.n == 1 && accounts[t.acc]?.isCard == true {
+            let tm = Dates.month(t.date)
+            let theirs = t.kind == .refund ? -t.share : t.share
+            if tm == m {
+                if theirs >= 0 { positiveTheirs[t.acc, default: 0] += theirs }
+                else { refundTheirs[t.acc, default: 0] += -theirs }
+            } else if tm > m && tm <= until && theirs < 0 {
+                hasFutureRefundTheirs = true
+            }
+        }
+
+        // Estado pré-computado para fallback de meses `m...until` quando houver `refundTheirs` em meses futuros.
+        var fallbackBudget = hasFutureRefundTheirs ? b : Budget()
+        var fallbackByMonth: [String: [Tx]] = [:]
+        var fallbackLines: [String: [Line]] = [:]
+        var preCarry: [String: Int] = [:], preRta = 0, preLost = 0, preCash = 0, preHeld = 0
+        var preTabs: [String: Tab] = [:]
+        if hasFutureRefundTheirs {
+            for t in b.txList {
+                let tm = Dates.month(t.date)
+                if tm < m {
+                    if let k = owner(t, b) { preTabs[k, default: Tab()].add(t) }
+                } else if tm <= until {
+                    fallbackByMonth[tm, default: []].append(t)
+                }
+                if t.isPurchase {
+                    for l in expand(t, accounts) where l.month >= m && l.month <= until {
+                        fallbackLines[l.month, default: []].append(l)
+                    }
+                }
+            }
+            if let prev = calc.months[Dates.add(m, -1)] {
+                for (id, c) in prev.cats where c.avail > 0 { preCarry[id] = c.avail }
+                preRta = prev.rta; preLost = prev.overCash; preCash = prev.cash; preHeld = prev.held
+            }
+        }
+
+        // Estado incremental do mês `m` (usado no caso comum `!hasFutureRefundTheirs`).
+        var futureWorst = 0
+        if !hasFutureRefundTheirs {
+            var run = 0, k = Dates.add(m, 1)
+            while k <= calc.until {
+                if let x = calc.months[k] { run += x.assigned - x.income }
+                futureWorst = max(futureWorst, run)
+                k = Dates.add(k, 1)
+            }
+        }
+
+        var posFunded: [String: Int] = [:]
+        var potPosFunded: [String: [String: Int]] = [:]
+        var refundPotsByCard: [String: [(potId: String, amount: Int)]] = [:]
+        var hasRefundOnCard: Set<String> = []
+        var released: [String: [String: Int]] = [:]
+        var releasedTheirs: [String: Int] = [:]
+        var potFunded: [String: [String: Int]] = [:]
+        var cardFundedSum: [String: Int] = [:]
+
+        if !hasFutureRefundTheirs, let mr = calc.months[m] {
+            let potIds = mr.cats.keys.filter { cardId($0) == nil }.sorted()
+            for id in potIds {
+                guard let c = mr.cats[id], !c.cardOut.isEmpty else { continue }
+                let purchases = c.cardOut.reduce(0) { $0 + max(0, $1.v) }
+                if purchases > 0 {
+                    let avail0 = c.carry + c.assigned + c.inflow - (c.cashOut + purchases)
+                    var gap = min(max(0, -avail0), purchases), pf: [String: Int] = [:]
+                    for o in c.cardOut.reversed() where o.v > 0 {
+                        let miss = min(gap, o.v)
+                        gap -= miss
+                        pf[o.acc, default: 0] += o.v - miss
+                        posFunded[o.acc, default: 0] += o.v - miss
+                    }
+                    potPosFunded[id] = pf
+                }
+                for o in c.cardOut where o.v < 0 {
+                    refundPotsByCard[o.acc, default: []].append((potId: id, amount: -o.v))
+                    hasRefundOnCard.insert(o.acc)
+                }
+            }
+            for (cid, req) in refundTheirs where req > 0 { hasRefundOnCard.insert(cid) }
+            for cid in allCardIds where hasRefundOnCard.contains(cid) {
+                let p = mr.cats[cardKey(cid)] ?? Envelope()
+                var availReserve = max(0, p.carry + p.assigned + (posFunded[cid] ?? 0) + (positiveTheirs[cid] ?? 0) - p.paid)
+                for item in refundPotsByCard[cid] ?? [] {
+                    guard availReserve > 0 else { break }
+                    let back = min(item.amount, availReserve)
+                    availReserve -= back
+                    released[item.potId, default: [:]][cid] = back
+                }
+                if availReserve > 0, let req = refundTheirs[cid], req > 0 {
+                    let back = min(req, availReserve)
+                    availReserve -= back
+                    releasedTheirs[cid] = back
+                }
+            }
+            for id in potIds {
+                guard let c = mr.cats[id], !c.cardOut.isEmpty else { continue }
+                var gap = c.overCard, pf: [String: Int] = [:]
+                for o in c.cardOut.reversed() {
+                    if o.v > 0 {
+                        let miss = min(gap, o.v)
+                        gap -= miss
+                        pf[o.acc, default: 0] += o.v - miss
+                        cardFundedSum[o.acc, default: 0] += o.v - miss
+                    } else if o.v < 0 {
+                        let rel = released[id]?[o.acc] ?? 0
+                        pf[o.acc, default: 0] -= rel
+                        cardFundedSum[o.acc, default: 0] -= rel
+                    }
+                }
+                potFunded[id] = pf
+            }
+        }
+
+        func currentFree() -> Int {
+            if hasFutureRefundTheirs { return free(calc, m) }
+            guard let here = calc.months[m] else { return 0 }
+            return here.rta - futureWorst
+        }
+
+        func applyIncremental(_ key: String, _ v: Int) {
+            guard var mr = calc.months[m] else { return }
+            mr.assigned += v
+            mr.rta -= v
+
+            func updateCardRefunds(_ cid: String, touchedPots: inout Set<String>, touchedCards: inout Set<String>) {
+                guard hasRefundOnCard.contains(cid) else { return }
+                let p = mr.cats[cardKey(cid)] ?? Envelope()
+                var availReserve = max(0, p.carry + p.assigned + (posFunded[cid] ?? 0) + (positiveTheirs[cid] ?? 0) - p.paid)
+                for item in refundPotsByCard[cid] ?? [] {
+                    let back = availReserve > 0 ? min(item.amount, availReserve) : 0
+                    availReserve -= back
+                    let oldBack = released[item.potId]?[cid] ?? 0
+                    if back != oldBack {
+                        released[item.potId, default: [:]][cid] = back
+                        touchedPots.insert(item.potId)
+                    }
+                }
+                if let req = refundTheirs[cid], req > 0 {
+                    let back = availReserve > 0 ? min(req, availReserve) : 0
+                    availReserve -= back
+                    let oldBack = releasedTheirs[cid] ?? 0
+                    if back != oldBack {
+                        releasedTheirs[cid] = back
+                        let delta = back - oldBack
+                        mr.income += delta
+                        mr.rta += delta
+                        touchedCards.insert(cid)
+                    }
+                }
+            }
+
+            func updatePotPass3(_ potId: String, touchedCards: inout Set<String>) {
+                var c = mr.cats[potId] ?? Envelope()
+                let oldOverCash = c.overCash, oldOverCard = c.overCard
+                let purchases = c.cardOut.reduce(0) { $0 + max(0, $1.v) }
+                let refunded = c.cardOut.reduce(0) { $0 + ($1.v < 0 ? (released[potId]?[$1.acc] ?? 0) : 0) }
+                c.spent = c.cashOut + purchases - refunded
+                c.avail = c.carry + c.assigned + c.inflow - c.spent
+                c.overCard = min(max(0, -c.avail), purchases)
+                c.overCash = max(0, -c.avail) - c.overCard
+                mr.overCash += c.overCash - oldOverCash
+                mr.overCard += c.overCard - oldOverCard
+                mr.cats[potId] = c
+                if !c.cardOut.isEmpty {
+                    var gap = c.overCard, newF: [String: Int] = [:]
+                    for o in c.cardOut.reversed() {
+                        if o.v > 0 {
+                            let miss = min(gap, o.v)
+                            gap -= miss
+                            newF[o.acc, default: 0] += o.v - miss
+                        } else if o.v < 0 {
+                            newF[o.acc, default: 0] -= released[potId]?[o.acc] ?? 0
+                        }
+                    }
+                    let oldF = potFunded[potId] ?? [:]
+                    for acc in Set(oldF.keys).union(newF.keys) {
+                        let diff = (newF[acc] ?? 0) - (oldF[acc] ?? 0)
+                        if diff != 0 {
+                            cardFundedSum[acc, default: 0] += diff
+                            touchedCards.insert(acc)
+                        }
+                    }
+                    potFunded[potId] = newF
+                }
+            }
+
+            func updateCardPass4(_ cid: String) {
+                var p = mr.cats[cardKey(cid)] ?? Envelope()
+                let oldOverCash = p.overCash
+                p.funded = (cardFundedSum[cid] ?? 0) + (positiveTheirs[cid] ?? 0) - (releasedTheirs[cid] ?? 0)
+                p.avail = p.carry + p.assigned + p.funded - p.paid
+                p.overCash = max(0, -p.avail)
+                mr.overCash += p.overCash - oldOverCash
+                mr.cats[cardKey(cid)] = p
+            }
+
+            if let cid = cardId(key) {
+                var p = mr.cats[key] ?? Envelope()
+                p.assigned += v
+                mr.cats[key] = p
+                var touchedPots: Set<String> = [], touchedCards: Set<String> = [cid]
+                updateCardRefunds(cid, touchedPots: &touchedPots, touchedCards: &touchedCards)
+                for potId in touchedPots { updatePotPass3(potId, touchedCards: &touchedCards) }
+                for c in touchedCards { updateCardPass4(c) }
+            } else {
+                var c = mr.cats[key] ?? Envelope()
+                c.assigned += v
+                mr.cats[key] = c
+                var posTouchedCards: Set<String> = []
+                if c.cardOut.contains(where: { $0.v > 0 }) {
+                    let purchases = c.cardOut.reduce(0) { $0 + max(0, $1.v) }
+                    let avail0 = c.carry + c.assigned + c.inflow - (c.cashOut + purchases)
+                    var gap = min(max(0, -avail0), purchases), newPosF: [String: Int] = [:]
+                    for o in c.cardOut.reversed() where o.v > 0 {
+                        let miss = min(gap, o.v)
+                        gap -= miss
+                        newPosF[o.acc, default: 0] += o.v - miss
+                    }
+                    let oldPosF = potPosFunded[key] ?? [:]
+                    for acc in Set(oldPosF.keys).union(newPosF.keys) {
+                        let diff = (newPosF[acc] ?? 0) - (oldPosF[acc] ?? 0)
+                        if diff != 0 {
+                            posFunded[acc, default: 0] += diff
+                            posTouchedCards.insert(acc)
+                        }
+                    }
+                    potPosFunded[key] = newPosF
+                }
+                var touchedPots: Set<String> = [key], touchedCards: Set<String> = []
+                for cid in posTouchedCards { updateCardRefunds(cid, touchedPots: &touchedPots, touchedCards: &touchedCards) }
+                for potId in touchedPots { updatePotPass3(potId, touchedCards: &touchedCards) }
+                for cid in touchedCards { updateCardPass4(cid) }
+            }
+
+            calc.months[m] = mr
+        }
+
+        func recomputeFromM() {
+            var carry = preCarry, rta = preRta, lost = preLost, cash = preCash, tabs = preTabs, held = preHeld
+            var cur = m
+            while cur <= until {
+                calc.months[cur] = computeMonth(
+                    fallbackBudget, cur, accounts: accounts, cards: allCardIds,
+                    byMonth: fallbackByMonth, lines: fallbackLines,
+                    carry: &carry, rta: &rta, lost: &lost, cash: &cash, tabs: &tabs, held: &held
+                )
+                cur = Dates.add(cur, 1)
+            }
+        }
+
         func give(_ key: String, _ want: Int) {
-            let v = min(want, free(calc, m), room.map { $0[key] ?? 0 } ?? .max)
+            let v = min(want, currentFree(), room.map { $0[key] ?? 0 } ?? .max)
             if v <= 0 { return }
             if let left = room?[key] { room?[key] = left - v }
-            s.assign(m, key, (s.assigned[m]?[key] ?? 0) + v)
             if let i = plan.firstIndex(where: { $0.key == key }) { plan[i].value += v } else { plan.append(Allocation(key, v)) }
-            calc = compute(s, until: until)
+            if hasFutureRefundTheirs {
+                fallbackBudget.assign(m, key, (fallbackBudget.assigned[m]?[key] ?? 0) + v)
+                recomputeFromM()
+            } else {
+                applyIncremental(key, v)
+            }
         }
         let cats = b.catList.filter { !$0.hidden }, ids = Set(cats.map(\.id))
         let cards = m == now ? b.accountList.filter { $0.isCard && !$0.archived } : []
+        struct CardSnapshot { let toPay: Int; let minPayment: Int; let rolled: Int; let due: String }
+        var cardCache: [String: CardSnapshot] = [:]
+        for a in cards {
+            if let st = cardStatus(b, calc, a.id, today: today) {
+                cardCache[a.id] = CardSnapshot(toPay: st.toPay, minPayment: st.minPayment, rolled: st.rolled, due: st.next.due)
+            }
+        }
         func need(_ c: Pot, _ coming: Int = 0) -> Need { targetNeed(c, calc, m, current: now, coming: coming) }
-        func card(_ id: String) -> CardStatus? { cardStatus(s, calc, id, today: today) }
         typealias Due = (date: String, key: String, want: () -> Int)
         func pay(_ queue: [Due]) {
             for q in queue.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) { give(q.element.key, q.element.want()) }
         }
-        func cardDate(_ id: String) -> String { card(id).map { $0.rolled > 0 ? "" : $0.next.due } ?? "" }   // fatura vencida vem antes
+        func cardDate(_ id: String) -> String { cardCache[id].map { $0.rolled > 0 ? "" : $0.due } ?? "" }   // fatura vencida vem antes
 
         for c in cats { give(c.id, calc.envelope(m, c.id).overCash) }                           // 1. o que já saiu da conta a mais
         for c in cats where c.essential { give(c.id, need(c, soon[c.id] ?? 0).need) }           // 2. essenciais
@@ -900,7 +1187,7 @@ public enum Engine {
             if let c = cats.first(where: { $0.id == l.cat }) { debts.append((Dates.dayIn(m, max(1, l.day)), c.id, { need(c).need })) }
         }
         for a in cards {
-            debts.append((cardDate(a.id), cardKey(a.id), { card(a.id).map { $0.minPayment - $0.set } ?? 0 }))
+            debts.append((cardDate(a.id), cardKey(a.id), { cardCache[a.id].map { $0.minPayment - calc.envelope(m, cardKey(a.id)).avail } ?? 0 }))
         }
         pay(debts)
 
@@ -914,7 +1201,7 @@ public enum Engine {
         pay(bills)
 
         for c in cats { give(c.id, -calc.envelope(m, c.id).avail) }                             // 5. o resto das faturas (e o que estourou no cartão)
-        pay(cards.map { a in (cardDate(a.id), cardKey(a.id), { card(a.id)?.missing ?? 0 }) })
+        pay(cards.map { a in (cardDate(a.id), cardKey(a.id), { cardCache[a.id].map { max(0, $0.toPay - calc.envelope(m, cardKey(a.id)).avail) } ?? 0 }) })
         var later: [Due] = []                                                                   // 6. as outras metas: primeiro as com data
         for c in cats { if let due = need(c).due, due > m { later.append((due, c.id, { need(c).need })) } }
         pay(later)
@@ -1066,7 +1353,7 @@ public enum Engine {
         return paid * 2 >= max(1, loan.parcel)
     }
     /// Gastos agendados que ainda vão cair no mês, por data.
-    private static func comingList(_ b: Budget, _ m: String, today: String) -> [(cat: String, date: String, v: Int)] {
+    static func comingList(_ b: Budget, _ m: String, today: String) -> [(cat: String, date: String, v: Int)] {
         var out: [(cat: String, date: String, v: Int)] = []
         for r in b.recs.values where r.tx.kind == .expense {
             var date: String? = r.next, i = 0
