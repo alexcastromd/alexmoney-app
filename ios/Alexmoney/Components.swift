@@ -171,10 +171,10 @@ struct Band<Content: View>: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, 16)
+            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, AppMode.envelopes ? 36 : 16)
             .foregroundStyle(.white)
             .background { ZStack { color; if let level { Water(level: level, color: water) } } }
-            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26))
+            .clipShape(AppMode.envelopes ? AnyShape(Flap()) : AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26)))
             .background(alignment: .top) { color.frame(height: 700).offset(y: -699) }      // ao puxar a tela para baixo
             .animation(.smooth(duration: 0.6), value: level)
     }
@@ -185,6 +185,17 @@ let side = 20.0
 let inner = 36.0
 
 /// Cartão branco que agrupa linhas fora de uma lista.
+/// A aba de um envelope: o fim da faixa no modo Envelopes.
+struct Flap: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - 24)); p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY - 24)); p.closeSubpath()
+        return p
+    }
+}
+
 struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
@@ -457,7 +468,7 @@ struct PotPicker: View {
     var body: some View {
         let b = budget ?? model.budget
         Picker(title, selection: $selection) {
-            Text("Sem pote").tag(String?.none)
+            Text(AppMode.envelopes ? "Sem envelope" : "Sem pote").tag(String?.none)
             ForEach(b.groupList, id: \.self) { g in
                 let pots = b.catList.filter { $0.group == g && (!$0.hidden || $0.id == selection) }
                 if !pots.isEmpty { Section(g) { ForEach(pots) { Text($0.name).tag(String?.some($0.id)) } } }

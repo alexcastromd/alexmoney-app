@@ -1,22 +1,29 @@
 import AlexmoneyCore
 import SwiftUI
 
+/// Potes (o app de sempre) ou Envelopes. É uma escolha deste aparelho, como a aparência.
+enum AppMode {
+    static let key = "modoEnvelopes"
+    static var envelopes: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
 extension Color {
     init(hex: UInt32) { self.init(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255) }
     static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { UIColor(Color(hex: $0.userInterfaceStyle == .dark ? dark : light)) })
     }
-    // Petróleo é a casa; coral é só o que falta.
-    static let brand = adaptive(0x0B6670, 0x5FD0CD)
-    static let band = Color(hex: 0x0B4A53)
-    static let water = Color(hex: 0x137C83)
+    // Petróleo é a casa dos potes; azul, a dos envelopes. Coral é só o que falta.
+    private static func house(_ pots: Color, _ envelopes: Color) -> Color { AppMode.envelopes ? envelopes : pots }
+    static var brand: Color { house(adaptive(0x0B6670, 0x5FD0CD), adaptive(0x1456B8, 0x8AB4F8)) }
+    static var band: Color { house(Color(hex: 0x0B4A53), Color(hex: 0x0D3B75)) }
+    static var water: Color { house(Color(hex: 0x137C83), Color(hex: 0x1D63C9)) }
     static let miss = adaptive(0xB93822, 0xFF9A85)
     static let good = adaptive(0x0A7050, 0x6FDCAE)
-    static let page = adaptive(0xEEF4F4, 0x071517)
-    static let card = adaptive(0xFFFFFF, 0x0F2326)
-    static let soft = adaptive(0x4F686C, 0x94ADAF)
-    static let act = adaptive(0x0B5A64, 0x5FD0CD)
-    static let onAct = adaptive(0xFFFFFF, 0x06282C)
+    static var page: Color { house(adaptive(0xEEF4F4, 0x071517), adaptive(0xEEF2F9, 0x080F1C)) }
+    static var card: Color { house(adaptive(0xFFFFFF, 0x0F2326), adaptive(0xFFFFFF, 0x121C2E)) }
+    static var soft: Color { house(adaptive(0x4F686C, 0x94ADAF), adaptive(0x52617A, 0x9AAAC4)) }
+    static var act: Color { house(adaptive(0x0B5A64, 0x5FD0CD), adaptive(0x1456B8, 0x8AB4F8)) }
+    static var onAct: Color { house(adaptive(0xFFFFFF, 0x06282C), adaptive(0xFFFFFF, 0x07182F)) }
 
     // Uma cor por pote, as mesmas da versão web.
     static let potRed = Color(hex: 0xE5383B), potOrange = Color(hex: 0xE8720C), potYellow = Color(hex: 0xC98A00), potGreen = Color(hex: 0x2A9D4A)

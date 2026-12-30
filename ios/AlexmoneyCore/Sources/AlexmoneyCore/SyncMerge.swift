@@ -59,6 +59,9 @@ public enum SyncMerge {
         case .assigned:
             let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
             if parts.count == 2 { b.assign(parts[0], parts[1], s.assigned[parts[0]]?[parts[1]] ?? 0) }
+        case .envelope:
+            let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
+            if parts.count == 2 { b.setEnvelope(parts[0], parts[1], s.envelopes[parts[0]]?[parts[1]] ?? 0) }
         }
     }
 
@@ -70,6 +73,7 @@ public enum SyncMerge {
             && budget.recs.isEmpty
             && budget.groups.isEmpty
             && budget.settings == Settings()
+            && budget.envelopes.isEmpty
             && !budget.assigned.values.contains { month in
                 month.values.contains { $0 != 0 }
             }
@@ -131,6 +135,13 @@ public enum SyncMerge {
                     let name = cardId(parts[1]).map { "fatura \(now.accounts[$0]?.name ?? "")" } ?? now.cats[parts[1]]?.name ?? "pote"
                     title = "Distribuído em \(name) (\(parts[0].suffix(2))/\(parts[0].prefix(4)))"
                     value = b.assigned[parts[0]]?[parts[1]] ?? 0
+                }
+            case .envelope:
+                let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
+                if parts.count == 2 {
+                    let name = parts[1] == envelopeTotalKey ? "do mês" : now.cats[parts[1]]?.name ?? ""
+                    title = "Envelope \(name) (\(parts[0].suffix(2))/\(parts[0].prefix(4)))"
+                    value = b.envelopes[parts[0]]?[parts[1]] ?? 0
                 }
             }
             let change: String

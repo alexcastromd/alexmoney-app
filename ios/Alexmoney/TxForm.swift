@@ -303,7 +303,7 @@ private struct TxEditor: View {
         switch move {
         case .income where theirs && t.payback == nil: return (t.who.isEmpty ? "Diga de quem é" : "Fica para as contas de \(t.who)", nil, false)
         case .income: return (t.payback == nil ? "Entra no dinheiro livre" : "Volta para o dinheiro livre", nil, false)
-        case .transfer: return ("Não muda os potes", nil, false)
+        case .transfer: return ("Não muda os \(model.potWord)s", nil, false)
         case .payment:
             guard let c = model.card(t.to ?? "") else { return ("", nil, false) }
             if isNew && amount > 0 && amount < c.toPay { return ("Fica \(reais(c.toPay - amount)) \(amount < c.minPayment ? "em atraso" : "no rotativo")", nil, true) }
@@ -312,13 +312,14 @@ private struct TxEditor: View {
         }
         if let parts = t.split {
             let left = amount - parts.reduce(0) { $0 + $1.v }
-            return left == 0 ? ("Dividido em \(parts.count) potes", nil, false) : (left > 0 ? "Falta dividir \(reais(left))" : "Dividiu \(reais(-left)) a mais", nil, true)
+            return left == 0 ? ("Dividido em \(parts.count) \(model.potWord)s", nil, false) : (left > 0 ? "Falta dividir \(reais(left))" : "Dividiu \(reais(-left)) a mais", nil, true)
         }
-        if t.isPurchase && !t.isSplit && t.cat == nil && amount > 0 { return ("Sem pote, escolha um", nil, true) }
+        if t.isPurchase && !t.isSplit && t.cat == nil && amount > 0 { return ("\(model.noPotName), escolha um", nil, true) }
         guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", nil, false) }
         let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.own }
-        let before = model.calc.envelope(line.month, cat).avail + old, after = before - line.own, name = model.potName(cat)
-        if after < 0 { return ("Passa \(reais(-after)) do pote \(name)", 0.05, true) }
+        if model.envelopesMode && model.envelopeSummary(line.month).values[cat] == nil { return ("Sai só do total do mês", nil, false) }
+        let before = model.available(line.month, cat) + old, after = before - line.own, name = model.potName(cat)
+        if after < 0 { return ("Passa \(reais(-after)) do \(model.potWord) \(name)", 0.05, true) }
         let how = result.n > 1 && t.kind == .expense ? "\(result.n)x de \(num(Engine.parcels(amount, result.n)[1])), sobram" : result.share > 0 && t.kind == .expense ? "Sua parte é \(num(amount - result.share)), sobram" : "Sobram"
         return ("\(how) \(reais(after)) em \(name)", waterLevel(after, of: max(before, after)), false)
     }
@@ -425,21 +426,21 @@ private struct TxEditor: View {
             ForEach(quickPots) { p in
                 Toggle(isOn: Binding { t.cat == p.id } set: { _ in t.cat = p.id; pickedPot = true }) {
                     Text(p.name)
-                    Text(reais(model.calc.envelope(Dates.month(t.date), p.id).avail))
+                    Text(reais(model.available(Dates.month(t.date), p.id)))
                     Image(systemName: model.symbol(p.id))
                 }
             }
             Divider()
-            Button("Todos os potes", systemImage: "square.grid.2x2") { open(.pot) }
+            Button("Todos os \(model.potWord)s", systemImage: "square.grid.2x2") { open(.pot) }
         } label: {
-            line("Pote", t.cat == nil ? "Escolher" : model.potName(t.cat), alert: t.cat == nil && amount > 0) {
+            line(model.potWord.capitalizedFirst, t.cat == nil ? "Escolher" : model.potName(t.cat), alert: t.cat == nil && amount > 0) {
                 if let c = t.cat { Seal(symbol: model.symbol(c), color: model.color(c)) } else { FieldIcon(symbol: "tray") }
             }
         }
-        .menuOrder(.fixed).buttonStyle(.plain).accessibilityLabel("Pote: \(t.cat == nil ? "escolher" : model.potName(t.cat))")
+        .menuOrder(.fixed).buttonStyle(.plain).accessibilityLabel("\(model.potWord.capitalizedFirst): \(t.cat == nil ? "escolher" : model.potName(t.cat))")
     }
     private func splitLine(_ n: Int) -> some View {
-        Button { open(.split) } label: { line("Potes", "\(n) potes") { FieldIcon(symbol: "arrow.triangle.branch") } }.buttonStyle(.plain)
+        Button { open(.split) } label: { line("\(model.potWord.capitalizedFirst)s", "\(n) \(model.potWord)s") { FieldIcon(symbol: "arrow.triangle.branch") } }.buttonStyle(.plain)
     }
     /// Os potes dos últimos gastos; o escolhido sempre aparece.
     private var quickPots: [Pot] {
@@ -521,7 +522,7 @@ private struct TxEditor: View {
             .navigationTitle(once ? "Data" : "Próxima vez")
             .navigationBarTitleDisplayMode(.inline)
         case .split:
-            page("Dividir em potes") { splitting }
+            page("Dividir em \(model.potWord)s") { splitting }
                 .onDisappear {                                    // abriu e voltou sem dividir nada
                     if let parts = t.split, parts.count == 2, parts[1].v == 0, parts[1].cat == nil { t.cat = parts[0].cat; t.split = nil }
                 }
@@ -619,8 +620,8 @@ private struct TxEditor: View {
                 .menuOrder(.fixed).off(!canRepeat).accessibilityLabel("Repetir: \(freqLabel)")
             }
             if (t.kind == .expense && once) || (t.isPurchase && t.split != nil) {
-                Button { if t.split == nil { divide() }; open(.split) } label: { option(t.split.map { "\($0.count) potes" } ?? "Dividir", "arrow.triangle.branch", on: t.split != nil) }
-                    .off(!canSplit && t.split == nil).accessibilityLabel("Dividir em vários potes")
+                Button { if t.split == nil { divide() }; open(.split) } label: { option(t.split.map { "\($0.count) \(model.potWord)s" } ?? "Dividir", "arrow.triangle.branch", on: t.split != nil) }
+                    .off(!canSplit && t.split == nil).accessibilityLabel("Dividir em vários \(model.potWord)s")
             }
             if t.isPurchase {
                 Button { if !sharing { share(true) }; open(.share) } label: { option(sharing && !t.who.isEmpty ? t.who : "Pessoa", "person.2", on: sharing && canShare) }
@@ -713,12 +714,12 @@ private struct TxEditor: View {
                 Fields {
                     ForEach(parts.indices, id: \.self) { i in
                         VStack(spacing: 4) {
-                            LabeledContent("Pote \(i + 1)") { PotPicker(title: "Pote \(i + 1)", selection: part(i).cat).labelsHidden().pickerStyle(.menu) }
+                            LabeledContent("\(model.potWord.capitalizedFirst) \(i + 1)") { PotPicker(title: "\(model.potWord.capitalizedFirst) \(i + 1)", selection: part(i).cat).labelsHidden().pickerStyle(.menu) }
                             AmountField(title: "Valor", value: part(i).v)
                         }
                         .cardRow()
                     }
-                    Button("Mais um pote", systemImage: "plus") { withAnimation { t.split?.append(SplitPart(v: max(0, left))) } }.cardRow()
+                    Button("Mais um \(model.potWord)", systemImage: "plus") { withAnimation { t.split?.append(SplitPart(v: max(0, left))) } }.cardRow()
                     Button("Não dividir", systemImage: "xmark") { choosing = nil; t.cat = t.split?.first?.cat; t.split = nil }.cardRow()
                 }
                 Hint(left == 0 ? "Tudo dividido" : left > 0 ? "Falta dividir \(reais(left))" : "Passou \(reais(-left))", alert: left != 0).font(.footnote).padding(.horizontal, inner)
@@ -877,17 +878,17 @@ private struct PotChooser: View {
                 ForEach(model.budget.groupList.filter { g in all.contains { $0.group == g } }, id: \.self) { g in
                     Section(g) { ForEach(all.filter { $0.group == g }) { row($0) } }
                 }
-                if q.isEmpty { Button("Deixar sem pote", systemImage: "tray") { selection = nil; dismiss() } }
+                if q.isEmpty { Button("Deixar sem \(model.potWord)", systemImage: "tray") { selection = nil; dismiss() } }
             }
             .listRowBackground(Color.card)
         }
         .pageBackground()
-        .searchable(text: $query, prompt: "Buscar pote")
-        .navigationTitle("Pote")
+        .searchable(text: $query, prompt: "Buscar \(model.potWord)")
+        .navigationTitle(model.potWord.capitalizedFirst)
         .navigationBarTitleDisplayMode(.inline)
     }
     private func row(_ p: Pot) -> some View {
-        let v = model.calc.envelope(month, p.id).avail
+        let v = model.available(month, p.id)
         return Button { selection = p.id; dismiss() } label: {
             HStack(spacing: 8) {
                 Row(title: p.name, value: num(v), valueColor: v < 0 ? .miss : v > 0 ? .good : .soft) { Seal(symbol: model.symbol(p.id), color: model.color(p.id)) }

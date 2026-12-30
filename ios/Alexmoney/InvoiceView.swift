@@ -36,7 +36,7 @@ struct InvoiceView: View {
     @ViewBuilder private func content(_ c: CardStatus) -> some View {
         let inv = selected ?? c.next.inv, isNext = inv == c.next.inv, colors = CardColor.of(c.card.name)
         let i = c.list.first { $0.inv == inv } ?? Invoice(inv: inv, close: Engine.closeDate(c.card, inv), due: Engine.dueDate(c.card, inv))
-        let water: Double? = isNext && c.toPay > 0 ? min(1, max(0, Double(c.set) / Double(c.toPay))) * 0.8 : nil       // o que já foi separado
+        let water: Double? = !model.envelopesMode && isNext && c.toPay > 0 ? min(1, max(0, Double(c.set) / Double(c.toPay))) * 0.8 : nil       // o que já foi separado
         Band(level: water, color: colors.1, water: colors.0) {
             VStack(alignment: .leading, spacing: 14) {
                 MonthStrip(selection: inv, lists: [c.list]) { m in withAnimation { selected = m } }
@@ -53,7 +53,7 @@ struct InvoiceView: View {
                         .font(.subheadline)
                         .accessibilityLabel(headerSpoken)
                     Money(value: isNext ? c.toPay : i.status == .late ? i.open : i.total)
-                    Text(status(c, i, isNext: isNext)).font(.subheadline).monospacedDigit()
+                    if !(model.envelopesMode && isNext) { Text(status(c, i, isNext: isNext)).font(.subheadline).monospacedDigit() }
                     if isNext {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("Parcelas futuras").foregroundStyle(.white.opacity(0.82))
@@ -71,7 +71,7 @@ struct InvoiceView: View {
                 if isNext {
                     HStack(spacing: 12) {
                         HeroButton(title: "Pagar") { sheet = .pay(id) }
-                        HeroButton(title: "Separar", filled: false) { model.month = model.now; sheet = .pot(cardKey(id)) }
+                        if !model.envelopesMode { HeroButton(title: "Separar", filled: false) { model.month = model.now; sheet = .pot(cardKey(id)) } }
                     }
                 }
             }
@@ -122,8 +122,8 @@ struct InvoiceView: View {
             } else {
                 LabeledContent("Parcelas futuras", value: reais(c.upcoming)).cardRow()
             }
-            if c.uncovered > 0 { LabeledContent("Dívida sem dinheiro separado") { Text(reais(c.uncovered)).foregroundStyle(Color.miss) }.cardRow() }
-            if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
+            if !model.envelopesMode && c.uncovered > 0 { LabeledContent("Dívida sem dinheiro separado") { Text(reais(c.uncovered)).foregroundStyle(Color.miss) }.cardRow() }
+            if !model.envelopesMode && c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
         }
         .padding(.top, 20)
     }
@@ -139,7 +139,7 @@ struct InvoiceView: View {
                 if expected > 0 { LabeledContent("Com o que vai entrar", value: reais(expected)).cardRow() }
                 if missing > 0 { LabeledContent("Falta") { Text(reais(missing)).foregroundStyle(Color.miss) }.cardRow() }
             }
-            Text("Separar não tira dinheiro da conta. Pagar tira.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
+            if !model.envelopesMode { Text("Separar não tira dinheiro da conta. Pagar tira.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8) }
         }
         let m = Engine.makeup(c)
         if m.overdue > 0 || m.installments > 0 {
