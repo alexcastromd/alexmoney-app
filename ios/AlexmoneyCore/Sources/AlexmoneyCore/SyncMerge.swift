@@ -43,8 +43,8 @@ public enum SyncMerge {
         return out
     }
 
-    private static func date(_ iso: String?) -> Date {
-        iso.flatMap { ISO8601DateFormatter().date(from: $0) } ?? .distantPast
+    private static func date(_ iso: String?, using formatter: ISO8601DateFormatter) -> Date {
+        iso.flatMap { formatter.date(from: $0) } ?? .distantPast
     }
 
     private static func copy(_ c: HistoryChange, from s: Budget, into b: inout Budget) {
@@ -74,11 +74,18 @@ public enum SyncMerge {
         let l = Dictionary(mine.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
         let r = Dictionary(theirs.map { (key($0), $0) }, uniquingKeysWith: { a, _ in a })
         var merged = start, times = remote.times, conflicts = 0
+        var formatter: ISO8601DateFormatter?
         for k in Set(l.keys).union(r.keys) {
             let useMine: Bool
             if let a = l[k], let b = r[k] {
-                if a.after != b.after || a.op != b.op { conflicts += 1 }
-                useMine = date(local.times[k]) >= date(remote.times[k])
+                if a.after != b.after || a.op != b.op {
+                    conflicts += 1
+                    let f = formatter ?? ISO8601DateFormatter()
+                    formatter = f
+                    useMine = date(local.times[k], using: f) >= date(remote.times[k], using: f)
+                } else {
+                    useMine = remote.times[k] == nil && local.times[k] != nil
+                }
             } else { useMine = l[k] != nil }
             guard let change = useMine ? l[k] : r[k] else { continue }
             copy(change, from: useMine ? local.budget : remote.budget, into: &merged)
