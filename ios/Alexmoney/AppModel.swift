@@ -19,6 +19,15 @@ final class AppModel: SyncHost {
     private(set) var cards: [CardStatus] = []          // todos, inclusive encerrados
     private(set) var refinancings: [Refinancing] = []
     private(set) var coming: [String: Int] = [:]
+    /// O que vence e o que entra no próximo mês, e qual dinheiro paga cada conta.
+    private(set) var outlook = Outlook(until: "")
+    /// O próximo dinheiro agendado e o que a pessoa planejou para ele.
+    private(set) var incomeAhead: IncomeAhead?
+    private(set) var planStatus: PlanStatus?
+    /// Contas que ficam sem saldo nos próximos dias, e o que outras pessoas mandaram adiantado.
+    private(set) var accountGaps: [AccountGap] = []
+    private(set) var advances: [Advance] = []
+    @ObservationIgnored private var planned: (budget: Budget, today: String)?
     private(set) var history: [HistoryEvent] = []
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
@@ -86,6 +95,8 @@ final class AppModel: SyncHost {
     func card(_ id: String) -> CardStatus? { cards.first { $0.id == id } }
     func need(_ p: Pot) -> Need { Engine.targetNeed(p, calc, month, current: now, coming: coming[p.id] ?? 0) }
     var goalTotal: Int { Engine.goalTotal(budget, calc, now) }
+    /// Parcelas do cartão neste mês que nenhuma meta conta.
+    var parcelTotal: Int { Engine.parcelTotal(budget, now) }
     var usualIncome: Int { Engine.usualIncome(budget, calc, now) }
     func accountName(_ id: String?) -> String { id.flatMap { budget.accounts[$0]?.label } ?? "Conta removida" }
     /// Fora de Contas, o cartão se identifica quando há também uma conta do mesmo banco.
@@ -163,6 +174,15 @@ final class AppModel: SyncHost {
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
         refinancings = Engine.refinancings(budget, cards: cards)
         coming = Engine.upcoming(budget, month, today: today)
+        // Refazer o plano custa mais que o resto: trocar de mês na tela não muda nada nele.
+        if planned?.budget != budget || planned?.today != today {
+            accountGaps = Engine.accountGaps(budget, today: today)
+            advances = Engine.advances(budget)
+            incomeAhead = Engine.incomeAhead(budget, today: today)
+            planStatus = Engine.planStatus(budget, calc, today: today)
+            planned = (budget, today)
+        }
+        outlook = Engine.outlook(budget, calc, today: today, plan: planStatus)
         if reschedule { rescheduleNotices() }
     }
 
