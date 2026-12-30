@@ -1011,7 +1011,8 @@ public enum Engine {
                 let raw = Dates.dayIn(m, max(1, l.day)), due = loanDue(l, m)
                 if !a.archived && loanStatus(b, l).left > 0 && !loanPaidThisMonth(b, l, month: m) && !hasSchedule(b, l.cat) {
                     // Dia útil que cai no mês seguinte: a parcela continua contando no mês dela.
-                    b.put(Tx(id: "loan-\(l.id)-\(m)", kind: .expense, acc: acc, cat: l.cat, v: l.parcel, date: Dates.month(due) == m ? due : raw, desc: l.name))
+                    let txId = b.nextLoanTxId(loanId: l.id, month: m)
+                    b.put(Tx(id: txId, kind: .expense, acc: acc, cat: l.cat, v: l.parcel, date: Dates.month(due) == m ? due : raw, desc: l.name))
                     count += 1
                 }
                 m = Dates.add(m, 1); k += 1
