@@ -358,8 +358,12 @@ final class AppModel: SyncHost {
         refreshDay()
         if unreadable { load() }
         guard let p = budget.cats[id] else { return "Não achei esse pote." }
-        if envelopesMode && envelopeSummary(now).values[id] == nil { return "\(p.name) não tem envelope neste mês." }
-        return "\(p.name): \(reais(available(now, id)))."
+        if envelopesMode {
+            let summary = envelopeSummary(now)
+            if summary.values[id] == nil { return "\(p.name) não tem envelope neste mês." }
+            return "\(p.name): \(reais(summary.remaining(id)))."
+        }
+        return "\(p.name): \(reais(calc.envelope(now, id).avail))."
     }
 
     // ---------- sincronização ----------

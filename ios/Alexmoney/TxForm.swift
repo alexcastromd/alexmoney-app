@@ -317,8 +317,15 @@ private struct TxEditor: View {
         if t.isPurchase && !t.isSplit && t.cat == nil && amount > 0 { return ("\(model.noPotName), escolha um", nil, true) }
         guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", nil, false) }
         let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.own }
-        if model.envelopesMode && model.envelopeSummary(line.month).values[cat] == nil { return ("Sai só do total do mês", nil, false) }
-        let before = model.available(line.month, cat) + old, after = before - line.own, name = model.potName(cat)
+        let avail: Int
+        if model.envelopesMode {
+            let summary = model.envelopeSummary(line.month)
+            if summary.values[cat] == nil { return ("Sai só do total do mês", nil, false) }
+            avail = summary.remaining(cat)
+        } else {
+            avail = model.calc.envelope(line.month, cat).avail
+        }
+        let before = avail + old, after = before - line.own, name = model.potName(cat)
         if after < 0 { return ("Passa \(reais(-after)) do \(model.potWord) \(name)", 0.05, true) }
         let how = result.n > 1 && t.kind == .expense ? "\(result.n)x de \(num(Engine.parcels(amount, result.n)[1])), sobram" : result.share > 0 && t.kind == .expense ? "Sua parte é \(num(amount - result.share)), sobram" : "Sobram"
         return ("\(how) \(reais(after)) em \(name)", waterLevel(after, of: max(before, after)), false)
@@ -422,11 +429,13 @@ private struct TxEditor: View {
     }
 
     private var potLine: some View {
-        Menu {
+        let month = Dates.month(t.date)
+        let summary = model.envelopesMode ? model.envelopeSummary(month) : nil
+        return Menu {
             ForEach(quickPots) { p in
                 Toggle(isOn: Binding { t.cat == p.id } set: { _ in t.cat = p.id; pickedPot = true }) {
                     Text(p.name)
-                    Text(reais(model.available(Dates.month(t.date), p.id)))
+                    Text(reais(summary?.remaining(p.id) ?? model.calc.envelope(month, p.id).avail))
                     Image(systemName: model.symbol(p.id))
                 }
             }
@@ -873,10 +882,11 @@ private struct PotChooser: View {
     var body: some View {
         let q = Importer.plain(query)
         let all = model.budget.catList.filter { (!$0.hidden || $0.id == selection) && (q.isEmpty || Importer.plain($0.name).contains(q)) }
+        let summary = model.envelopesMode ? model.envelopeSummary(month) : nil
         List {
             Group {
                 ForEach(model.budget.groupList.filter { g in all.contains { $0.group == g } }, id: \.self) { g in
-                    Section(g) { ForEach(all.filter { $0.group == g }) { row($0) } }
+                    Section(g) { ForEach(all.filter { $0.group == g }) { row($0, summary: summary) } }
                 }
                 if q.isEmpty { Button("Deixar sem \(model.potWord)", systemImage: "tray") { selection = nil; dismiss() } }
             }
@@ -887,8 +897,8 @@ private struct PotChooser: View {
         .navigationTitle(model.potWord.capitalizedFirst)
         .navigationBarTitleDisplayMode(.inline)
     }
-    private func row(_ p: Pot) -> some View {
-        let v = model.available(month, p.id)
+    private func row(_ p: Pot, summary: EnvelopeSummary?) -> some View {
+        let v = summary?.remaining(p.id) ?? model.calc.envelope(month, p.id).avail
         return Button { selection = p.id; dismiss() } label: {
             HStack(spacing: 8) {
                 Row(title: p.name, value: num(v), valueColor: v < 0 ? .miss : v > 0 ? .good : .soft) { Seal(symbol: model.symbol(p.id), color: model.color(p.id)) }
