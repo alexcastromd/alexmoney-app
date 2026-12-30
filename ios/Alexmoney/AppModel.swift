@@ -92,7 +92,7 @@ final class AppModel: SyncHost {
                 month = Dates.isReasonableMonth(oldValue) ? oldValue : now
                 return
             }
-            if month != oldValue { recalc() }
+            if month != oldValue { recalc(reschedule: false) }
         }
     }
     private var previous: Budget?
@@ -236,7 +236,7 @@ final class AppModel: SyncHost {
         }
     }
 
-    private func recalc() {
+    private func recalc(reschedule: Bool = true) {
         calc = Engine.compute(budget, until: max(month, Dates.add(now, 12)))
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
         refinancings = Engine.refinancings(budget, cards: cards)
@@ -252,12 +252,13 @@ final class AppModel: SyncHost {
         outlook = Engine.outlook(budget, calc, today: today, plan: envelopesMode ? nil : planStatus, pooled: envelopesMode)
         currentEnvelopes = Engine.envelopes(budget, now, today: today)
         monthEnvelopes = month == now ? currentEnvelopes : Engine.envelopes(budget, month, today: today)
-        rescheduleNotices()
+        if reschedule { rescheduleNotices() }
     }
 
     /// Dados fictícios ou arquivo ilegível não mexem nos avisos já marcados.
     func rescheduleNotices() {
-        if !isDemo && !unreadable { DueNotices.schedule(Engine.reminders(budget, today: today)) }
+        guard !isDemo, !unreadable, UserDefaults.standard.bool(forKey: DueNotices.key) else { return }
+        DueNotices.schedule(Engine.reminders(budget, today: today))
     }
 
     // ---------- atalhos ----------
@@ -569,7 +570,10 @@ final class AppModel: SyncHost {
         if let theme = copy.phone.theme { UserDefaults.standard.set(theme, forKey: Theme.key) }
         if let turned = copy.phone.turned { UserDefaults.standard.set(turned, forKey: "virada") }
         if let hide = copy.phone.hideDebts { hideDebts = hide }
-        if let due = copy.phone.dueNotices { UserDefaults.standard.set(due, forKey: DueNotices.key) }
+        if let due = copy.phone.dueNotices {
+            UserDefaults.standard.set(due, forKey: DueNotices.key)
+            if !due { DueNotices.clear() }
+        }
         guide = nil; guidePlan = nil; logFilter = .all; openAccount = nil
         let oldHistory = history
         let oldMode = mode
