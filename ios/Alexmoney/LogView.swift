@@ -255,34 +255,41 @@ struct ReconcileSheet: View {
     @State private var off = Set<String>()          // o que ainda não aparece no banco
 
     var body: some View {
-        let wait = model.budget.txList.filter { !$0.clr && $0.kind != .start && $0.kind != .adjust && ($0.acc == id || $0.to == id) && $0.date <= model.today }
-        let cleared = Engine.clearedBalance(model.budget, id), seen = wait.filter { !off.contains($0.id) }
+        let account = model.budget.accounts[id]
+        let wait = account == nil ? [] : model.budget.txList.filter { !$0.clr && $0.kind != .start && $0.kind != .adjust && ($0.acc == id || $0.to == id) && $0.date <= model.today }
+        let cleared = account == nil ? 0 : Engine.clearedBalance(model.budget, id), seen = wait.filter { !off.contains($0.id) }
         let diff = (negative ? -bank : bank) - cleared - seen.reduce(0) { $0 + Engine.effect($1, on: id) }
-        FormSheet(title: "Conferir com o banco", confirm: "Concluir", dirty: typed) {
+        FormSheet(title: "Conferir com o banco", confirm: account == nil ? nil : "Concluir", enabled: account != nil, dirty: account != nil && typed) {
+            guard model.budget.accounts[id] != nil else { throw Invalid("Conta não encontrada.") }
             if !typed { throw Invalid("Informe o saldo que aparece no banco.") }
             model.change(diff == 0 ? "Conta conferida" : "Conta conferida, com ajuste") { b in
+                guard b.accounts[id] != nil else { return }
                 b.accounts[id]?.checked = model.today
                 for t in seen { b.tx[t.id]?.clr = true }
                 if diff != 0 { b.put(Tx(kind: .adjust, acc: id, v: diff, date: model.today, desc: "Ajuste de conferência", clr: true)) }
             }
         } content: {
-            Section { AccountAmount(name: model.accountName(id), caption: "Saldo no banco agora", value: $bank, note: "No app: \(reais(cleared)) conferidos") }
-            Section {
-                Toggle("Saldo negativo", isOn: $negative)
-                if !typed { Button("O saldo é zero") { typed = true } }
-            } footer: {
-                if typed { Hint(diff == 0 ? "Bateu com o banco." : "Diferença de \(reais(diff)). Se concluir assim, crio um ajuste.", alert: diff != 0) }
-            }
-            Section("O que já aparece no banco") {
-                ForEach(wait) { t in
-                    Toggle(isOn: Binding { !off.contains(t.id) } set: { if $0 { off.remove(t.id) } else { off.insert(t.id) } }) {
-                        VStack(alignment: .leading) {
-                            Text(t.desc.isEmpty ? TxRow.title(t.kind) : t.desc)
-                            Text("\(dayShort(t.date)), \(num(Engine.effect(t, on: id)))").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            if let account {
+                Section { AccountAmount(name: account.label, caption: "Saldo no banco agora", value: $bank, note: "No app: \(reais(cleared)) conferidos") }
+                Section {
+                    Toggle("Saldo negativo", isOn: $negative)
+                    if !typed { Button("O saldo é zero") { typed = true } }
+                } footer: {
+                    if typed { Hint(diff == 0 ? "Bateu com o banco." : "Diferença de \(reais(diff)). Se concluir assim, crio um ajuste.", alert: diff != 0) }
+                }
+                Section("O que já aparece no banco") {
+                    ForEach(wait) { t in
+                        Toggle(isOn: Binding { !off.contains(t.id) } set: { if $0 { off.remove(t.id) } else { off.insert(t.id) } }) {
+                            VStack(alignment: .leading) {
+                                Text(t.desc.isEmpty ? TxRow.title(t.kind) : t.desc)
+                                Text("\(dayShort(t.date)), \(num(Engine.effect(t, on: id)))").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                            }
                         }
                     }
+                    if wait.isEmpty { Text("Tudo já está conferido").foregroundStyle(.secondary) }
                 }
-                if wait.isEmpty { Text("Tudo já está conferido").foregroundStyle(.secondary) }
+            } else {
+                Text("Conta não encontrada.").foregroundStyle(Color.soft)
             }
         }
         .onChange(of: bank) { typed = true }

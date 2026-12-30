@@ -17,7 +17,8 @@ public struct SyncItem: Equatable, Identifiable, Sendable {
     public var value: Int?
 }
 
-public struct SyncPlan: Sendable {
+public struct SyncPlan: Identifiable, Sendable {
+    public let id = UUID()
     /// Como estava neste aparelho quando a conta foi feita.
     public var local: Budget
     public var merged: SyncState
