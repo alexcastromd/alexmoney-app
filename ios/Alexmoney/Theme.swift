@@ -9,7 +9,7 @@ enum AppMode: String, CaseIterable, Sendable {
 
     static let key = "modoEnvelopes"
     static var current: AppMode { UserDefaults.standard.bool(forKey: key) ? .envelopes : .pots }
-    static var envelopes: Bool { current == .envelopes }
+    static var isEnvelopes: Bool { current == .envelopes }
 
     var title: String { self == .envelopes ? "Envelopes" : "Potes" }
     var summary: String {
@@ -30,7 +30,7 @@ extension Color {
         Color(uiColor: UIColor { UIColor(Color(hex: $0.userInterfaceStyle == .dark ? dark : light)) })
     }
     // Petróleo é a casa dos potes; azul, a dos envelopes. Coral é só o que falta.
-    private static func house(_ pots: Color, _ envelopes: Color) -> Color { AppMode.envelopes ? envelopes : pots }
+    private static func house(_ pots: Color, _ envelopes: Color) -> Color { AppMode.isEnvelopes ? envelopes : pots }
     static var brand: Color { house(adaptive(0x0B6670, 0x5FD0CD), adaptive(0x1456B8, 0x8AB4F8)) }
     static var band: Color { house(Color(hex: 0x0B4A53), Color(hex: 0x0D3B75)) }
     static var water: Color { house(Color(hex: 0x137C83), Color(hex: 0x1D63C9)) }

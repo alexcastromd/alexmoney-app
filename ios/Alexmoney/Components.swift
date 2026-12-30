@@ -171,10 +171,10 @@ struct Band<Content: View>: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, AppMode.envelopes ? 36 : 16)
+            .padding(.horizontal, side).padding(.top, 4).padding(.bottom, AppMode.isEnvelopes ? 36 : 16)
             .foregroundStyle(.white)
             .background { ZStack { color; if let level { Water(level: level, color: water) } } }
-            .clipShape(AppMode.envelopes ? AnyShape(Flap()) : AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26)))
+            .clipShape(AppMode.isEnvelopes ? AnyShape(Flap()) : AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: 26, bottomTrailingRadius: 26)))
             .background(alignment: .top) { color.frame(height: 700).offset(y: -699) }      // ao puxar a tela para baixo
             .animation(.smooth(duration: 0.6), value: level)
     }
@@ -468,7 +468,7 @@ struct PotPicker: View {
     var body: some View {
         let b = budget ?? model.budget
         Picker(title, selection: $selection) {
-            Text(AppMode.envelopes ? "Sem envelope" : "Sem pote").tag(String?.none)
+            Text(AppMode.isEnvelopes ? "Sem envelope" : "Sem pote").tag(String?.none)
             ForEach(b.groupList, id: \.self) { g in
                 let pots = b.catList.filter { $0.group == g && (!$0.hidden || $0.id == selection) }
                 if !pots.isEmpty { Section(g) { ForEach(pots) { Text($0.name).tag(String?.some($0.id)) } } }

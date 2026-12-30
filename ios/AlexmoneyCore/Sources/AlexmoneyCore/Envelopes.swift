@@ -100,6 +100,8 @@ public struct EnvelopeSummary: Equatable, Sendable {
     /// Ritmo diário no mês atual; nulo em meses passados ou futuros.
     public var pace: EnvelopePace? = nil
 
+    public init() {}
+
     public var isInherited: Bool { planMonth != nil && planMonth != month }
     public var hasExplicitPlan: Bool { planMonth == month && !month.isEmpty }
     public var spentTotal: Int { spent.values.reduce(0, +) }
