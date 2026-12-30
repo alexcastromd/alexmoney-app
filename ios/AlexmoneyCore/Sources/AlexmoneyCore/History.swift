@@ -175,6 +175,7 @@ public enum HistoryEntity: String, Codable, Equatable, Sendable {
     case loan
     case rec
     case assigned
+    case envelope
     case settings
     case groups
 }
@@ -314,6 +315,7 @@ public enum History {
 
     /// Calcula apenas as diferenças reais entre dois estados do orçamento.
     public static func diff(from before: Budget, to after: Budget) throws -> [HistoryChange] {
+        if before == after { return [] }
         var changes: [HistoryChange] = []
 
         if before.settings != after.settings {
@@ -357,6 +359,23 @@ public enum History {
             }
         }
 
+        let bEnv = flattenAssigned(before.envelopes)
+        let aEnv = flattenAssigned(after.envelopes)
+        for key in Set(bEnv.keys).union(aEnv.keys) {
+            let bv = bEnv[key]
+            let av = aEnv[key]
+            switch (bv, av) {
+            case (nil, let x?):
+                changes.append(HistoryChange(entity: .envelope, id: key, op: .add, after: .int(Int64(x))))
+            case (let x?, nil):
+                changes.append(HistoryChange(entity: .envelope, id: key, op: .remove, before: .int(Int64(x))))
+            case (let bx?, let ax?) where bx != ax:
+                changes.append(HistoryChange(entity: .envelope, id: key, op: .edit, before: .int(Int64(bx)), after: .int(Int64(ax))))
+            default:
+                break
+            }
+        }
+
         return changes.sorted { ($0.entity.rawValue, $0.id) < ($1.entity.rawValue, $1.id) }
     }
 
@@ -385,6 +404,7 @@ public enum History {
             case .loan: name = "Empréstimo"
             case .rec: name = "Agendamento"
             case .assigned: name = "Distribuição"
+            case .envelope: name = "Envelope"
             case .settings: name = "Ajustes"
             case .groups: name = "Grupos"
             }

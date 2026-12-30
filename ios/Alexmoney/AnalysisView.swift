@@ -95,7 +95,7 @@ struct AnalysisView: View {
 
     private var tabPicker: some View {
         Picker("Seção", selection: $tab.animation()) {
-            ForEach(SectionTab.allCases) { s in Text(s.rawValue).tag(s) }
+            ForEach(SectionTab.allCases) { s in Text(s == .pots && model.envelopesMode ? "Envelopes" : s.rawValue).tag(s) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()

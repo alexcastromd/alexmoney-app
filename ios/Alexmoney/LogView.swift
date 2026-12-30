@@ -30,7 +30,7 @@ struct LogView: View {
                     if query.isEmpty { ContentUnavailableView("Nenhum lançamento", systemImage: "tray") } else { ContentUnavailableView.search(text: query) }
                 }
             }
-            .searchable(text: $query, prompt: "Nome, pote ou valor")
+            .searchable(text: $query, prompt: "Nome, \(model.potWord) ou valor")
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .bandBar()
@@ -53,7 +53,7 @@ struct LogView: View {
                     Menu("Filtrar", systemImage: model.logFilter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill") {
                         Picker("Mostrar", selection: $model.logFilter) {
                             Text("Tudo").tag(AppModel.LogFilter.all)
-                            Text("Sem pote").tag(AppModel.LogFilter.noPot)
+                            Text(model.noPotName).tag(AppModel.LogFilter.noPot)
                             ForEach([false, true], id: \.self) { card in
                                 Section(card ? "Cartões" : "Contas") { ForEach(model.snapshot.accounts.filter { $0.isCard == card }) { Text($0.label).tag(AppModel.LogFilter.account($0.id)) } }
                             }
@@ -105,7 +105,7 @@ struct LogView: View {
         Card {
             Button { analysing = true } label: {
                 HStack(spacing: 12) {
-                    Row(title: "Estatísticas", detail: "Resumo, potes e próximos meses") { Seal(symbol: "chart.bar.fill", color: .brand) }
+                    Row(title: "Estatísticas", detail: "Resumo, \(model.potWord)s e próximos meses") { Seal(symbol: "chart.bar.fill", color: .brand) }
                     Chevron()
                 }
                 .cardRow()
@@ -152,7 +152,7 @@ struct LogView: View {
         switch model.logFilter {
         // Com o resumo na tela, o título diz de que mês ele é.
         case .all: query.isEmpty && !model.budget.tx.isEmpty ? monthLong(month).capitalizedFirst : "Movimentos"
-        case .noPot: "Sem pote"
+        case .noPot: model.noPotName
         case .account(let id): model.accountName(id)
         }
     }
