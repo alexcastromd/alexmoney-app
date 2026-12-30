@@ -366,8 +366,12 @@ struct DistributeSheet: View {
     var start = AssignMode.need
     @State private var mode = AssignMode.need
     @State private var plan: [Step] = []
+    @State private var missed: [LeftOut] = []
+    @State private var previewGeneration = 0
+    @State private var lastPreviewKey: PreviewKey?
 
     private struct Step: Identifiable { var key: String; var out: Bool; var value: Int; var id: String { (out ? "-" : "+") + key } }
+    private struct PreviewKey: Equatable { var active: Bool; var generation: Int; var changes: [Allocation] }
 
     private let names: [AssignMode: String] = [.need: "O que falta", .last: "Como no mês passado", .spent: "Gasto do mês passado", .avg: "Média de gasto", .zero: "Zerar"]
     private let help: [AssignMode: String] = [
@@ -377,6 +381,7 @@ struct DistributeSheet: View {
 
     var body: some View {
         let changes = plan.filter { $0.value != 0 }.map { Allocation($0.key, $0.out ? -$0.value : $0.value) }
+        let previewKey = PreviewKey(active: !fixing && mode == .need, generation: previewGeneration, changes: changes)
         let sum = changes.reduce(0) { $0 + $1.value }, left = model.free - sum
         FormSheet(title: fixing ? "Corrigir" : "Distribuir", confirm: fixing ? "Corrigir" : sum < 0 ? "Devolver" : "Distribuir", enabled: !changes.isEmpty) {
             if fixing, let bad = changes.first(where: { -$0.value > max(0, model.envelope($0.key).avail) }) { throw Invalid("\(model.potName(bad.key)) só tem \(reais(max(0, model.envelope(bad.key).avail))).") }
@@ -397,7 +402,6 @@ struct DistributeSheet: View {
                     }
                 }
             }
-            let missed = !fixing && mode == .need ? leftOut(changes) : []
             if !fixing && mode == .need { EssentialsPicker(changed: rebuild) }
             if plan.isEmpty { Section { Text(fixing ? "Nenhum pote tem dinheiro para devolver. Quando entrar renda, ela cobre a diferença." : missed.isEmpty ? "Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa." : "Não há dinheiro livre para distribuir.").foregroundStyle(Color.soft) } }
             steps(out: false, "Entra nos potes")
@@ -420,6 +424,22 @@ struct DistributeSheet: View {
             }
         }
         .onAppear { mode = start; rebuild() }
+        .task(id: previewKey) {
+            guard previewKey.active else {
+                missed = []
+                lastPreviewKey = previewKey
+                return
+            }
+            if previewKey == lastPreviewKey { return }
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            missed = leftOut(previewKey.changes)
+            lastPreviewKey = previewKey
+        }
     }
 
     private func leftOut(_ changes: [Allocation]) -> [LeftOut] {
@@ -447,6 +467,11 @@ struct DistributeSheet: View {
         let l = fixing ? Engine.takeBack(model.budget, model.calc, model.month, today: model.today)
             : mode == .need ? Engine.autoAssign(model.budget, model.month, today: model.today) : Engine.assignLike(model.budget, model.calc, model.month, mode)
         plan = l.map { Step(key: $0.key, out: $0.value < 0, value: abs($0.value)) }
+        previewGeneration += 1
+        let changes = plan.filter { $0.value != 0 }.map { Allocation($0.key, $0.out ? -$0.value : $0.value) }
+        let active = !fixing && mode == .need
+        missed = active ? leftOut(changes) : []
+        lastPreviewKey = PreviewKey(active: active, generation: previewGeneration, changes: changes)
     }
 }
 
@@ -475,15 +500,20 @@ struct IncomePlanSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     private struct Step: Identifiable, Equatable { var key: String; var value: Int; var id: String { key } }
+    private struct PreviewKey: Equatable { var loaded: Bool; var generation: Int; var changes: [Allocation] }
     /// O orçamento em que o plano é calculado: o do dia em que o dinheiro entra ou, se já entrou, o de agora.
     private struct Base { var budget = Budget(); var month = ""; var today = ""; var free = 0; var income: IncomeAhead? }
     @State private var base = Base()
     @State private var steps: [Step] = []
     @State private var before: [String: Int] = [:]       // o que estava no plano, para mostrar o que mudou
     @State private var loaded = false
+    @State private var missed: [LeftOut] = []
+    @State private var previewGeneration = 0
+    @State private var lastPreviewKey: PreviewKey?
 
     var body: some View {
         let changes = steps.filter { $0.value > 0 }.map { Allocation($0.key, $0.value) }
+        let previewKey = PreviewKey(loaded: loaded, generation: previewGeneration, changes: changes)
         let sum = changes.reduce(0) { $0 + $1.value }, left = base.free - sum, planning = base.income != nil
         FormSheet(title: planning ? "Planejar \(monthName(base.month))" : "Distribuir", confirm: planning ? "Salvar plano" : "Distribuir", enabled: loaded && !changes.isEmpty && left >= 0) {
             if let a = base.income { model.change("Plano salvo") { $0.savePlan(changes, for: a) } }
@@ -496,12 +526,28 @@ struct IncomePlanSheet: View {
             if planning { EssentialsPicker { load(fresh: true) } }
             section("Essenciais") { model.budget.cats[$0]?.essential == true }
             section("Contas, dívidas e metas") { model.budget.cats[$0]?.essential != true }
-            missing(changes, left)
+            missing(left)
             if planning && model.budget.settings.plan != nil {
                 Section { Button("Apagar plano", role: .destructive) { model.change("Plano apagado") { $0.settings.plan = nil }; dismiss() } }
             }
         }
         .onAppear { if !loaded { load() } }
+        .task(id: previewKey) {
+            guard previewKey.loaded else {
+                missed = []
+                lastPreviewKey = previewKey
+                return
+            }
+            if previewKey == lastPreviewKey { return }
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            missed = leftOut(previewKey.changes)
+            lastPreviewKey = previewKey
+        }
     }
 
     private func balance(_ left: Int) -> String {
@@ -540,8 +586,8 @@ struct IncomePlanSheet: View {
     }
 
     /// O que continua sem dinheiro. Tocar põe na lista, com o que ainda houver.
-    @ViewBuilder private func missing(_ changes: [Allocation], _ left: Int) -> some View {
-        let list = loaded ? leftOut(changes) : []
+    @ViewBuilder private func missing(_ left: Int) -> some View {
+        let list = loaded ? missed : []
         if !list.isEmpty {
             Section {
                 ForEach(list) { l in
@@ -556,6 +602,7 @@ struct IncomePlanSheet: View {
         }
     }
     private func leftOut(_ changes: [Allocation]) -> [LeftOut] {
+        guard !base.month.isEmpty else { return [] }
         var b = base.budget
         b.add(changes, in: base.month)
         return Engine.leftOut(b, Engine.compute(b, until: Dates.add(base.month, 12)), base.month, today: base.today)
@@ -575,5 +622,9 @@ struct IncomePlanSheet: View {
         }
         steps = items.map { Step(key: $0.key, value: $0.value) }
         loaded = true
+        previewGeneration += 1
+        let initialChanges = steps.filter { $0.value > 0 }.map { Allocation($0.key, $0.value) }
+        missed = leftOut(initialChanges)
+        lastPreviewKey = PreviewKey(loaded: true, generation: previewGeneration, changes: initialChanges)
     }
 }
