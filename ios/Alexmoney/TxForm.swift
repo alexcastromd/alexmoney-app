@@ -207,7 +207,7 @@ private struct TxEditor: View {
                         essentials
                         paymentFields
                         if t.kind == .refund && t.n > 1 {
-                            Text("Conte a parcela deste mês. O que já caiu volta agora para o pote; as que ainda viriam são canceladas mês a mês.")
+                            Text("Conte a parcela deste mês. O que já caiu volta agora para o \(model.potWord); as que ainda viriam são canceladas mês a mês.")
                                 .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)
                         }
                     }
@@ -302,7 +302,11 @@ private struct TxEditor: View {
         if later { return (ask ? "Fica agendado; pergunto em \(dayShort(t.date))" : "Fica agendado e entra em \(dayShort(t.date))", nil, false) }
         switch move {
         case .income where theirs && t.payback == nil: return (t.who.isEmpty ? "Diga de quem é" : "Fica para as contas de \(t.who)", nil, false)
-        case .income: return (t.payback == nil ? "Entra no dinheiro livre" : "Volta para o dinheiro livre", nil, false)
+        case .income:
+            if model.envelopesMode {
+                return (t.payback == nil ? "Entra na conta" : "Volta para a conta", nil, false)
+            }
+            return (t.payback == nil ? "Entra no dinheiro livre" : "Volta para o dinheiro livre", nil, false)
         case .transfer: return ("Não muda os \(model.potWord)s", nil, false)
         case .payment:
             guard let c = model.card(t.to ?? "") else { return ("", nil, false) }
@@ -317,7 +321,22 @@ private struct TxEditor: View {
         if t.isPurchase && !t.isSplit && t.cat == nil && amount > 0 { return ("\(model.noPotName), escolha um", nil, true) }
         guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first, model.calc.months[line.month] != nil else { return ("", nil, false) }
         let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == line.month }.reduce(0) { $0 + $1.own }
-        if model.envelopesMode && model.envelopeSummary(line.month).values[cat] == nil { return ("Sai só do total do mês", nil, false) }
+        if model.envelopesMode {
+            if !Engine.countsInEnvelopes(model.budget, cat) {
+                return ("Fora dos envelopes", nil, false)
+            }
+            let s = model.envelopeSummary(line.month)
+            if s.values[cat] == nil {
+                if s.total > 0 {
+                    let afterTotal = s.left + old - line.own
+                    if afterTotal < 0 {
+                        return ("Passa \(reais(-afterTotal)) do valor do mês", nil, true)
+                    }
+                    return ("Sai só do total do mês", nil, false)
+                }
+                return ("Sem limite definido", nil, false)
+            }
+        }
         let before = model.available(line.month, cat) + old, after = before - line.own, name = model.potName(cat)
         if after < 0 { return ("Passa \(reais(-after)) do \(model.potWord) \(name)", 0.05, true) }
         let how = result.n > 1 && t.kind == .expense ? "\(result.n)x de \(num(Engine.parcels(amount, result.n)[1])), sobram" : result.share > 0 && t.kind == .expense ? "Sua parte é \(num(amount - result.share)), sobram" : "Sobram"
@@ -422,11 +441,14 @@ private struct TxEditor: View {
     }
 
     private var potLine: some View {
-        Menu {
+        let m = Dates.month(t.date)
+        let envValues = model.envelopesMode ? model.envelopeSummary(m).values : [:]
+        return Menu {
             ForEach(quickPots) { p in
+                let hasLimit = !model.envelopesMode || (envValues[p.id] ?? 0) > 0
                 Toggle(isOn: Binding { t.cat == p.id } set: { _ in t.cat = p.id; pickedPot = true }) {
                     Text(p.name)
-                    Text(reais(model.available(Dates.month(t.date), p.id)))
+                    Text(hasLimit ? reais(model.available(m, p.id)) : "Sem limite")
                     Image(systemName: model.symbol(p.id))
                 }
             }
@@ -561,7 +583,7 @@ private struct TxEditor: View {
                 Button("Essa pessoa paga tudo") { halved = false; t.share = amount }.buttonStyle(.bordered).padding(.horizontal, inner)
             }
             if sharing && t.share > 0 && t.share <= amount {
-                Text(t.kind == .refund ? "Abate \(reais(t.share)) do que essa pessoa deve." : "O pote conta \(reais(amount - t.share)). Os outros \(reais(t.share)) ficam em A receber.")
+                Text(t.kind == .refund ? "Abate \(reais(t.share)) do que essa pessoa deve." : "O \(model.potWord) conta \(reais(amount - t.share)). Os outros \(reais(t.share)) ficam em A receber.")
                     .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)
             }
         }
@@ -572,7 +594,9 @@ private struct TxEditor: View {
                 Toggle("O dinheiro é de outra pessoa", isOn: Binding { theirs } set: { own($0) }).cardRow()
                 if theirs { TextRow(title: "Quem", text: $t.who, prompt: "Nome").cardRow() }
             }
-            Text("Paga o que essa pessoa deve e guarda o resto para as próximas contas dela. Não conta como sua renda nem entra no dinheiro livre.")
+            Text(model.envelopesMode
+                 ? "Paga o que essa pessoa deve e guarda o resto para as próximas contas dela. Não conta como sua renda nem nos seus gastos."
+                 : "Paga o que essa pessoa deve e guarda o resto para as próximas contas dela. Não conta como sua renda nem entra no dinheiro livre.")
                 .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner)
         }
     }
@@ -888,10 +912,15 @@ private struct PotChooser: View {
         .navigationBarTitleDisplayMode(.inline)
     }
     private func row(_ p: Pot) -> some View {
+        let hasLimit = !model.envelopesMode || (model.envelopeSummary(month).values[p.id] ?? 0) > 0
         let v = model.available(month, p.id)
         return Button { selection = p.id; dismiss() } label: {
             HStack(spacing: 8) {
-                Row(title: p.name, value: num(v), valueColor: v < 0 ? .miss : v > 0 ? .good : .soft) { Seal(symbol: model.symbol(p.id), color: model.color(p.id)) }
+                Row(
+                    title: p.name,
+                    value: hasLimit ? num(v) : "Sem limite",
+                    valueColor: !hasLimit ? .soft : v < 0 ? .miss : v > 0 ? .good : .soft
+                ) { Seal(symbol: model.symbol(p.id), color: model.color(p.id)) }
                 if p.id == selection { Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Color.brand).accessibilityHidden(true) }
             }
         }

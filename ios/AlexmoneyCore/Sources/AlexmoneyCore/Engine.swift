@@ -24,6 +24,7 @@ public struct Line: Identifiable, Sendable {
     public var id: String { "\(tx.id)/\(part)/\(k)" }
 }
 
+/// [Modo Potes] Resultado mensal de um pote (NÃO confundir com o Modo Envelopes em Envelopes.swift).
 public struct Envelope: Sendable {
     public struct CardOut: Sendable { public var acc: String; public var v: Int }
     public var carry = 0, assigned = 0, inflow = 0, cashOut = 0

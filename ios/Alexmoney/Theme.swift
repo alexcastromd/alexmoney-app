@@ -1,10 +1,27 @@
+// [Compartilhado: Potes e Envelopes] Paleta adaptativa por `AppMode`, ícones, cores de cartões e formatação.
 import AlexmoneyCore
 import SwiftUI
 
-/// Potes (o app de sempre) ou Envelopes. É uma escolha deste aparelho, como a aparência.
-enum AppMode {
+/// Potes (o app de sempre, com dinheiro distribuído) ou Envelopes (plano mensal por limite de gasto).
+/// É uma escolha deste aparelho, como a aparência, e também vai na cópia (`Phone.envelopesMode`).
+enum AppMode: String, CaseIterable, Sendable {
+    case pots, envelopes
+
     static let key = "modoEnvelopes"
-    static var envelopes: Bool { UserDefaults.standard.bool(forKey: key) }
+    static var current: AppMode { UserDefaults.standard.bool(forKey: key) ? .envelopes : .pots }
+    static var envelopes: Bool { current == .envelopes }
+
+    var title: String { self == .envelopes ? "Envelopes" : "Potes" }
+    var summary: String {
+        self == .envelopes
+            ? "Plano mensal por limite de gasto em cada envelope, reiniciando todo mês."
+            : "Distribua o dinheiro que já existe nas contas, com reserva automática de faturas."
+    }
+    var itemSingular: String { self == .envelopes ? "envelope" : "pote" }
+    var itemPlural: String { self == .envelopes ? "envelopes" : "potes" }
+    var noItem: String { "Sem \(itemSingular)" }
+    var tabTitle: String { self == .envelopes ? "Envelopes" : "Plano" }
+    var tabSymbol: String { self == .envelopes ? "envelope.fill" : "drop.fill" }
 }
 
 extension Color {

@@ -345,7 +345,7 @@ struct TxRow: View {
         if let detail { return detail }
         var p = [model.accountTag(tx.acc)]
         if tx.kind == .transfer { p.append("para \(model.accountTag(tx.to))") }
-        if tx.isPurchase { p.append(tx.isSplit ? "\(tx.split!.count) potes" : model.potName(tx.cat)) }
+        if tx.isPurchase { p.append(tx.isSplit ? "\(tx.split!.count) \(model.mode.itemPlural)" : model.potName(tx.cat)) }
         if tx.share > 0 { p.append("\(tx.who.isEmpty ? "outra pessoa" : tx.who) paga \(reais(tx.share))") }
         if tx.payback != nil { p.append("devolução") }
         if tx.n > 1 { p.append("\(tx.n)x") }

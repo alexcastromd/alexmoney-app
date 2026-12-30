@@ -13,6 +13,7 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
+        let _ = model.mode          // garante que .tint(Color.brand) reavalie ao trocar o modo na WelcomeView
         VStack(spacing: 0) {
             NoticeBar(open: openArrival)
             if model.unreadable { UnreadableView() }
@@ -21,7 +22,7 @@ struct RootView: View {
             else {
                 TabView(selection: $tab) {
                     Tab("Início", systemImage: "house.fill", value: AppModel.Section.home) { HomeView() }
-                    Tab(model.envelopesMode ? "Envelopes" : "Plano", systemImage: model.envelopesMode ? "envelope.fill" : "drop.fill", value: AppModel.Section.month) {
+                    Tab(model.mode.tabTitle, systemImage: model.mode.tabSymbol, value: AppModel.Section.month) {
                         if model.envelopesMode { EnvelopesView() } else { MonthView() }
                     }
                     Tab("Movimentos", systemImage: "list.bullet", value: AppModel.Section.log) { LogView() }
@@ -108,16 +109,9 @@ struct RootView: View {
     }
     private func show(_ name: String) {
         if name == "inicio" { model.envelopesMode = false; model.leaveDemo(); return }
-        model.startDemo()
         let isEnv = name == "envelopes" || name == "envelope" || name.hasPrefix("envelopes-")
         model.envelopesMode = isEnv
-        if isEnv {
-            model.change { b in
-                let vals = Engine.envelopeSuggestion(b, model.now)
-                let total = max(500_000, vals.values.reduce(0, +) + 50_000)
-                b.setEnvelopes(model.now, total: total, values: vals)
-            }
-        }
+        model.startDemo()
         PhotoTour.shared.screen = name
         switch name {
         case "movimentos": model.section = .log
@@ -212,16 +206,35 @@ private struct WelcomeView: View {
     @State private var importing = false
     @State private var failed = false
     var body: some View {
+        @Bindable var model = model
         ScrollView {
             VStack(spacing: 18) {
-                HStack(alignment: .bottom, spacing: 14) {
-                    ForEach([(0.62, Color.potOrange), (0.88, Color.potMint), (0.35, Color.potPink)], id: \.0) { level, color in
-                        Jar(level: level, color: color, width: 74, moving: true)
+                if model.envelopesMode {
+                    HStack(spacing: 16) {
+                        ForEach([Color.potOrange, Color.potMint, Color.potPink], id: \.self) { color in
+                            MiniEnvelope(color: color, width: 68)
+                        }
                     }
+                    .padding(.top, 60)
+                } else {
+                    HStack(alignment: .bottom, spacing: 14) {
+                        ForEach([(0.62, Color.potOrange), (0.88, Color.potMint), (0.35, Color.potPink)], id: \.0) { level, color in
+                            Jar(level: level, color: color, width: 74, moving: true)
+                        }
+                    }
+                    .padding(.top, 60)
                 }
-                .padding(.top, 60)
-                Text("Cada real no seu pote").font(.largeTitle.weight(.bold))
-                Text("Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.").foregroundStyle(.secondary)
+                Text(model.envelopesMode ? "Um plano claro para o mês" : "Cada real no seu pote").font(.largeTitle.weight(.bold))
+                Text(model.envelopesMode
+                     ? "Defina quanto quer gastar em cada envelope e acompanhe o ritmo do mês, na conta ou no cartão, sem complicação."
+                     : "Distribua o dinheiro que já tem, veja o que falta para cada fatura e quanto dos próximos meses as parcelas já ocuparam.")
+                    .foregroundStyle(.secondary)
+                Picker("Modo", selection: $model.mode) {
+                    ForEach(AppMode.allCases, id: \.self) { m in Text(m.title).tag(m) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, 12)
                 Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar de onde parei" : "Montar meu orçamento").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
                 Button { importing = true } label: { Text("Importar arquivos").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
                 Button { picking = true } label: { Text("Importar uma cópia").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
@@ -236,6 +249,7 @@ private struct WelcomeView: View {
         .bandStrip()
         .restoring(isPresented: $picking, failed: $failed)
         .sheet(isPresented: $importing) { ImportSheet() }
+        .id(model.mode)
     }
 }
 
@@ -328,9 +342,13 @@ private struct ConfirmRestore: ViewModifier {
         } else {
             day = Dates.isDate(copy.date) ? " de " + dayNumeric(copy.date) : ""
         }
-        var text = "Cópia\(day): \(count(b.accounts.count, "conta ou cartão", "contas e cartões")), \(count(b.catList.filter { !$0.hidden }.count, "pote", "potes")) e \(count(b.tx.count, "lançamento", "lançamentos"))."
+        let targetEnv = copy.phone.envelopesMode ?? (b.envelopes.isEmpty ? false : model.envelopesMode)
+        var text = "Cópia\(day): \(count(b.accounts.count, "conta ou cartão", "contas e cartões")), \(count(b.catList.filter { !$0.hidden }.count, targetEnv ? "envelope" : "pote", targetEnv ? "envelopes" : "potes")) e \(count(b.tx.count, "lançamento", "lançamentos"))."
         if !copy.history.isEmpty {
             text += " Traz \(count(copy.history.count, "ação no histórico", "ações no histórico"))."
+        }
+        if targetEnv != model.envelopesMode {
+            text += " O modo do app também muda para \(targetEnv ? "Envelopes" : "Potes")."
         }
         if !copy.warnings.isEmpty {
             text += "\n\nAviso: \(copy.warnings.joined(separator: " "))"
