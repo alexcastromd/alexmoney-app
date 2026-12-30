@@ -314,6 +314,7 @@ public enum History {
 
     /// Calcula apenas as diferenças reais entre dois estados do orçamento.
     public static func diff(from before: Budget, to after: Budget) throws -> [HistoryChange] {
+        if before == after { return [] }
         var changes: [HistoryChange] = []
 
         if before.settings != after.settings {
