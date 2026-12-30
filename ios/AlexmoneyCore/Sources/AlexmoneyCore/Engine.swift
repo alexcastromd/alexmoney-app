@@ -613,15 +613,44 @@ public enum Engine {
         return out
     }
 
+    public static func allInvoices(_ b: Budget, today: String) -> [String: Invoices] {
+        let cards = b.accounts.values.filter(\.isCard)
+        if cards.isEmpty { return [:] }
+        var byCard: [String: [Tx]] = [:]
+        for t in b.tx.values {
+            if t.kind == .transfer {
+                if let to = t.to, b.accounts[to]?.isCard == true {
+                    byCard[to, default: []].append(t)
+                }
+            } else if b.accounts[t.acc]?.isCard == true {
+                byCard[t.acc, default: []].append(t)
+            }
+        }
+        var out: [String: Invoices] = Dictionary(minimumCapacity: cards.count)
+        for card in cards {
+            let sorted = (byCard[card.id] ?? []).sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+            out[card.id] = invoices(b, card: card, sortedTxs: sorted, today: today)
+        }
+        return out
+    }
+
     public static func invoices(_ b: Budget, _ cardId: String, today: String) -> Invoices {
         guard let card = b.accounts[cardId] else { return Invoices(list: [], rolled: 0, credit: 0) }
+        let txs = b.tx.values
+            .filter { $0.kind == .transfer ? $0.to == cardId : $0.acc == cardId }
+            .sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+        return invoices(b, card: card, sortedTxs: txs, today: today)
+    }
+
+    private static func invoices(_ b: Budget, card: Account, sortedTxs: [Tx], today: String) -> Invoices {
+        let cardId = card.id
         var map: [String: Invoice] = [:], pool = 0, payments: [(date: String, v: Int)] = []
         func add(_ inv: String, _ l: Line?) {
             var i = map[inv] ?? Invoice(inv: inv, close: closeDate(card, inv), due: dueDate(card, inv))
             if let l { i.total += l.out; i.items.append(l) }
             map[inv] = i
         }
-        for t in b.txList {
+        for t in sortedTxs {
             if t.acc == cardId && t.kind == .refund {        // uma linha por parte, com o crédito inteiro
                 let inv = t.inv ?? invoiceOf(card, t.date)
                 for (p, x) in t.parts.enumerated() {
@@ -670,9 +699,9 @@ public enum Engine {
     }
 
     /// Situação de um cartão hoje: próxima fatura a pagar, quanto já está separado e quanto falta.
-    public static func cardStatus(_ b: Budget, _ calc: Calc, _ id: String, today: String) -> CardStatus? {
+    public static func cardStatus(_ b: Budget, _ calc: Calc, _ id: String, today: String, invoices precomputed: Invoices? = nil) -> CardStatus? {
         guard let card = b.accounts[id], card.isCard else { return nil }
-        let r = invoices(b, id, today: today), month = Dates.month(today), set = calc.envelope(month, cardKey(id)).avail
+        let r = precomputed ?? invoices(b, id, today: today), month = Dates.month(today), set = calc.envelope(month, cardKey(id)).avail
         let coming = r.list.filter { $0.due >= today }
         guard let next = coming.first(where: { $0.open > 0 }) ?? coming.first(where: { $0.status == .open }) ?? coming.first ?? r.list.last else { return nil }
         let toPay = next.open + r.rolled, limit = invoiceOf(card, today)
@@ -732,16 +761,20 @@ public enum Engine {
     /// Saldo devedor estimado pela tabela Price.
     /// Cada mês com pagamento conta o total pago dividido pela parcela: multa pequena não conta, estorno desconta, atrasadas pagas juntas contam todas.
     /// O que passa das parcelas já vencidas é amortização: sai inteiro do saldo, sem juros, e encurta o prazo.
-    public static func loanStatus(_ b: Budget, _ loan: Loan) -> (left: Int, balance: Int) {
+    private static func loanPayments(_ b: Budget, _ loan: Loan) -> [(month: String, paid: Int)] {
         var by: [String: Int] = [:]
         for t in b.tx.values where t.isPurchase && t.date >= loan.since {
             for p in t.parts where p.cat == loan.cat { by[Dates.month(t.date), default: 0] += t.kind == .refund ? -p.v : p.v }
         }
+        return by.sorted { $0.key < $1.key }.map { (month: $0.key, paid: $0.value) }
+    }
+
+    private static func loanStatus(_ loan: Loan, payments: [(month: String, paid: Int)]) -> (left: Int, balance: Int) {
         let parcel = Double(max(1, loan.parcel)), r = loan.rate / 100
         func owe(_ n: Double) -> Double { r > 0 ? parcel * (1 - pow(1 + r, -n)) / r : parcel * n }
         var n = Double(loan.left), done = 0
-        for m in by.keys.sorted() {
-            let paid = Double(by[m] ?? 0), whole = Int((paid / parcel + 0.5).rounded(.down))
+        for (m, rawPaid) in payments {
+            let paid = Double(rawPaid), whole = Int((paid / parcel + 0.5).rounded(.down))
             let due = loan.since.isEmpty ? whole : Dates.diff(Dates.month(loan.since), m) + 1 - done, k = min(whole, due)
             n -= Double(k); done += k
             if whole > k && n > 0 {
@@ -752,12 +785,17 @@ public enum Engine {
         n = max(0, min(Double(loan.left), n))
         return (Int((n - 1e-6).rounded(.up)), Int(owe(n).rounded()))
     }
+
+    public static func loanStatus(_ b: Budget, _ loan: Loan) -> (left: Int, balance: Int) {
+        loanStatus(loan, payments: loanPayments(b, loan))
+    }
     /// Total de parcelas a guardar para que, com o que já foi pago, faltem `left`.
     public static func loanTotal(_ b: Budget, _ loan: Loan, left: Int) -> Int {
-        if loanStatus(b, loan).left == left { return loan.left }
+        let payments = loanPayments(b, loan)
+        if loanStatus(loan, payments: payments).left == left { return loan.left }
         var l = loan
         l.left = left
-        while l.left < 1200 && loanStatus(b, l).left < left { l.left += 1 }
+        while l.left < 1200 && loanStatus(l, payments: payments).left < left { l.left += 1 }
         return l.left
     }
 
@@ -950,22 +988,31 @@ public enum Engine {
     public static func assignLike(_ b: Budget, _ calc: Calc, _ m: String, _ mode: AssignMode) -> [Allocation] {
         let keys = b.catList.filter { !$0.hidden }.map(\.id) + b.accountList.filter { $0.isCard && !$0.archived }.map { cardKey($0.id) }
         let past = (1...3).map { Dates.add(m, -$0) }, had = past.filter { calc.months[$0] != nil }
+        let prev = past[0]
+        // Dinheiro que o "Parcelei a fatura" levou do cartão para o pote: não é distribuição, não se repete nem se desfaz.
+        var movedCur: [String: Int] = [:], movedPrev: [String: Int] = [:]
+        for t in b.tx.values where t.moved != 0 {
+            let tm = Dates.month(t.date)
+            if tm == m {
+                movedCur["par", default: 0] += t.moved
+                movedCur[cardKey(t.acc), default: 0] -= t.moved
+            } else if tm == prev {
+                movedPrev["par", default: 0] += t.moved
+                movedPrev[cardKey(t.acc), default: 0] -= t.moved
+            }
+        }
         return keys.compactMap { k in
             if cardId(k) != nil && mode != .last && mode != .zero { return nil }
             var want = 0
             let came = calc.envelope(m, k).inflow          // imposto da PJ já entrou
-            // Dinheiro que o "Parcelei a fatura" levou do cartão para o pote: não é distribuição, não se repete nem se desfaz.
-            func parceled(_ month: String) -> Int {
-                b.tx.values.reduce(0) { $0 + ($1.moved == 0 || Dates.month($1.date) != month ? 0 : k == "par" ? $1.moved : k == cardKey($1.acc) ? -$1.moved : 0) }
-            }
             switch mode {
-            case .last: want = calc.envelope(past[0], k).assigned - parceled(past[0])
-            case .spent: want = max(0, calc.envelope(past[0], k).spent - came)
+            case .last: want = calc.envelope(prev, k).assigned - movedPrev[k, default: 0]
+            case .spent: want = max(0, calc.envelope(prev, k).spent - came)
             case .avg:
                 if !had.isEmpty { want = max(0, Int((Double(had.reduce(0) { $0 + calc.envelope($1, k).spent }) / Double(had.count)).rounded()) - came) }
             case .zero, .need: break
             }
-            want += parceled(m)
+            want += movedCur[k, default: 0]
             let now = calc.envelope(m, k).assigned
             return want == now ? nil : Allocation(k, want - now)
         }

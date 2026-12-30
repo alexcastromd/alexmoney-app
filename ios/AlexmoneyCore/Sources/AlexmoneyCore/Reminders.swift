@@ -34,11 +34,11 @@ extension Engine {
         return out.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
 
-    public static func reminders(_ b: Budget, today: String, days: Int = 60) -> [Reminder] {
+    public static func reminders(_ b: Budget, today: String, days: Int = 60, invoices precomputed: [String: Invoices]? = nil) -> [Reminder] {
         let last = Dates.add(days: days, to: today)
         var out: [Reminder] = []
         for card in b.accountList where card.isCard && !card.archived {
-            let r = invoices(b, card.id, today: today)
+            let r = precomputed?[card.id] ?? invoices(b, card.id, today: today)
             var rolled = r.rolled                              // o que já venceu vai junto na próxima
             for i in r.list where i.due >= today && i.due <= last && i.open + rolled > 0 {
                 out.append(Reminder(id: "fatura-\(card.id)-\(i.inv)", due: i.due, name: "Fatura \(card.name)", amount: i.open + rolled, source: .invoice(card: card.id)))

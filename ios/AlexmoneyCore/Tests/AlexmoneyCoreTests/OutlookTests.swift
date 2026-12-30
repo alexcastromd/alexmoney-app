@@ -101,3 +101,33 @@ func invoiceMakeup() throws {
     #expect(m.credits == -1_000)
     #expect(m.total == c.toPay)
 }
+
+@Test("previsão e avisos: reutilizar faturas e adiantamentos devolve o mesmo resultado")
+func outlookAndRemindersPrecomputedMatchDefault() throws {
+    var b = mk(
+        [
+            start(50_000, "cc", "2026-01-01"),
+            buy("nu", "mer", 8_000, "2026-01-20"),
+            buy("nu", "mer", 5_000, "2026-02-20"),
+            buy("it", "laz", 12_000, "2026-02-10"),
+            Tx(kind: .income, acc: "cc", v: 15_000, date: "2026-02-25", desc: "Adiantamento Ana", share: 15_000, who: "Ana"),
+        ],
+        ["2026-03": [cardKey("nu"): 9_000, "mer": 10_000]]
+    )
+    var sharedBill = Tx(id: "aluguel", kind: .expense, acc: "cc", cat: "mer", v: 30_000, date: "2026-03-10", desc: "Aluguel", share: 15_000, who: "Ana")
+    sharedBill.id = "aluguel"
+    try b.schedule(sharedBill, .once, id: "aluguel", today: today)
+    try plan(&b, .income, 60_000, "2026-03-05", id: "sal")
+    b.loans["l"] = Loan(id: "l", name: "Empréstimo", cat: "laz", parcel: 10_000, left: 5, day: 15, since: "2026-02-01")
+
+    let calc = Engine.compute(b, until: "2027-03")
+    let all = Engine.allInvoices(b, today: today)
+    let adv = Engine.advances(b)
+
+    #expect(Engine.reminders(b, today: today, invoices: all) == Engine.reminders(b, today: today))
+    #expect(Engine.outlook(b, calc, today: today, invoices: all, advances: adv) ==
+            Engine.outlook(b, calc, today: today))
+    #expect(Engine.outlook(b, calc, today: today, pooled: true, invoices: all, advances: adv) ==
+            Engine.outlook(b, calc, today: today, pooled: true))
+}
+

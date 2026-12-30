@@ -15,7 +15,7 @@ final class AppModel: SyncHost {
     static let hideDebtsKey = "ocultar-dividas"
     /// Oculta empréstimos, faturas parceladas e parcelas futuras em todas as telas, lembrando a escolha.
     var hideDebts: Bool { didSet { UserDefaults.standard.set(hideDebts, forKey: Self.hideDebtsKey) } }
-    private(set) var budget = Budget()
+    private(set) var budget = Budget() { didSet { budgetVersion &+= 1 } }
     private(set) var calc = Calc()
     private(set) var cards: [CardStatus] = []          // todos, inclusive encerrados
     private(set) var refinancings: [Refinancing] = []
@@ -28,7 +28,8 @@ final class AppModel: SyncHost {
     /// Contas que ficam sem saldo nos próximos dias, e o que outras pessoas mandaram adiantado.
     private(set) var accountGaps: [AccountGap] = []
     private(set) var advances: [Advance] = []
-    @ObservationIgnored private var planned: (budget: Budget, today: String)?
+    @ObservationIgnored private var budgetVersion = 0
+    @ObservationIgnored private var planned: (version: Int, today: String)?
     private(set) var history: [HistoryEvent] = []
     private(set) var isDemo = false
     private(set) var today = Dates.from(.now)
@@ -238,26 +239,35 @@ final class AppModel: SyncHost {
 
     private func recalc() {
         calc = Engine.compute(budget, until: max(month, Dates.add(now, 12)))
-        cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
+        let cardInvoices = Engine.allInvoices(budget, today: today)
+        cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today, invoices: cardInvoices[$0.id]) }
         refinancings = Engine.refinancings(budget, cards: cards)
         coming = Engine.upcoming(budget, month, today: today)
         // Refazer o plano custa mais que o resto: trocar de mês na tela não muda nada nele.
-        if planned?.budget != budget || planned?.today != today {
+        if planned?.version != budgetVersion || planned?.today != today {
             accountGaps = Engine.accountGaps(budget, today: today)
             advances = Engine.advances(budget)
             incomeAhead = Engine.incomeAhead(budget, today: today)
             planStatus = Engine.planStatus(budget, calc, today: today)
-            planned = (budget, today)
+            planned = (budgetVersion, today)
         }
-        outlook = Engine.outlook(budget, calc, today: today, plan: envelopesMode ? nil : planStatus, pooled: envelopesMode)
+        outlook = Engine.outlook(
+            budget,
+            calc,
+            today: today,
+            plan: envelopesMode ? nil : planStatus,
+            pooled: envelopesMode,
+            invoices: cardInvoices,
+            advances: advances
+        )
         currentEnvelopes = Engine.envelopes(budget, now, today: today)
         monthEnvelopes = month == now ? currentEnvelopes : Engine.envelopes(budget, month, today: today)
-        rescheduleNotices()
+        rescheduleNotices(invoices: cardInvoices)
     }
 
     /// Dados fictícios ou arquivo ilegível não mexem nos avisos já marcados.
-    func rescheduleNotices() {
-        if !isDemo && !unreadable { DueNotices.schedule(Engine.reminders(budget, today: today)) }
+    func rescheduleNotices(invoices: [String: Invoices]? = nil) {
+        if !isDemo && !unreadable { DueNotices.schedule(Engine.reminders(budget, today: today, invoices: invoices)) }
     }
 
     // ---------- atalhos ----------
