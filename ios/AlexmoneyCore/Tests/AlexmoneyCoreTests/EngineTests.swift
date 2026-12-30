@@ -1006,4 +1006,28 @@ func cardShortfallDeductsVisiblePotOverCard() {
     #expect(Engine.leftOut(future, calc, "2026-02", today: today) == [LeftOut(key: "mer", value: 60_000)])
 }
 
+@Test("distribuir: passo 1 cobre pagamento de cartão acima da reserva antes de potes essenciais e ignora cartão arquivado")
+func autoAssignCoversCardOverCashBeforeEssentials() {
+    let mer = Pot(id: "mer", name: "Mercado", target: Goal(t: .month, v: 30_000, since: "2026-01"), essential: true)
+    var b = mk(
+        [
+            start(50_000, "cc", "2026-01-01"),
+            start(40_000, "nu", "2026-01-02"),
+            pay("nu", 40_000, "2026-01-05"),                       // card:nu overCash = 40.000
+        ],
+        [:],
+        [mer]
+    )
+    let plan = Engine.autoAssign(b, "2026-01", today: "2026-01-06")
+    #expect(plan == [Allocation("card:nu", 40_000), Allocation("mer", 10_000)])
+
+    // Cartão arquivado não entra no passo 1.
+    b.accounts["it"]?.archived = true
+    b.put(Tx(id: "t-arch-start", kind: .start, acc: "it", v: 15_000, date: "2026-01-02"))
+    b.put(Tx(id: "t-arch-pay", kind: .transfer, acc: "cc", to: "it", v: 15_000, date: "2026-01-05"))
+    let withArchived = Engine.autoAssign(b, "2026-01", today: "2026-01-06")
+    #expect(withArchived == [Allocation("card:nu", 40_000), Allocation("mer", 10_000)])
+}
+
+
 

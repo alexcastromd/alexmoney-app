@@ -117,3 +117,21 @@ func coverCashCoversCardPaymentOverdrawAndOverdraft() {
     #expect(Engine.free(after, "2026-03") == -9_000)
     #expect(!Engine.freeExceedsCash(after, "2026-03"))
 }
+
+@Test("potes negativos: inclui cartão ativo com pagamento acima da reserva em cash e ignora cartão arquivado")
+func negativePotsIncludesActiveCardOverCash() {
+    var b = mk([
+        start(50_000, "cc", "2026-03-01"),
+        pay("nu", 4_000, "2026-03-03"),                            // card:nu overCash = 4.000
+        pay("it", 6_000, "2026-03-04"),                            // cartão arquivado: não deve entrar
+    ])
+    b.accounts["it"]?.archived = true
+
+    let calc = Engine.compute(b, until: "2026-03")
+    let neg = Engine.negativePots(b, calc, "2026-03")
+    #expect(neg.cash == [NegativePot(id: "card:nu", value: 4_000)])
+    #expect(neg.card.isEmpty)
+    #expect(neg.cashTotal == 4_000)
+    #expect(neg.cardTotal == 0)
+}
+
