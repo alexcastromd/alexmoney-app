@@ -7,7 +7,9 @@ Os valores são inteiros, em centavos.
 
 Em qualquer mês:
 
-> dinheiro nas contas = livre para distribuir + saldo de todos os potes + estouro no cartão ainda sem cobertura
+> dinheiro nas contas = livre para distribuir + saldo de todos os potes + estouro no cartão ainda sem cobertura + dinheiro de outras pessoas guardado
+
+O dinheiro de outras pessoas guardado só existe no iPhone (ver "Contas divididas com outra pessoa").
 
 Um teste confere essa igualdade em 400 históricos aleatórios, mês a mês.
 
