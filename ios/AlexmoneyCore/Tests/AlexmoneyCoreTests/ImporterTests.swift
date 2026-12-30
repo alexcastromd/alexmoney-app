@@ -329,3 +329,59 @@ func jsonDetails() {
     #expect(p[1].tx.v == 20_000 && p[1].tx.split == [SplitPart(cat: "mer", v: 8_000), SplitPart(cat: nil, v: 12_000)] && p[1].tx.lacksPot)
     #expect(p[2].tx.tax == 15_000 && p[2].tx.taxCat == "mer" && p[3].tx.tax == 6_000)
 }
+
+@Test("TextParser reutilizável produz resultados idênticos a parseText e guessCat")
+func reusableTextParser() {
+    var b = Budget()
+    let accounts = [
+        Account(id: "mp", name: "Mercado Pago", type: .cash, ord: 0),
+        Account(id: "it", name: "Itaú", type: .card, close: 3, due: 10, ord: 1),
+        Account(id: "nu", name: "Nubank", type: .card, close: 3, due: 10, ord: 2),
+        Account(id: "nuc", name: "Conta Nubank", type: .cash, ord: 3),
+        Account(id: "bi", name: "Banco Inter", type: .cash, ord: 4),
+        Account(id: "old", name: "Santander", type: .card, close: 1, due: 8, ord: 5, archived: true),
+    ]
+    for a in accounts { b.accounts[a.id] = a }
+    b.cats = [
+        "mer": Pot(id: "mer", name: "Mercado", words: "mercado,padaria,pao", ord: 0),
+        "tra": Pot(id: "tra", name: "Transporte", words: "uber,99", ord: 1),
+        "rou": Pot(id: "rou", name: "Roupas", words: "tenis", ord: 2),
+        "hid": Pot(id: "hid", name: "Oculto", words: "oculto", ord: 3, hidden: true),
+    ]
+    b.put(Tx(id: "t1", acc: "nuc", cat: "rou", v: 4000, date: "2026-01-01", desc: "Barbearia"))
+    b.put(Tx(id: "t2", acc: "nu", cat: "mer", v: 5000, date: "2026-01-02", desc: "Quitanda Central"))
+    b.put(Tx(id: "t3", acc: "nu", cat: "tra", v: 2500, date: "2026-01-05", desc: "Uber"))
+    b.put(Tx(id: "t4", acc: "nu", cat: "rou", v: 9000, date: "2026-01-06", desc: "Quitanda Central"))
+
+    let parser = Importer.TextParser(b)
+    let phrases: [(String, Int?, String?)] = [
+        ("tênis 600 em 6x nubank", nil, nil),
+        ("mercado 85,90 no pix ontem", nil, nil),
+        ("padaria 12 débito nubank dia 20", nil, nil),
+        ("geladeira 10x de 250", nil, nil),
+        ("recebi 4.100 bolsa", nil, nil),
+        ("Mercado 45,90 no Itaú", nil, nil),
+        ("mercado 45 no mercado pago", nil, nil),
+        ("Pão de Açúcar 120 no nubank", nil, nil),
+        ("gastei 45 com pão de queijo no itaú", nil, nil),
+        ("luz 120 conta nubank", nil, nil),
+        ("padaria 12 inter", nil, nil),
+        ("50 no mercado", nil, "it"),
+        ("aluguel pago 1800", nil, "bi"),
+        ("Posto 24 horas no nubank", 10000, nil),
+        ("Posto 100 no nubank", 10000, nil),
+        ("Quitanda Central 35 anteontem", nil, "nuc"),
+        ("99 23,50 hoje", nil, "nu"),
+        ("Santander 50", nil, "bi"),
+    ]
+    for (text, value, usual) in phrases {
+        let expected = Importer.parseText(b, text, today: "2026-01-15", value: value, usual: usual)
+        let actual = parser.parseText(text, today: "2026-01-15", value: value, usual: usual)
+        #expect(actual == expected, "\(text)")
+    }
+
+    for desc in ["", "Bar", "Barbearia", "Quitanda Central", "UBER *TRIP", "99", "Pão", "Oculto", "Desconhecido"] {
+        #expect(parser.guessCat(desc) == Importer.guessCat(b, desc), "\(desc)")
+    }
+}
+

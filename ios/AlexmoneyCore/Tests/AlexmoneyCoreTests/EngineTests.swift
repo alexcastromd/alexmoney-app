@@ -38,6 +38,17 @@ func dates() {
     #expect(!Dates.isMonth("2026-13"))
 }
 
+@Test("Dates.date e Dates.from mantêm ida e volta consistente com calendário em cache")
+func cachedCalendarRoundTrip() {
+    let samples = ["2020-02-29", "2024-02-29", "2025-12-31", "2026-01-01", "2026-03-08", "2026-10-18", "2026-11-01", "2028-02-29", "2030-07-15"]
+    for _ in 0..<3 {
+        for s in samples {
+            let d = Dates.date(s)
+            #expect(Dates.from(d) == s, "\(s)")
+        }
+    }
+}
+
 @Test("gasto com dinheiro sai do pote; o saldo passa para o mês seguinte")
 func cashSpend() {
     let b = mk([start(100_000), buy("cc", "mer", 30_000, "2026-01-10")], ["2026-01": ["mer": 50_000]])

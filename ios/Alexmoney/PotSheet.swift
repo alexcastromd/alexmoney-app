@@ -18,6 +18,7 @@ private struct PotEditor: View {
     @State private var moving = 0
     @State private var target = ""
     @State private var nested: Sheet?
+    @State private var lines: [Line] = []
 
     init(key: String, assigned: Int) {
         self.key = key
@@ -122,7 +123,6 @@ private struct PotEditor: View {
             }
             if let note = pot?.note, !note.isEmpty { Section("Anotação") { Text(note) } }
 
-            let lines = card == nil ? model.budget.txList.filter(\.isPurchase).flatMap { Engine.expand($0, model.budget.accounts) }.filter { $0.month == m && $0.cat == key } : []
             if !lines.isEmpty {
                 Section("Gastos do mês") {
                     ForEach(lines) { l in
@@ -151,8 +151,18 @@ private struct PotEditor: View {
         }
         .overlay(alignment: .bottom) { ToastView(inset: 96) }
         .sheets($nested)
+        .onAppear { refreshLines() }
+        .onChange(of: model.budget.tx) { refreshLines() }
+        .onChange(of: model.budget.accounts) { refreshLines() }
+        .onChange(of: model.month) { refreshLines() }
         .onChange(of: saved) { _, v in assigned = v }          // cobriu, moveu ou desfez
         .onChange(of: model.budget.cats[key] == nil && card == nil) { _, gone in if gone { dismiss() } }
+    }
+
+    private func refreshLines() {
+        guard cardId(key) == nil else { lines = []; return }
+        let m = model.month
+        lines = model.budget.txList.filter(\.isPurchase).flatMap { Engine.expand($0, model.budget.accounts) }.filter { $0.month == m && $0.cat == key }
     }
 
     /// Arrastar anda de 10 em 10 reais; o valor exato se digita no campo.
@@ -205,8 +215,13 @@ private struct PotFormFields: View {
     @State private var newGroup = ""
     @State private var addingGroup = false
     @State private var removeError: String?
+    @State private var monthOptions: [MonthOption] = []
+    @State private var monthRangeKey = ""
+    @State private var usualCost = 0
     @Environment(\.dismiss) private var dismiss
     private let startBy: String
+
+    private struct MonthOption: Identifiable { var id: String { month }; var month: String; var label: String }
 
     init(id: String?, initial: Pot, now: String, envelopesMode: Bool = false, targetMonth: String = "", initialEnvLimit: Int = 0) {
         self.id = id
@@ -292,13 +307,11 @@ private struct PotFormFields: View {
                         Toggle("Parar ao juntar um total", isOn: $capped.animation())
                         if capped {
                             AmountField(title: "Total", symbol: "flag.checkered", value: $cap)
-                            let cost = Engine.usualCost(model.budget, model.calc, model.now)
-                            if cost > 0 { ForEach([3, 6], id: \.self) { n in Button("\(n) meses de gastos: \(reais(n * cost))") { cap = n * cost } } }
+                            if usualCost > 0 { ForEach([3, 6], id: \.self) { n in Button("\(n) meses de gastos: \(reais(n * usualCost))") { cap = n * usualCost } } }
                         }
                     }
                     if kind == .by {
-                        let from = min(by, model.now)
-                        Picker("Até", selection: $by) { ForEach(0..<max(121, Dates.diff(from, by) + 1), id: \.self) { let m = Dates.add(from, $0); Text(monthLong(m)).tag(m) } }
+                        Picker("Até", selection: $by) { ForEach(monthOptions) { Text($0.label).tag($0.month) } }
                         Toggle("Repete todo ano", isOn: $yearly)
                         Toggle("Repor o que sair antes da data", isOn: $refill)
                     }
@@ -317,6 +330,35 @@ private struct PotFormFields: View {
                 } footer: { if let removeError { Hint(removeError, alert: true) } }
             }
         }
+        .onAppear {
+            refreshMonthOptions()
+            if capped { refreshUsualCost() }
+        }
+        .onChange(of: by) { refreshMonthOptions() }
+        .onChange(of: capped) { _, on in if on { refreshUsualCost() } }
+        .onChange(of: model.budget) { if capped { refreshUsualCost() } }
+        .onChange(of: model.now) {
+            refreshMonthOptions()
+            if capped { refreshUsualCost() }
+        }
+    }
+
+    private func refreshMonthOptions() {
+        guard !envelopesMode else { return }
+        let from = min(by, model.now)
+        let count = max(121, Dates.diff(from, by) + 1)
+        let key = "\(from):\(count)"
+        guard key != monthRangeKey else { return }
+        monthRangeKey = key
+        monthOptions = (0..<count).map { i in
+            let m = Dates.add(from, i)
+            return MonthOption(month: m, label: monthLong(m))
+        }
+    }
+
+    private func refreshUsualCost() {
+        guard !envelopesMode else { return }
+        usualCost = Engine.usualCost(model.budget, model.calc, model.now)
     }
 
     private func help(_ k: GoalKind) -> String {
@@ -422,8 +464,11 @@ struct DistributeSheet: View {
     var start = AssignMode.need
     @State private var mode = AssignMode.need
     @State private var plan: [Step] = []
+    @State private var missed: [LeftOut] = []
+    @State private var missedTask: Task<Void, Never>?
+    @State private var lastMissedPlan: [Step] = []
 
-    private struct Step: Identifiable { var key: String; var out: Bool; var value: Int; var id: String { (out ? "-" : "+") + key } }
+    private struct Step: Identifiable, Equatable { var key: String; var out: Bool; var value: Int; var id: String { (out ? "-" : "+") + key } }
 
     private let names: [AssignMode: String] = [.need: "O que falta", .last: "Como no mês passado", .spent: "Gasto do mês passado", .avg: "Média de gasto", .zero: "Zerar"]
     private let help: [AssignMode: String] = [
@@ -432,7 +477,7 @@ struct DistributeSheet: View {
     ]
 
     var body: some View {
-        let changes = plan.filter { $0.value != 0 }.map { Allocation($0.key, $0.out ? -$0.value : $0.value) }
+        let changes = allocations(from: plan)
         let sum = changes.reduce(0) { $0 + $1.value }, left = model.free - sum
         FormSheet(title: fixing ? "Corrigir" : "Distribuir", confirm: fixing ? "Corrigir" : sum < 0 ? "Devolver" : "Distribuir", enabled: !changes.isEmpty) {
             if fixing, let bad = changes.first(where: { -$0.value > max(0, model.envelope($0.key).avail) }) { throw Invalid("\(model.potName(bad.key)) só tem \(reais(max(0, model.envelope(bad.key).avail))).") }
@@ -453,7 +498,6 @@ struct DistributeSheet: View {
                     }
                 }
             }
-            let missed = !fixing && mode == .need ? leftOut(changes) : []
             if !fixing && mode == .need { EssentialsPicker(changed: rebuild) }
             if plan.isEmpty { Section { Text(fixing ? "Nenhum pote tem dinheiro para devolver. Quando entrar renda, ela cobre a diferença." : missed.isEmpty ? "Nada a mudar agora. Crie metas nos potes para o app saber quanto cada um precisa." : "Não há dinheiro livre para distribuir.").foregroundStyle(Color.soft) } }
             steps(out: false, "Entra nos potes")
@@ -476,12 +520,48 @@ struct DistributeSheet: View {
             }
         }
         .onAppear { mode = start; rebuild() }
+        .onDisappear { missedTask?.cancel(); missedTask = nil }
+        .onChange(of: plan) { scheduleMissed() }
+        .onChange(of: model.budget) { if !fixing && mode == .need { scheduleMissed(force: true) } }
     }
 
+    private func allocations(from steps: [Step]) -> [Allocation] {
+        steps.filter { $0.value != 0 }.map { Allocation($0.key, $0.out ? -$0.value : $0.value) }
+    }
     private func leftOut(_ changes: [Allocation]) -> [LeftOut] {
         var b = model.budget
         b.add(changes, in: model.month)
         return Engine.leftOut(b, Engine.compute(b, until: Dates.add(model.month, 12)), model.month, today: model.today)
+    }
+
+    private func refreshMissedNow() {
+        missedTask?.cancel()
+        missedTask = nil
+        lastMissedPlan = plan
+        missed = !fixing && mode == .need ? leftOut(allocations(from: plan)) : []
+    }
+
+    private func scheduleMissed(force: Bool = false) {
+        if !force && plan == lastMissedPlan {
+            missedTask?.cancel()
+            missedTask = nil
+            return
+        }
+        missedTask?.cancel()
+        guard !fixing && mode == .need else {
+            missedTask = nil
+            lastMissedPlan = plan
+            missed = []
+            return
+        }
+        let currentPlan = plan
+        missedTask = Task {
+            try? await Task.sleep(for: .milliseconds(175))
+            guard !Task.isCancelled else { return }
+            missedTask = nil
+            lastMissedPlan = currentPlan
+            missed = leftOut(allocations(from: currentPlan))
+        }
     }
 
     @ViewBuilder private func steps(out: Bool, _ title: String) -> some View {
@@ -503,6 +583,7 @@ struct DistributeSheet: View {
         let l = fixing ? Engine.takeBack(model.budget, model.calc, model.month, today: model.today)
             : mode == .need ? Engine.autoAssign(model.budget, model.month, today: model.today) : Engine.assignLike(model.budget, model.calc, model.month, mode)
         plan = l.map { Step(key: $0.key, out: $0.value < 0, value: abs($0.value)) }
+        refreshMissedNow()
     }
 }
 
