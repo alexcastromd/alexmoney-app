@@ -83,9 +83,24 @@ extension Engine {
         }
         for x in bills where !pooled { if let k = key(x) { own[k] = max(0, calc.envelope(month, k).avail) } }
 
-        // O que outra pessoa adiantou só paga contas dela.
-        var held: [String: Int] = [:]
+        // O que outra pessoa adiantou só paga contas dela; o que ela deve volta para o livre quando ela manda.
+        var held: [String: Int] = [:], debt: [String: Int] = [:]
         for a in advances(b) { held[person(a.who), default: 0] += a.value }
+        for r in receivables(b) { debt[person(r.tx.who), default: 0] += r.left }
+        var heldComing: [String: Int] = [:], heldDate: [String: String] = [:], openShare: [Int: Int] = [:]
+        var comingDate: String? = nil, arrivedDate: String? = nil
+        func billShare(_ x: Bill) -> (who: String, share: Int)? {
+            guard case .scheduled(let id) = x.source, let t = b.recs[id]?.tx, t.share > 0 else { return nil }
+            let who = person(t.who)
+            guard !who.isEmpty else { return nil }
+            return (who, min(t.share, x.amount))
+        }
+        func settleOpenShare(_ idx: Int) {
+            guard let rem = openShare[idx], rem > 0, let s = billShare(bills[idx]) else { return }
+            let stillOpen = min(rem, bills[idx].missing)
+            debt[s.who, default: 0] += rem - stillOpen
+            openShare[idx] = stillOpen
+        }
 
         // Dinheiro reservado pelo plano: o que já existe sai do livre, e o resto sai do que entrar no mês dele.
         var planned = Dictionary((plan?.items ?? []).map { ($0.key, $0.value) }, uniquingKeysWith: +)
@@ -124,34 +139,106 @@ extension Engine {
         while i < bills.count || j < inflows.count {
             // No mesmo dia, o dinheiro entra antes de a conta sair.
             if j < inflows.count && (i == bills.count || inflows[j].date <= bills[i].date) {
-                let hole = min(max(0, -cash), inflows[j].value)      // o que já está no vermelho é coberto antes
-                let hold = isPlanned(inflows[j]) ? min(owed, inflows[j].value - hole) : 0
-                cash += hole; owed -= hold; arrived += hold; coming += inflows[j].value - hole - hold
-                for x in open {                             // o que ficou para trás vem primeiro
-                    follow(x)
-                    let v = min(coming, bills[x].missing)
-                    bills[x].expected += v; coming -= v
-                    release(x, v)
-                    if bills[x].missing == 0 { bills[x].completeOn = inflows[j].date }
+                let inflow = inflows[j]
+                if let t = b.recs[inflow.rec]?.tx, isTheirs(t) {
+                    let who = person(t.who)
+                    let repaid = min(debt[who] ?? 0, inflow.value)
+                    debt[who, default: 0] -= repaid
+                    let hole = min(max(0, -cash), repaid)
+                    cash += hole
+                    let addComing = repaid - hole
+                    coming += addComing
+                    if addComing > 0 { comingDate = inflow.date }
+                    let rem = inflow.value - repaid
+                    if rem > 0 {
+                        heldComing[who, default: 0] += rem
+                        heldDate[who] = inflow.date
+                    }
+                    for x in open where bills[x].missing > 0 {
+                        guard let s = billShare(bills[x]), s.who == who else { continue }
+                        let want = openShare[x] ?? 0
+                        let avail = heldComing[who] ?? 0
+                        let use = min(avail, want, bills[x].missing)
+                        if use > 0 {
+                            bills[x].expected += use
+                            heldComing[who, default: 0] -= use
+                            openShare[x] = want - use
+                            if bills[x].missing == 0 { bills[x].completeOn = inflow.date }
+                        }
+                    }
+                    if coming > 0 {
+                        for x in open where bills[x].missing > 0 {
+                            let v = min(coming, bills[x].missing)
+                            bills[x].expected += v; coming -= v
+                            release(x, v)
+                            settleOpenShare(x)
+                            if bills[x].missing == 0 { bills[x].completeOn = inflow.date }
+                        }
+                    }
+                } else {
+                    let hole = min(max(0, -cash), inflow.value)      // o que já está no vermelho é coberto antes
+                    let hold = isPlanned(inflow) ? min(owed, inflow.value - hole) : 0
+                    let addComing = inflow.value - hole - hold
+                    cash += hole; owed -= hold; arrived += hold; coming += addComing
+                    if hold > 0 { arrivedDate = inflow.date }
+                    if addComing > 0 { comingDate = inflow.date }
+                    for x in open {                             // o que ficou para trás vem primeiro
+                        follow(x)
+                        let v = min(coming, bills[x].missing)
+                        bills[x].expected += v; coming -= v
+                        release(x, v)
+                        settleOpenShare(x)
+                        if bills[x].missing == 0 { bills[x].completeOn = inflow.date }
+                    }
                 }
                 open.removeAll { bills[$0].missing == 0 }
                 j += 1
             } else {
-                if case .scheduled(let id) = bills[i].source, let t = b.recs[id]?.tx, t.share > 0, let h = held[person(t.who)] {
-                    let v = min(h, t.share)
-                    bills[i].ready = v; held[person(t.who)] = h - v
+                var expectedDate: String? = nil
+                func noteDate(_ d: String?) {
+                    guard let d else { return }
+                    if let cur = expectedDate {
+                        if d > cur { expectedDate = d }
+                    } else {
+                        expectedDate = d
+                    }
+                }
+                let shared = billShare(bills[i])
+                var remShare = 0
+                if let s = shared {
+                    let fromHeld = min(held[s.who] ?? 0, s.share)
+                    bills[i].ready += fromHeld
+                    held[s.who, default: 0] -= fromHeld
+                    remShare = s.share - fromHeld
+                    let fromComing = min(heldComing[s.who] ?? 0, remShare)
+                    if fromComing > 0 {
+                        bills[i].expected += fromComing
+                        heldComing[s.who, default: 0] -= fromComing
+                        remShare -= fromComing
+                        noteDate(heldDate[s.who])
+                    }
                 }
                 if let k = key(bills[i]) {
                     let v = min(own[k] ?? 0, bills[i].missing)
                     bills[i].ready += v; own[k, default: 0] -= v
                 }
+                let beforeFollow = bills[i].expected
                 follow(i)
+                if bills[i].expected > beforeFollow { noteDate(arrivedDate) }
                 let have = min(max(0, cash), bills[i].missing)
                 cash -= have; bills[i].ready += have
                 let v = min(coming, bills[i].missing)
-                coming -= v; bills[i].expected += v
+                if v > 0 {
+                    coming -= v; bills[i].expected += v
+                    noteDate(comingDate)
+                }
                 release(i, have + v)
-                if bills[i].missing > 0 { open.append(i) } else if bills[i].expected > 0 { bills[i].completeOn = inflows[j - 1].date }
+                if let s = shared, remShare > 0 {
+                    let stillOpen = min(remShare, bills[i].missing)
+                    debt[s.who, default: 0] += remShare - stillOpen
+                    if stillOpen > 0 { openShare[i] = stillOpen }
+                }
+                if bills[i].missing > 0 { open.append(i) } else if bills[i].expected > 0 { bills[i].completeOn = expectedDate }
                 i += 1
             }
         }
