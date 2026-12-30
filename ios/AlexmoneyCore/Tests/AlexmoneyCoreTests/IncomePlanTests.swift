@@ -51,7 +51,7 @@ func planOutlook() throws {
     #expect(o.missing == 30_000)
     #expect(o.left == 0)
     #expect(o.bills.map(\.missing).filter { $0 > 0 } == [30_000])
-    #expect(!o.bills.contains(where: \.isLate))
+    #expect(!o.bills.contains { $0.isLate })
 }
 
 @Test("plano: salário menor corta primeiro o resto da fatura, e só distribui depois de confirmar")
@@ -94,7 +94,22 @@ func planTwoIncomes() throws {
     let one = try #require(Engine.planStatus(b, calc(b), today: "2026-04-07"))
     #expect(one.ready)
     #expect(one.total == 200_000)
+    #expect(map(one.items) == ["mer": 60_000, "alu": 117_500, bill: 22_500])
+    let o20 = Engine.outlook(b, calc(b), today: "2026-04-07", days: 20, plan: one)
+    let alu20 = try #require(o20.bills.first { $0.source == .scheduled("alu") })
+    let nu20 = try #require(o20.bills.first { $0.source == .invoice(card: "nu") })
+    #expect(alu20.ready == 117_500 && alu20.expected == 2_500 && alu20.missing == 0)
+    #expect(nu20.ready == 22_500 && nu20.expected == 97_500 && nu20.missing == 30_000)
+    #expect(o20.missing == 30_000)
+    #expect(o20.left == 0)
+
     let o = Engine.outlook(b, calc(b), today: "2026-04-07", plan: one)
+    let alu31 = try #require(o.bills.first { $0.source == .scheduled("alu") })
+    let nu31 = try #require(o.bills.first { $0.source == .invoice(card: "nu") })
+    #expect(alu31.ready == 117_500 && alu31.expected == 2_500 && alu31.missing == 0)
+    #expect(nu31.ready == 22_500 && nu31.expected == 127_500 && nu31.missing == 0)
+    #expect(o.missing == 0)
+    #expect(o.left == 170_000)
     #expect(o.bills.allSatisfy { $0.missing >= 0 })
     b.applyPlan(one.items, in: one.month, today: "2026-04-07")
     #expect(b.settings.plan?.values.values.reduce(0, +) == 100_000)
@@ -103,6 +118,46 @@ func planTwoIncomes() throws {
     #expect(two.ready)
     b.applyPlan(two.items, in: two.month, today: "2026-04-15")
     #expect(b.settings.plan == nil)
+}
+
+@Test("plano: conta planejada paga com livre antes da renda libera a reserva")
+func planForecastCashPaysEarly() throws {
+    var b = mk([start(120_000)], [:], [Pot(id: "alu", name: "Aluguel", ord: 2)])
+    b.cats["mer"]?.target = Goal(t: .month, v: 60_000); b.cats["mer"]?.essential = true
+    try b.schedule(Tx(id: "sal", kind: .income, acc: "cc", v: 200_000, date: "2026-04-07", desc: "Salário"), .once, id: "sal", ask: false, today: today)
+    try b.schedule(Tx(id: "alu", kind: .expense, acc: "cc", cat: "alu", v: 120_000, date: "2026-04-05", desc: "Aluguel"), .once, id: "alu", ask: false, today: today)
+    let (a, items) = try suggest(b)
+    b.savePlan(items, for: a)
+    try b.schedule(Tx(id: "laz", kind: .expense, acc: "cc", cat: "laz", v: 100_000, date: "2026-04-12", desc: "Lazer"), .once, id: "laz", ask: false, today: today)
+    let status = try #require(Engine.planStatus(b, calc(b), today: today))
+    #expect(!status.ready)
+    let o = Engine.outlook(b, calc(b), today: today, plan: status)
+    let alu = try #require(o.bills.first { $0.source == .scheduled("alu") })
+    let laz = try #require(o.bills.first { $0.source == .scheduled("laz") })
+    #expect(alu.ready == 120_000 && alu.expected == 0 && alu.missing == 0)
+    #expect(laz.ready == 0 && laz.expected == 100_000 && laz.missing == 0)
+    #expect(o.missing == 0)
+    #expect(o.left == 40_000)
+}
+
+@Test("plano: conta planejada paga em aberto por entrada fora do plano libera a reserva")
+func planForecastComingPaysOpenBill() throws {
+    var b = mk([start(0)], [:], [Pot(id: "alu", name: "Aluguel", ord: 2)])
+    b.cats["mer"]?.target = Goal(t: .month, v: 60_000); b.cats["mer"]?.essential = true
+    try b.schedule(Tx(id: "sal", kind: .income, acc: "cc", v: 200_000, date: "2026-04-10", desc: "Salário"), .once, id: "sal", ask: false, today: today)
+    try b.schedule(Tx(id: "alu", kind: .expense, acc: "cc", cat: "alu", v: 120_000, date: "2026-03-30", desc: "Aluguel"), .once, id: "alu", ask: false, today: today)
+    let (a, items) = try suggest(b)
+    b.savePlan(items, for: a)
+    try b.schedule(Tx(id: "ext", kind: .income, acc: "cc", v: 120_000, date: "2026-03-31", desc: "Extra"), .once, id: "ext", ask: false, today: today)
+    try b.schedule(Tx(id: "laz", kind: .expense, acc: "cc", cat: "laz", v: 100_000, date: "2026-04-12", desc: "Lazer"), .once, id: "laz", ask: false, today: today)
+    let status = PlanStatus(month: "2026-04", ready: false, items: items)
+    let o = Engine.outlook(b, calc(b), today: today, plan: status)
+    let alu = try #require(o.bills.first { $0.source == .scheduled("alu") })
+    let laz = try #require(o.bills.first { $0.source == .scheduled("laz") })
+    #expect(alu.ready == 0 && alu.expected == 120_000 && alu.missing == 0)
+    #expect(laz.ready == 0 && laz.expected == 100_000 && laz.missing == 0)
+    #expect(o.missing == 0)
+    #expect(o.left == 40_000)
 }
 
 @Test("plano: salário no mesmo mês do gasto cobre o próprio pote")
