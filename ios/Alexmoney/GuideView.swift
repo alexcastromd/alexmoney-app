@@ -70,6 +70,8 @@ struct GuideView: View {
             if step == .cards, let c = guide.filledCards.first(where: { $0.close == nil || $0.due == nil || $0.close == $0.due }) { withAnimation { opened = c.id } }
             return
         }
+        // No modo Envelopes não se distribui: o guia acaba nos gastos do mês.
+        if model.envelopesMode && step == .pots { model.finishGuide(); return }
         if step != .give { model.guideNext(); return }
         if guide.give.values.contains(where: { $0 < 0 }) { error = "Há um valor negativo."; return }
         if guide.given > 0 && guide.given > (model.guidePlan?.money ?? 0) { error = "Você distribuiu mais do que tem. Diminua algum valor."; return }
@@ -80,6 +82,7 @@ struct GuideView: View {
     private var nextTitle: String {
         switch step {
         case .give: "Concluir"
+        case .pots where model.envelopesMode: "Concluir"
         case .cards where guide.filledCards.isEmpty: "Não uso cartão"
         case .income where guide.filledIncome.isEmpty: "Pular por enquanto"
         case .loans where guide.filledLoans.isEmpty: "Não tenho empréstimo"

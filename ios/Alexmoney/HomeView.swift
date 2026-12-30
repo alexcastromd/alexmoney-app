@@ -44,14 +44,51 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var content: some View {
-        band
-        turnover
-        income
-        needs
-        upcoming
-        receivables
-        kept
-        pins
+        if model.envelopesMode {
+            envelopeTop
+            needs
+            upcoming
+            receivables
+            kept
+        } else {
+            band
+            turnover
+            income
+            needs
+            upcoming
+            receivables
+            kept
+            pins
+        }
+    }
+
+    // ---------- modo Envelopes ----------
+    /// Quanto ainda dá para gastar, o dinheiro nas contas e as faturas que vêm.
+    @ViewBuilder private var envelopeTop: some View {
+        let s = model.envelopeSummary(model.now)
+        EnvelopeBand(summary: s, month: model.now)
+        if s.total == 0 {
+            Button { sheet = .planEnvelopes } label: { Text("Definir quanto quero gastar").frame(maxWidth: .infinity) }
+                .buttonStyle(.glassProminent).controlSize(.large).padding(.horizontal, side).padding(.top, 20)
+        }
+        Card {
+            Button { model.section = .accounts } label: {
+                Row(title: "Nas contas hoje", value: num(model.cashToday)) { Seal(symbol: "building.columns.fill", color: .potBlue) }.cardRow()
+            }
+            ForEach(model.activeCards.filter { $0.toPay > 0 }) { c in
+                Button { path.append(.invoice(c.id)) } label: {
+                    Row(title: "Fatura \(c.card.name)", detail: invoiceNote(c), value: num(c.toPay)) { Seal(symbol: "creditcard.fill", color: CardColor.of(c.card.name).0) }.cardRow()
+                }
+            }
+        }
+        .buttonStyle(.plain).padding(.top, 16)
+    }
+    private func invoiceNote(_ c: CardStatus) -> String {
+        if c.isOverdue { return "Venceu \(dayShort(c.displayDue))" }
+        let due = "Vence \(dayShort(c.next.due))"
+        let before = c.list.first { $0.inv == Dates.add(c.next.inv, -1) }?.total ?? 0
+        if before <= 0 || before == c.toPay { return due }
+        return "\(due) · \(num(abs(c.toPay - before))) \(c.toPay < before ? "a menos" : "a mais") que a anterior"
     }
 
     private func header(_ title: String) -> some View { GroupTitle(title: title).padding(.horizontal, side).padding(.top, 18).padding(.bottom, 10) }
@@ -129,11 +166,11 @@ struct HomeView: View {
 
     private var alerts: [Warning] {
         var out: [Warning] = []
-        let free = model.free
-        if free > 0 && model.planStatus?.ready != true {
+        let free = model.free, pots = !model.envelopesMode      // o que é de distribuir some no modo Envelopes
+        if pots && free > 0 && model.planStatus?.ready != true {
             out.append(.init(id: "livre", title: "\(reais(free)) sem pote", detail: "Dinheiro esperando destino", button: "Distribuir",
                              symbol: "drop.fill", color: .potBlue) { model.planFilter = .all; model.planEditing = true; model.section = .month })
-        } else if free < 0 && model.canFix {
+        } else if pots && free < 0 && model.canFix {
             out.append(.init(id: "a-mais", title: "Potes passam do dinheiro", detail: "\(reais(-free)) a mais", button: "Corrigir",
                              symbol: "drop.fill", color: .potOrange) { sheet = .fix })
         }
@@ -151,12 +188,12 @@ struct HomeView: View {
         }
         for c in model.activeCards where c.rolled > 0 && c.lateSince != nil {
             let tag = c.revolving > 0 && c.unpaid == 0 ? "no rotativo" : "atrasada"
-            let owe = c.missing > 0 ? "Falta separar \(num(c.missing))" : "Em aberto: \(num(c.rolled))"
+            let owe = pots && c.missing > 0 ? "Falta separar \(num(c.missing))" : "Em aberto: \(num(c.rolled))"
             out.append(.init(id: "atraso-\(c.id)", title: "Fatura \(c.card.name) \(tag)", detail: "\(owe), venceu \(dayShort(c.lateSince!))", button: "Pagar",
                              symbol: "creditcard.fill", color: CardColor.of(c.card.name).0) { sheet = .pay(c.id) })
         }
         let neg = Engine.negativePots(model.budget, model.calc, model.month)
-        if !neg.cash.isEmpty {
+        if pots && !neg.cash.isEmpty {
             let hole = Engine.shortfall(model.calc, model.month)
             out.append(.init(id: "neg-conta",
                              title: neg.cash.count == 1 ? "\(model.potName(neg.cash[0].id)) negativo" : "\(neg.cash.count) potes negativos",
@@ -167,10 +204,10 @@ struct HomeView: View {
         }
         let loose = model.budget.tx.values.filter(\.lacksPot).count
         if loose > 0 {
-            out.append(.init(id: "sem-pote", title: loose == 1 ? "1 lançamento sem pote" : "\(loose) lançamentos sem pote", detail: "Escolha de onde saiu", button: "Ver",
+            out.append(.init(id: "sem-pote", title: loose == 1 ? "1 lançamento sem \(model.potWord)" : "\(loose) lançamentos sem \(model.potWord)", detail: "Escolha de onde saiu", button: "Ver",
                              symbol: "questionmark", color: .potOrange) { model.logFilter = .noPot; model.section = .log })
         }
-        if !model.pots.isEmpty && model.pots.allSatisfy({ $0.target == nil }) {
+        if pots && !model.pots.isEmpty && model.pots.allSatisfy({ $0.target == nil }) {
             out.append(.init(id: "metas", title: "Diga quanto gasta por mês", detail: "Sem isso nada é sugerido", button: "Definir",
                              symbol: "target", color: .potBlue) { model.planFilter = .all; model.section = .month })
         }
@@ -281,6 +318,7 @@ struct HomeView: View {
     /// Uma frase com o resultado do período. Com as dívidas ocultas, não mostra o valor.
     private var forecast: String {
         let o = model.outlook, day = dayShort(o.until), planned = model.planStatus != nil
+        if model.envelopesMode && o.missing == 0 { return "O dinheiro das contas cobre o que vence até \(day)." }
         if o.missing == 0 {
             let text = (planned ? "Com o seu plano, as contas cabem até \(day)" : "As contas cabem até \(day)") + (o.bills.contains(where: \.isLate) ? ", mas não todas no dia do vencimento." : ".")
             if planned { return text }
@@ -323,7 +361,7 @@ struct HomeView: View {
                         .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Color.brand).cardRow()
                 }
             }
-            Text(model.planStatus == nil ? "Conta o dinheiro separado para cada uma, o que está livre e o que está agendado para entrar." : "Segue o seu plano: o que você destinou aos potes não paga contas.")
+            Text(model.envelopesMode ? "Conta o dinheiro que está nas contas e o que está agendado para entrar." : model.planStatus == nil ? "Conta o dinheiro separado para cada uma, o que está livre e o que está agendado para entrar." : "Segue o seu plano: o que você destinou aos potes não paga contas.")
                 .font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
         }
     }

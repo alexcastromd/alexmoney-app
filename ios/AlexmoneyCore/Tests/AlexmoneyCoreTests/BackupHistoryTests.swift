@@ -161,7 +161,7 @@ func backupTamperDetection() throws {
     #expect(gotCorrupted)
 
     // Versão mais nova.
-    let newer = #"{"app":"alexmoney","meta":{"version":3},"docs":{"base":{"v":3,"cats":{}}}}"#
+    let newer = #"{"app":"alexmoney","meta":{"version":4},"docs":{"base":{"v":4,"cats":{}}}}"#
     #expect(throws: BackupError.newer) { try Backup(Data(newer.utf8)) }
 
     // Arquivo maior que o limite.

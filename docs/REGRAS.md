@@ -160,3 +160,16 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 - **Faturas parceladas:** seção informativa abaixo de Empréstimos em Contas, com uma linha por parcelamento de fatura (criado pelo app ou importado), mostrando quantas parcelas faltam depois da fatura atual, quando começou (**"Desde MM/AAAA"**), o mês final, o saldo restante e a barra de progresso; no título, o peso mensal (`R$ X por mês`). Compras parceladas comuns não entram, e a linha some quando acaba. Não soma no saldo depois das faturas.
 - **Ocultar dívidas (botão de olho no topo de Contas):** esconde na tela, com `••••` (e `valor oculto` no VoiceOver), Empréstimos, Faturas parceladas (incluindo o peso mensal) e Parcelas futuras dos cartões, removendo as barras de progresso. **Saldo depois das faturas**, contas e faturas atuais continuam visíveis. Vale em todas as telas (inclusive Início e Análise), fica salvo no aparelho e não muda cálculos, avisos, exportação nem distribuição.
 
+
+## Modo Envelopes (só no iPhone)
+
+Escolhido em Configurações; é uma preferência do aparelho. Os lançamentos são os mesmos do modo Potes, e o envelope é o mesmo pote.
+
+- A pessoa diz quanto quer gastar no mês e divide em envelopes. É um plano: não distribui, não separa dinheiro e não precisa do dinheiro na conta. Dividir é opcional.
+- **Gasto do mês:** todo gasto, na conta ou no cartão (a parcela, no mês dela), menos estornos e a parte de outra pessoa. Pagar a fatura, transferir, renda, saldo inicial e ajuste não contam.
+- Ficam de fora o imposto da PJ e as parcelas de fatura parcelada, que já contaram quando a compra foi feita.
+- **Ainda posso gastar** = valor do mês − gasto. O que está agendado e as parcelas de empréstimo ainda não pagas aparecem como "ainda vão cair".
+- **Cada mês começa de novo:** um mês sem valores próprios repete os do último mês que tem. Sobra e estouro não passam adiante. Mês passado não se edita.
+- **A seguir:** usa todo o dinheiro das contas (menos o adiantado por outras pessoas), sem reservas por pote nem plano de renda.
+- A cópia com envelopes usa a versão 3 do arquivo, que um app antigo (e o do Mac, por enquanto) recusa. Sem envelopes, continua na versão 2.
+- Voltar para Potes não apaga nada: o que foi gasto sem distribuir aparece como pote no negativo ou fatura sem dinheiro separado.

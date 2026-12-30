@@ -21,11 +21,14 @@ struct RootView: View {
             else {
                 TabView(selection: $tab) {
                     Tab("Início", systemImage: "house.fill", value: AppModel.Section.home) { HomeView() }
-                    Tab("Plano", systemImage: "drop.fill", value: AppModel.Section.month) { MonthView() }
+                    Tab(model.envelopesMode ? "Envelopes" : "Plano", systemImage: model.envelopesMode ? "envelope.fill" : "drop.fill", value: AppModel.Section.month) {
+                        if model.envelopesMode { EnvelopesView() } else { MonthView() }
+                    }
                     Tab("Movimentos", systemImage: "list.bullet", value: AppModel.Section.log) { LogView() }
                     Tab("Contas", systemImage: "creditcard.fill", value: AppModel.Section.accounts) { AccountsView() }
                     if !model.activeAccounts.isEmpty { Tab("Registrar", systemImage: "plus", value: AppModel.Section.add, role: .apart) {} }
                 }
+                .id(model.envelopesMode)                 // as cores mudam com o modo
                 .tabBarMinimizeBehavior(.onScrollDown)
                 .onChange(of: tab) { old, new in
                     if new == .add {
@@ -46,6 +49,7 @@ struct RootView: View {
         }
         .overlay(alignment: .bottom) { ToastView(inset: 72) }   // embaixo, acima das abas: no alto era tocado sem querer
         .sheets($sheet)
+        .tint(Color.brand)
         .sheet(isPresented: $model.showingSettings) { SettingsView(behind: scheme) }
         .sheet(isPresented: $model.planEditing) { AssignSheet() }
         .preferredColorScheme(theme.scheme)
@@ -341,7 +345,8 @@ extension TabRole {
 
 // ---------- janelas do app ----------
 enum Sheet: Identifiable, Hashable {
-    case say, distribute, fix, planIncome, importFile, taxes, organizePots
+    case say, distribute, fix, planIncome, importFile, taxes, organizePots, planEnvelopes
+    case envelope(String)
     case importInto(String), transfer(String), topUp(String)
     case cover(String)
     case tx(String), recurring(String), reschedule(String), refund(String)
@@ -362,6 +367,8 @@ struct SheetContent: View {
         case .distribute: DistributeSheet()
         case .fix: DistributeSheet(fixing: true)
         case .planIncome: IncomePlanSheet()
+        case .planEnvelopes: EnvelopePlanSheet()
+        case .envelope(let k): EnvelopeSheet(key: k)
         case .cover(let k): CoverSheet(key: k)
         case .importFile: ImportSheet()
         case .importInto(let id): ImportSheet(account: id)

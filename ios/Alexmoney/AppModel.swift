@@ -44,6 +44,19 @@ final class AppModel: SyncHost {
     struct Arrival: Identifiable { let id = UUID(); var text: String; var copy: Backup? }
     var arrival: Arrival?
     var section = Section.home
+    /// Modo Envelopes no lugar dos potes. Os lançamentos são os mesmos nos dois.
+    var envelopesMode: Bool {
+        didSet {
+            UserDefaults.standard.set(envelopesMode, forKey: AppMode.key)
+            if envelopesMode != oldValue { planEditing = false; planFilter = .all; recalc() }
+        }
+    }
+    /// "pote" ou "envelope", conforme o modo.
+    var potWord: String { envelopesMode ? "envelope" : "pote" }
+    var noPotName: String { "Sem \(potWord)" }
+    func envelopeSummary(_ m: String) -> EnvelopeSummary { Engine.envelopes(budget, m, today: today) }
+    /// Quanto resta no pote (ou no envelope) para escolher ao registrar.
+    func available(_ m: String, _ id: String) -> Int { envelopesMode ? envelopeSummary(m).remaining(id) : calc.envelope(m, id).avail }
     var planFilter = MonthView.Filter.all
     /// A folha de distribuir está aberta.
     var planEditing = false
@@ -76,6 +89,7 @@ final class AppModel: SyncHost {
     init() {
         // Lê antes da primeira renderização para não mostrar valores por um instante ao abrir o app.
         hideDebts = UserDefaults.standard.bool(forKey: Self.hideDebtsKey)
+        envelopesMode = AppMode.envelopes
         month = Dates.month(Dates.from(.now))
         load()
     }
@@ -107,7 +121,7 @@ final class AppModel: SyncHost {
         return budget.isCard(id) && budget.accountList.contains { !$0.isCard && BankPicker.same($0.label, name) } ? "Cartão \(name)" : name
     }
     func potName(_ id: String?) -> String {
-        guard let id, id != noCategory else { return "Sem pote" }
+        guard let id, id != noCategory else { return noPotName }
         if let c = cardId(id) { return "Fatura \(accountName(c))" }
         return budget.cats[id]?.name ?? "Pote removido"
     }
@@ -204,7 +218,7 @@ final class AppModel: SyncHost {
             planStatus = Engine.planStatus(budget, calc, today: today)
             planned = (budget, today)
         }
-        outlook = Engine.outlook(budget, calc, today: today, plan: planStatus)
+        outlook = Engine.outlook(budget, calc, today: today, plan: envelopesMode ? nil : planStatus, pooled: envelopesMode)
         if reschedule { rescheduleNotices() }
     }
 
@@ -333,6 +347,11 @@ final class AppModel: SyncHost {
         refreshDay()
         if unreadable { load() }
         if unreadable || budget.isEmpty { return "Abra o Alexmoney primeiro." }
+        if envelopesMode {
+            let s = envelopeSummary(now)
+            if s.total == 0 { return "Você gastou \(reais(s.spentTotal)) neste mês." }
+            return s.left < 0 ? "Passou \(reais(-s.left)) do valor do mês." : "Ainda pode gastar \(reais(s.left))."
+        }
         let v = Engine.free(calc, now)
         return v < 0 ? "Faltam \(reais(-v))." : "Para distribuir: \(reais(v))."
     }
@@ -340,7 +359,8 @@ final class AppModel: SyncHost {
         refreshDay()
         if unreadable { load() }
         guard let p = budget.cats[id] else { return "Não achei esse pote." }
-        return "\(p.name): \(reais(calc.envelope(now, id).avail))."
+        if envelopesMode && envelopeSummary(now).values[id] == nil { return "\(p.name) não tem envelope neste mês." }
+        return "\(p.name): \(reais(available(now, id)))."
     }
 
     // ---------- sincronização ----------

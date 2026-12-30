@@ -188,6 +188,7 @@ extension Budget {
         let used = recs.values.contains { $0.tx.cat == id || $0.tx.taxCat == id }
             || tx.values.contains { t in t.cat == id || t.taxCat == id || (t.split ?? []).contains { $0.cat == id } }
             || assigned.values.contains { ($0[id] ?? 0) != 0 }
+        for m in Array(envelopes.keys) { setEnvelope(m, id, 0) }
         if used { cats[id]?.hidden = true; cats[id]?.target = nil } else { cats[id] = nil }
         return used
     }
