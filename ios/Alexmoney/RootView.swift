@@ -107,13 +107,25 @@ struct RootView: View {
         }
     }
     private func show(_ name: String) {
-        if name == "inicio" { model.leaveDemo(); return }
+        if name == "inicio" { model.envelopesMode = false; model.leaveDemo(); return }
         model.startDemo()
+        let isEnv = name == "envelopes" || name == "envelope" || name.hasPrefix("envelopes-")
+        model.envelopesMode = isEnv
+        if isEnv {
+            model.change { b in
+                let vals = Engine.envelopeSuggestion(b, model.now)
+                let total = max(500_000, vals.values.reduce(0, +) + 50_000)
+                b.setEnvelopes(model.now, total: total, values: vals)
+            }
+        }
         PhotoTour.shared.screen = name
         switch name {
         case "movimentos": model.section = .log
         case "contas": model.section = .accounts
-        case "mes", "fatura": model.section = .month
+        case "mes", "fatura", "envelopes": model.section = .month
+        case "envelopes-inicio": model.section = .home
+        case "envelope": model.section = .month; sheet = .envelope("mer")
+        case "envelopes-definir": model.section = .month; sheet = .planEnvelopes
         case "analise": model.section = .log
         case "pote": sheet = .pot("mer")
         case "distribuir": model.section = .month; model.planEditing = true
