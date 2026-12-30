@@ -657,15 +657,18 @@ public enum Engine {
     }
 
     /// Quanto os pagamentos precisam somar, desde o começo, para cobrir o mínimo da fatura `inv`:
-    /// tudo o que veio antes mais o mínimo dela, menos os créditos (estornos e parcelamento) já dados.
+    /// os créditos (faturas negativas) abatem primeiro o saldo anterior e depois a fatura atual, antes de aplicar o mínimo.
     private static func minimumNeeded(_ list: [Invoice], upTo inv: String, pct: Double) -> Int {
         var before = 0, credit = 0, current = Invoice(inv: inv, close: "", due: "")
         for i in list where i.inv <= inv {
             if i.total < 0 { credit -= i.total }
             if i.inv < inv { before += max(0, i.total) } else { current = i }
         }
-        current.open = max(0, current.total)
-        return max(0, minimumPayment(rolled: before, next: current, pct: pct) - credit)
+        let usedOnBefore = min(credit, before)
+        let rolledAfterCredit = before - usedOnBefore
+        let remainingCredit = credit - usedOnBefore
+        current.open = max(0, max(0, current.total) - remainingCredit)
+        return minimumPayment(rolled: rolledAfterCredit, next: current, pct: pct)
     }
 
     /// Situação de um cartão hoje: próxima fatura a pagar, quanto já está separado e quanto falta.
