@@ -103,6 +103,7 @@ struct InvoiceView: View {
             }
             .padding(.top, 20)
         }
+        if isNext { makeup(c) }
         GroupTitle(title: "Compras", total: reais(i.total)).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
         Card {
             ForEach(i.items.reversed()) { l in
@@ -127,6 +128,32 @@ struct InvoiceView: View {
             if c.spare > 0 { LabeledContent("Separado a mais", value: reais(c.spare)).cardRow() }
         }
         .padding(.top, 20)
+    }
+
+    /// Com qual dinheiro a fatura é paga e quanto dela é dívida de antes.
+    @ViewBuilder private func makeup(_ c: CardStatus) -> some View {
+        let bills = model.outlook.bills.filter { $0.source == .invoice(card: id) }
+        let ready = bills.reduce(0) { $0 + $1.ready }, expected = bills.reduce(0) { $0 + $1.expected }, missing = bills.reduce(0) { $0 + $1.missing }
+        if ready + expected + missing == c.toPay && c.toPay > 0 {
+            GroupTitle(title: "Com qual dinheiro").padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
+            Card {
+                if ready > 0 { LabeledContent("Já tem", value: reais(ready)).cardRow() }
+                if expected > 0 { LabeledContent("Com o que vai entrar", value: reais(expected)).cardRow() }
+                if missing > 0 { LabeledContent("Falta") { Text(reais(missing)).foregroundStyle(Color.miss) }.cardRow() }
+            }
+            Text("Separar não tira dinheiro da conta. Pagar tira.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8)
+        }
+        let m = Engine.makeup(c)
+        if m.overdue > 0 || m.installments > 0 {
+            GroupTitle(title: "De onde vem").padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
+            Card {
+                if m.overdue > 0 { LabeledContent("Fatura anterior em aberto", value: reais(m.overdue)).cardRow() }
+                if m.installments > 0 { LabeledContent("Parcelas de antes", value: reais(m.installments)).cardRow() }
+                if m.new > 0 { LabeledContent("Compras e encargos novos", value: reais(m.new)).cardRow() }
+                if m.credits < 0 { LabeledContent("Estornos e créditos", value: reais(m.credits)).cardRow() }
+                if m.paid < 0 { LabeledContent("Já pago", value: reais(m.paid)).cardRow() }
+            }
+        }
     }
 
     private func status(_ c: CardStatus, _ i: Invoice, isNext: Bool) -> String {
