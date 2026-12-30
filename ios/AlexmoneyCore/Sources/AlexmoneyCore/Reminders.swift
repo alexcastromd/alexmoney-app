@@ -60,9 +60,9 @@ extension Engine {
             }
         }
         for l in b.loanList where !scheduled.contains(l.cat) && loanStatus(b, l).left > 0 {
-            for n in 0...(days / 28 + 1) {
-                let m = Dates.add(Dates.month(today), n), due = Dates.businessDay(Dates.dayIn(m, max(1, l.day)))
-                if due >= today && due <= last && !loanPaidThisMonth(b, l, month: m) {
+            for n in -1...(days / 28 + 1) {
+                let m = Dates.add(Dates.month(today), n), raw = Dates.dayIn(m, max(1, l.day)), due = Dates.businessDay(raw)
+                if (l.since.isEmpty || raw >= l.since) && due >= today && due <= last && !loanPaidThisMonth(b, l, month: m) {
                     out.append(Reminder(id: "emprestimo-\(l.id)-\(m)", due: due, name: l.name, amount: l.parcel, source: .loan(l.id)))
                 }
             }
