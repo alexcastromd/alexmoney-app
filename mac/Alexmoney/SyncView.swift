@@ -16,6 +16,7 @@ struct SyncView: View {
             }
             .frame(maxWidth: 440, alignment: .leading).padding(30).frame(maxWidth: .infinity)
         }
+        .task { await sync.loadConfigIfNeeded() }
     }
 
     private func connected(_ c: SyncConfig) -> some View {

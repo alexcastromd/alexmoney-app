@@ -267,7 +267,7 @@ private struct DataPage: View {
         Section {
             Button("Recuperar o orçamento anterior", systemImage: "arrow.uturn.backward") { recovering = true }
                 .confirmationDialog("Voltar ao orçamento anterior?", isPresented: $recovering, titleVisibility: .visible) {
-                    Button("Recuperar") { model.recover() }
+                    Button("Recuperar") { Task { await model.recover() } }
                 } message: { Text("O orçamento de agora fica guardado no lugar dele.") }
             Button("Apagar o orçamento anterior", systemImage: "trash", role: .destructive) { discarding = true }
                 .foregroundStyle(Color.miss)
@@ -286,7 +286,7 @@ private struct DataPage: View {
                 Button("Apagar tudo e refazer o guia", systemImage: "trash", role: .destructive) { erasing = true }
                     .foregroundStyle(Color.miss)
                     .confirmationDialog("Apagar tudo deste iPhone?", isPresented: $erasing, titleVisibility: .visible) {
-                        Button("Apagar tudo", role: .destructive) { model.reset() }
+                        Button("Apagar tudo", role: .destructive) { Task { await model.reset() } }
                         Button("Salvar uma cópia antes", action: save)
                     } message: { Text("Contas, cartões, potes e lançamentos saem do app, e o guia do começo abre de novo. O orçamento atual fica guardado, e dá para recuperar aqui em Configurações.") }
             }
@@ -296,8 +296,10 @@ private struct DataPage: View {
     }
 
     private func save() {
-        copy = (try? model.exportCopy()).map { BackupDocument(data: $0) }
-        if copy == nil { model.toast = .init(text: "Não consegui montar a cópia", failed: true) }
-        exporting = copy != nil
+        Task {
+            copy = (try? await model.exportCopy()).map { BackupDocument(data: $0) }
+            if copy == nil { model.toast = .init(text: "Não consegui montar a cópia", failed: true) }
+            exporting = copy != nil
+        }
     }
 }

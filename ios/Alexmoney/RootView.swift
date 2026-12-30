@@ -213,7 +213,7 @@ private struct WelcomeView: View {
                 Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar de onde parei" : "Montar meu orçamento").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
                 Button { importing = true } label: { Text("Importar arquivos").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
                 Button { picking = true } label: { Text("Importar uma cópia").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
-                if model.hasPrevious { Button("Recuperar o orçamento anterior") { model.recover() }.frame(minHeight: 44) }
+                if model.hasPrevious { Button("Recuperar o orçamento anterior") { Task { await model.recover() } }.frame(minHeight: 44) }
                 Button("Ver com dados fictícios") { model.startDemo() }.frame(minHeight: 44)
                 Button("Começar sem o guia") { model.begin() }.frame(minHeight: 44)
                 Text("Seus dados ficam só neste iPhone. Não guarde senhas nem números de cartão aqui.").font(.footnote).foregroundStyle(.secondary)
@@ -298,7 +298,9 @@ private struct ConfirmRestore: ViewModifier {
     func body(content: Content) -> some View {
         content.alert("Substituir tudo pela cópia?", isPresented: Binding { copy != nil } set: { if !$0 { copy = nil } }, presenting: copy) { copy in
             Button("Substituir tudo", role: .destructive) {
-                do { try model.restore(copy) } catch { model.toast = .init(text: "Não consegui restaurar. Tente de novo.", failed: true) }
+                Task {
+                    do { try await model.restore(copy) } catch { model.toast = .init(text: "Não consegui restaurar. Tente de novo.", failed: true) }
+                }
             }
             Button("Cancelar", role: .cancel) {}
         } message: { copy in Text(summary(copy)) }

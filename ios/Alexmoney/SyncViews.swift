@@ -28,6 +28,7 @@ struct SyncSection: View {
             Text(sync.message.isEmpty ? "Seus dados vão para um repositório privado seu no GitHub, embaralhados com a senha." : sync.message)
                 .foregroundStyle(sync.failed ? Color.red : Color.secondary)
         }
+        .task { await sync.loadConfigIfNeeded() }
     }
 }
 

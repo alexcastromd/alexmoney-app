@@ -5,11 +5,17 @@ import Foundation
 
 /// O que o app precisa oferecer para sincronizar.
 @MainActor public protocol SyncHost: AnyObject {
+    /// Aguarda o histórico local ficar pronto antes de montar o snapshot.
+    func waitForSyncReady() async
     /// O orçamento e o histórico de agora; nada quando não dá para sincronizar.
     func syncSnapshot() -> (budget: Budget, history: [HistoryEvent])?
     /// Grava aqui o que veio da nuvem. Devolve falso se não conseguiu.
     func syncApply(_ plan: SyncPlan) -> Bool
     var syncFolder: URL { get }
+}
+
+public extension SyncHost {
+    func waitForSyncReady() async {}
 }
 
 @MainActor public final class SyncController: ObservableObject {
@@ -23,14 +29,47 @@ import Foundation
     public weak var host: SyncHost?
     private let api: URL
     private let store: Bool
+    private let configLoader: @Sendable () -> SyncConfig?
+    private var configLoaded: Bool
+    private var configGeneration: UInt64 = 0
+    private var configLoadTask: Task<Void, Never>?
     private var checked = Date.distantPast
     private var dismissed: [SyncItem]?
 
-    /// `config` e `api` só mudam nos testes, para não mexer no Chaveiro nem no GitHub de verdade.
-    public init(config: SyncConfig? = nil, api: URL = URL(string: "https://api.github.com")!) {
+    /// `config`, `api` e `configLoader` só mudam nos testes, para não mexer no Chaveiro nem no GitHub de verdade.
+    public init(
+        config: SyncConfig? = nil,
+        api: URL = URL(string: "https://api.github.com")!,
+        configLoader: (@Sendable () -> SyncConfig?)? = nil
+    ) {
         self.api = api
         store = config == nil
-        self.config = config ?? SyncKeychain.load()
+        self.configLoader = configLoader ?? { SyncKeychain.load() }
+        self.config = config
+        self.configLoaded = config != nil
+    }
+
+    /// Carrega a configuração do Chaveiro fora do `@MainActor` sob demanda.
+    public func loadConfigIfNeeded() async {
+        if configLoaded { return }
+        if let task = configLoadTask {
+            await task.value
+            return
+        }
+        let gen = configGeneration
+        let loader = configLoader
+        let background = Task.detached(priority: .utility) {
+            loader()
+        }
+        let task = Task { @MainActor [weak self] in
+            let loaded = await background.value
+            guard let self, self.configGeneration == gen else { return }
+            self.config = loaded
+            self.configLoaded = true
+            self.configLoadTask = nil
+        }
+        configLoadTask = task
+        await task.value
     }
 
     private var baseFile: URL? { host?.syncFolder.appendingPathComponent("sync-base.json") }
@@ -47,6 +86,10 @@ import Foundation
             if let found = try await s.remote.fetch() { _ = try SyncFile.open(found.data, password: c.password) }
             if store { try SyncKeychain.save(c) }
             forget()
+            configLoadTask?.cancel()
+            configLoadTask = nil
+            configGeneration &+= 1
+            configLoaded = true
             config = c
             say("Conectado.")
         } catch { say(error.localizedDescription, failed: true) }
@@ -56,6 +99,10 @@ import Foundation
     public func disconnect() {
         if store { SyncKeychain.delete() }
         forget()
+        configLoadTask?.cancel()
+        configLoadTask = nil
+        configGeneration &+= 1
+        configLoaded = true
         config = nil; review = nil
         say("Sincronização desligada neste aparelho. O que está na nuvem continua lá.")
     }
@@ -73,7 +120,10 @@ import Foundation
     }
 
     public func check(quiet: Bool) async {
-        guard let config, !working, review == nil, let host, let now = host.syncSnapshot() else { return }
+        await loadConfigIfNeeded()
+        guard config != nil, !working, review == nil, let host else { return }
+        await host.waitForSyncReady()
+        guard let config, !working, review == nil, let now = host.syncSnapshot() else { return }
         working = true
         defer { working = false }
         checked = Date()
