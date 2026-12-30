@@ -597,17 +597,7 @@ public struct Backup {
         }
 
         // 4. Valida campos básicos em cada mês.
-        for d in f.docs.months.values {
-            for case let t? in (d.tx ?? [:]).values {
-                try check(Dates.isReasonableDate(t.date), "Data inválida em um lançamento.")
-            }
-            for case let v? in (d.assigned ?? [:]).values {
-                _ = try amount(v)
-            }
-            for case let v? in (d.envelopes ?? [:]).values {
-                try check(try amount(v) >= 0, "Um envelope está negativo.")
-            }
-        }
+        try Self.validateMonths(f.docs.months)
 
         date = f.date ?? ""
         meta = f.meta
@@ -618,6 +608,30 @@ public struct Backup {
 
         // 5. Valida regras de consistência, referências órfãs e fechamento contábil.
         let built = budget()
+        let (foundWarnings, hasOrphanAccount) = try Self.validateDomain(built)
+        if let (_, lastMonth) = try Self.accountingSpan(built) {
+            let calc = Engine.compute(built, until: lastMonth)
+            try Self.verifyAccounting(built, calc: calc, hasOrphanAccount: hasOrphanAccount)
+        }
+
+        warnings = foundWarnings
+    }
+
+    private static func validateMonths(_ months: [String: MonthDoc]) throws {
+        for d in months.values {
+            for case let t? in (d.tx ?? [:]).values {
+                try check(Dates.isReasonableDate(t.date), "Data inválida em um lançamento.")
+            }
+            for case let v? in (d.assigned ?? [:]).values {
+                _ = try amount(v)
+            }
+            for case let v? in (d.envelopes ?? [:]).values {
+                try check(try amount(v) >= 0, "Um envelope está negativo.")
+            }
+        }
+    }
+
+    private static func validateDomain(_ built: Budget) throws -> (warnings: [String], hasOrphanAccount: Bool) {
         var foundWarnings: Set<String> = []
         var hasOrphanAccount = false
 
@@ -683,31 +697,99 @@ public struct Backup {
             }
         }
 
-        if !built.tx.isEmpty || !built.assigned.isEmpty {
-            var allMonths: [String] = []
-            for m in built.assigned.keys { allMonths.append(m) }
-            for t in built.tx.values {
-                allMonths.append(Dates.month(t.date))
-                if t.isPurchase {
-                    for l in Engine.expand(t, built.accounts) { allMonths.append(l.month) }
-                }
+        return (foundWarnings.sorted(), hasOrphanAccount)
+    }
+
+    private static func accountingSpan(_ built: Budget) throws -> (first: String, last: String)? {
+        guard !built.tx.isEmpty || !built.assigned.isEmpty else { return nil }
+        var firstMonth: String?
+        var lastMonth: String?
+        func record(_ m: String) {
+            if let f = firstMonth { if m < f { firstMonth = m } } else { firstMonth = m }
+            if let l = lastMonth { if m > l { lastMonth = m } } else { lastMonth = m }
+        }
+        for m in built.assigned.keys { record(m) }
+        for t in built.tx.values {
+            record(Dates.month(t.date))
+            if t.isPurchase {
+                for l in Engine.expand(t, built.accounts) { record(l.month) }
             }
-            if let firstMonth = allMonths.min(), let lastMonth = allMonths.max() {
-                try check(Dates.diff(firstMonth, lastMonth) <= 2400, "O período da cópia é grande demais para validar.")
-                let calc = Engine.compute(built, until: lastMonth)
-                for m in calc.months.values {
-                    let pots = m.cats.values.reduce(0) { $0 + $1.avail }
-                    let total = m.rta + pots + m.overCard
-                    try check(total == m.cash, "Os números do orçamento não fecham.")
+        }
+        guard let first = firstMonth, let last = lastMonth else { return nil }
+        try check(Dates.diff(first, last) <= 2400, "O período da cópia é grande demais para validar.")
+        return (first, last)
+    }
+
+    /// Verifica o fechamento contábil sobre um `Calc` já calculado, sem executar `Engine.compute` de novo.
+    public static func verifyAccounting(_ built: Budget, calc: Calc, hasOrphanAccount: Bool? = nil) throws {
+        guard let (_, lastMonth) = try accountingSpan(built) else { return }
+        for m in calc.months.values {
+            let pots = m.cats.values.reduce(0) { $0 + $1.avail }
+            let total = m.rta + pots + m.overCard
+            try check(total == m.cash, "Os números do orçamento não fecham.")
+        }
+        let orphan = hasOrphanAccount ?? built.tx.values.contains { t in
+            built.accounts[t.acc] == nil || (t.kind == .transfer && t.to != nil && built.accounts[t.to!] == nil)
+        }
+        if !orphan {
+            let cashAccountsTotal = built.accounts.values.filter { !$0.isCard }.reduce(0) { $0 + Engine.accountBalance(built, $1.id) }
+            if lastMonth <= calc.until {
+                try check((calc.months[lastMonth]?.cash ?? 0) == cashAccountsTotal, "Os números do orçamento não fecham.")
+            } else {
+                let hasCashTxAfterUntil = built.tx.values.contains { t in
+                    !(built.accounts[t.acc]?.isCard ?? false) && Dates.month(t.date) > calc.until
                 }
-                if !hasOrphanAccount {
-                    let cashAccountsTotal = built.accounts.values.filter { !$0.isCard }.reduce(0) { $0 + Engine.accountBalance(built, $1.id) }
-                    try check((calc.months[lastMonth]?.cash ?? 0) == cashAccountsTotal, "Os números do orçamento não fecham.")
+                if !hasCashTxAfterUntil, let untilMonth = calc.months[calc.until] {
+                    try check(untilMonth.cash == cashAccountsTotal, "Os números do orçamento não fecham.")
                 }
             }
         }
+    }
 
-        warnings = foundWarnings.sorted()
+    private static func buildBudget(base: BaseDoc, months: [String: MonthDoc]) -> Budget {
+        var b = Budget()
+        if let s = base.settings { b.settings = s }
+        if let g = base.groups { b.groups = g + b.groups.filter { !g.contains($0) } }
+        for (k, v) in base.accounts ?? [:] { b.accounts[k] = v.map { var x = $0; x.id = k; return x } }
+        for (k, v) in base.cats ?? [:] { b.cats[k] = v.map { var x = $0; x.id = k; return x } }
+        for (k, v) in base.loans ?? [:] { b.loans[k] = v.map { var x = $0; x.id = k; return x } }
+        for (k, v) in base.recs ?? [:] { b.recs[k] = v.map { var x = $0; x.id = k; return x } }
+        for d in months.values { for (k, t) in d.tx ?? [:] where t == nil { b.tx[k] = nil } }
+        for (m, d) in months {
+            for case let (k, t?) in d.tx ?? [:] { var x = t; x.id = k; b.tx[k] = x }
+            for (k, v) in d.assigned ?? [:] { b.assign(m, k, v ?? 0) }
+            for (k, v) in d.envelopes ?? [:] { b.setEnvelope(m, k, v ?? 0) }
+        }
+        return b
+    }
+
+    /// Leitura em passada única do arquivo local do próprio app (`alexmoney.json`), sem redecodificar `JSONValue`,
+    /// sem calcular SHA-256 canônico e sem rodar `Engine.compute` em duplicidade.
+    /// Chame `verifyAccounting(_:calc:)` sobre o `Calc` produzido pelo `recalc()` para fechar a validação contábil.
+    public static func loadLocal(_ data: Data) throws -> Budget {
+        if data.count > Self.maxBytes { throw BackupError.tooLarge }
+        let f: File
+        do {
+            f = try JSONDecoder().decode(File.self, from: data)
+        } catch let e as BackupError {
+            throw e
+        } catch {
+            throw BackupError.corrupted("A estrutura da cópia está danificada.")
+        }
+        guard f.app == "alexmoney" else { throw BackupError.notABackup }
+        if (f.meta?.version ?? 1) > Self.currentVersion || (f.docs.base.v ?? 1) > Self.currentVersion {
+            throw BackupError.newer
+        }
+        guard f.docs.base.cats != nil else {
+            throw BackupError.corrupted("A lista de potes não foi encontrada.")
+        }
+        if let d = f.date, !d.isEmpty {
+            try check(Dates.isReasonableDate(d), "Data da cópia inválida.")
+        }
+        try validateMonths(f.docs.months)
+        let built = buildBudget(base: f.docs.base, months: f.docs.months)
+        _ = try validateDomain(built)
+        return built
     }
 
     /// Os itens da cópia substituem os atuais; o que não está nela continua.

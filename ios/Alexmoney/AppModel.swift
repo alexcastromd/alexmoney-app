@@ -98,6 +98,14 @@ final class AppModel: SyncHost {
     private var previous: Budget?
     private var previousMode: AppMode?
     @ObservationIgnored lazy var sync: SyncController = { let s = SyncController(); s.host = self; return s }()
+    @ObservationIgnored private lazy var historyStore: HistoryStore = HistoryStore(
+        writeOptions: [.atomic, .completeFileProtectionUnlessOpen],
+        onUpdate: { [weak self] events, state in
+            guard let self else { return }
+            self.history = events
+            self.historyUnreadable = (state == .unreadable)
+        }
+    )
     private var previousHistory: [HistoryEvent]?
     /// Respostas do guia do começo, enquanto ele está aberto.
     var guide: Guide?
@@ -191,14 +199,12 @@ final class AppModel: SyncHost {
             guide = nil; guidePlan = nil; hasDraft = false
             try? FileManager.default.removeItem(at: Self.draft)
             if let restoredHistory {
-                history = restoredHistory
-                historyUnreadable = false
+                historyStore.replace(with: restoredHistory)
                 try? saveHistory()
             }
             discardPrevious()   // desfez o "Apagar tudo"
         } else if let restoredHistory {
-            history = restoredHistory
-            historyUnreadable = false
+            historyStore.replace(with: restoredHistory)
             try? saveHistory()
         } else if saveError == nil {
             appendHistory(action: "undo", source: .system, label: "Ação desfeita", before: before, after: p)
@@ -216,7 +222,7 @@ final class AppModel: SyncHost {
         postDueIfNeeded()
     }
 
-    private func postDueIfNeeded() {
+    private func postDueIfNeeded(verifyAccounting: Bool = false) {
         guard !unreadable && !budget.isEmpty else {
             recalc()
             return
@@ -224,13 +230,21 @@ final class AppModel: SyncHost {
         let before = budget
         var b = budget
         let posted = Engine.postDue(&b, today: today)
-        guard posted > 0 else {
-            recalc()
-            return
-        }
-        previous = before; previousHistory = nil; finished = nil
         budget = b
-        recalc(); save()
+        recalc()
+        if verifyAccounting {
+            do {
+                try Backup.verifyAccounting(budget, calc: calc)
+            } catch {
+                unreadable = true
+                budget = Budget()
+                recalc()
+                return
+            }
+        }
+        guard posted > 0 else { return }
+        previous = before; previousHistory = nil; finished = nil
+        save()
         if saveError == nil {
             appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: before, after: b)
         }
@@ -406,8 +420,11 @@ final class AppModel: SyncHost {
 
     // ---------- sincronização ----------
     var syncFolder: URL { .applicationSupportDirectory }
+    func waitForSyncReady() async {
+        await historyStore.waitUntilReady()
+    }
     func syncSnapshot() -> (budget: Budget, history: [HistoryEvent])? {
-        unreadable || isDemo || guide != nil || historyUnreadable ? nil : (budget, history)
+        unreadable || isDemo || guide != nil || !historyStore.isReady || historyUnreadable ? nil : (budget, history)
     }
     func syncApply(_ plan: SyncPlan) -> Bool {
         if syncSnapshot() == nil { return false }
@@ -436,20 +453,12 @@ final class AppModel: SyncHost {
         isDemo = false; previous = nil; previousHistory = nil; unreadable = false; historyUnreadable = false
         budget = Budget(); history = []
         if FileManager.default.fileExists(atPath: Self.file.path) {
-            do { budget = try Backup.load(Data(contentsOf: Self.file)) } catch { unreadable = true }
+            do { budget = try Backup.loadLocal(Data(contentsOf: Self.file)) } catch { unreadable = true }
         }
-        if FileManager.default.fileExists(atPath: Self.historyFile.path) {
-            do {
-                let parsed = try History.decodeJSONL(Data(contentsOf: Self.historyFile))
-                try History.verify(parsed)
-                history = parsed
-            } catch {
-                historyUnreadable = true
-            }
-        }
+        historyStore.beginLoad(from: Self.historyFile)
         hasDraft = FileManager.default.fileExists(atPath: Self.draft.path)
         hasPrevious = FileManager.default.fileExists(atPath: Self.old.path)
-        postDueIfNeeded()
+        postDueIfNeeded(verifyAccounting: true)
         previous = nil
     }
 
@@ -464,38 +473,14 @@ final class AppModel: SyncHost {
 
     private func appendHistory(action: String?, source: HistorySource, label: String?, before: Budget, after: Budget) {
         if isDemo || unreadable || historyUnreadable { return }
-        let nextSeq = (history.last?.seq ?? 0) + 1
-        let prevHash = history.last?.hash
-        guard let event = try? History.makeEvent(
-            seq: nextSeq,
+        historyStore.append(
             at: Dates.isoTimestamp(),
             action: action,
             source: source,
             label: label,
             before: before,
-            after: after,
-            prevHash: prevHash
-        ) else { return }
-        history.append(event)
-        appendHistoryLine(event)
-    }
-
-    private func appendHistoryLine(_ event: HistoryEvent) {
-        guard let line = try? History.encodeLine(event) else { return }
-        do {
-            try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-            if !FileManager.default.fileExists(atPath: Self.historyFile.path) {
-                try line.write(to: Self.historyFile, options: [.atomic, .completeFileProtectionUnlessOpen])
-            } else {
-                let handle = try FileHandle(forWritingTo: Self.historyFile)
-                defer { try? handle.close() }
-                try handle.seekToEnd()
-                try handle.write(contentsOf: line)
-                try handle.synchronize()
-            }
-        } catch {
-            try? saveHistory()
-        }
+            after: after
+        )
     }
 
     private func saveHistory() throws {
@@ -526,7 +511,8 @@ final class AppModel: SyncHost {
     var exportFilename: String { "alexmoney-\(Dates.exportStamp())" }
 
     /// A cópia que a pessoa leva: orçamento, ajustes do iPhone e histórico de ações (sem o orçamento anterior guardado).
-    func exportCopy() throws -> Data {
+    func exportCopy() async throws -> Data {
+        await historyStore.waitUntilReady()
         let saved = UserDefaults.standard
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         return try Backup.encode(
@@ -551,7 +537,8 @@ final class AppModel: SyncHost {
     /// Restaurar troca o orçamento inteiro e o histórico pela cópia. Os de agora ficam guardados em outro arquivo, como em "Apagar tudo".
     /// O orçamento antigo que cópias v1 trazem não é importado.
     /// Também é a saída quando o arquivo está ilegível.
-    func restore(_ copy: Backup) throws {
+    func restore(_ copy: Backup) async throws {
+        await historyStore.waitUntilReady()
         let fm = FileManager.default
         let broken = unreadable
         if broken {                                   // o arquivo que não abriu fica guardado, com outro nome
@@ -565,7 +552,7 @@ final class AppModel: SyncHost {
             try saveOldHistory()
             hasPrevious = true
         }
-        unreadable = false; historyUnreadable = false
+        unreadable = false
         if let theme = copy.phone.theme { UserDefaults.standard.set(theme, forKey: Theme.key) }
         if let turned = copy.phone.turned { UserDefaults.standard.set(turned, forKey: "virada") }
         if let hide = copy.phone.hideDebts { hideDebts = hide }
@@ -573,7 +560,7 @@ final class AppModel: SyncHost {
         guide = nil; guidePlan = nil; logFilter = .all; openAccount = nil
         let oldHistory = history
         let oldMode = mode
-        history = copy.history
+        historyStore.replace(with: copy.history)
         try saveHistory()
         let restored = copy.budget()
         var afterDue = restored
@@ -618,8 +605,9 @@ final class AppModel: SyncHost {
     }
 
     /// Tira os dados do app e abre o guia. O orçamento e o histórico ficam em outro arquivo, para recuperar depois.
-    func reset() {
+    func reset() async {
         if isDemo { return }
+        await historyStore.waitUntilReady()
         do {
             try backup().write(to: Self.old, options: [.atomic, .completeFileProtectionUnlessOpen])
             try saveOldHistory()
@@ -628,7 +616,8 @@ final class AppModel: SyncHost {
                 try FileManager.default.removeItem(at: f)
             }
         } catch { toast = Toast(text: "Não consegui apagar. Tente de novo.", failed: true); return }
-        previous = budget; previousHistory = history; history = []; historyUnreadable = false
+        previous = budget; previousHistory = history
+        historyStore.replace(with: [])
         finished = nil; budget = Budget(); saveError = nil
         logFilter = .all; showingSettings = false; section = .home; month = now
         recalc()
@@ -638,7 +627,8 @@ final class AppModel: SyncHost {
     }
 
     /// Volta ao orçamento de antes do "Apagar tudo". O atual, se houver, toma o lugar dele no arquivo guardado.
-    func recover() {
+    func recover() async {
+        await historyStore.waitUntilReady()
         do {
             let b = try Backup.load(Data(contentsOf: Self.old))
             let oldHist: [HistoryEvent]
@@ -652,7 +642,7 @@ final class AppModel: SyncHost {
             let current: Data? = try budget.isEmpty ? nil : backup()
             let currentHist: Data? = (!budget.isEmpty && !history.isEmpty) ? try? History.encodeJSONL(history) : nil
             guide = nil; guidePlan = nil; showingSettings = false; section = .home; month = now; logFilter = .all
-            history = oldHist; historyUnreadable = false
+            historyStore.replace(with: oldHist)
             sync.forget()
             try saveHistory()
             var afterDue = b
@@ -739,6 +729,7 @@ final class AppModel: SyncHost {
     func begin() { change(action: "begin", source: .manual, label: "Orçamento iniciado") { $0 = Seed.starter() } }
     func startDemo() {
         guide = nil; showingSettings = false; isDemo = true; previous = nil
+        historyStore.replace(with: [])
         budget = Seed.demo(today: today)
         for id in ["mer", "res", "via"] { budget.cats[id]?.pinned = true }
         month = now; section = .home
