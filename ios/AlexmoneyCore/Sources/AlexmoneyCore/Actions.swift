@@ -24,13 +24,14 @@ extension Budget {
     }
 
     /// Guarda o modelo de um lançamento agendado; se a data já chegou e não for "perguntar antes", o primeiro entra na hora.
-    public mutating func schedule(_ t: Tx, _ freq: Frequency, id: String? = nil, ask: Bool = false, today: String) throws {
+    public mutating func schedule(_ t: Tx, _ freq: Frequency, id: String? = nil, ask: Bool = false, nth: Int? = nil, today: String) throws {
         if t.v <= 0 { throw Invalid("Informe um valor maior que zero.") }
         try validate(t, today: max(today, t.date))
         let once = freq == .once
         if !once && t.n > 1 { throw Invalid("Compra parcelada não pode repetir.") }
         if !once && t.isSplit { throw Invalid("Compra dividida não pode repetir.") }
         if !once && id != nil && !ask && t.date <= today { throw Invalid("A próxima vez precisa ser uma data futura.") }
+        if let nth, !(1...10).contains(nth) { throw Invalid("Use do 1º ao 10º dia útil.") }
         let key = id ?? Self.newId()
         var model = t
         model.id = ""; model.date = ""; model.ref = nil; model.clr = false; model.payback = nil
@@ -38,7 +39,7 @@ extension Budget {
         // Dia 31 aparece como 28 em fevereiro: sem trocar a data, o dia combinado continua valendo.
         let day = recs[key].flatMap { $0.next == t.date ? $0.day : nil }
         let postponed = ask && recs[key]?.next == t.date ? recs[key]?.postponed : nil
-        recs[key] = Recurring(id: key, tx: model, freq: freq, day: day, next: t.date, ask: ask, postponed: postponed)
+        recs[key] = Recurring(id: key, tx: model, freq: freq, day: day, next: t.date, ask: ask, postponed: postponed, nth: nth)
         Engine.postDue(&self, today: today)
     }
 
@@ -53,7 +54,7 @@ extension Budget {
         t.date = txDate
         try validate(t, today: today)
         put(t)
-        if let next = Engine.nextDate(r.freq, day: r.day, after: r.next) {
+        if let next = r.following(r.next) {
             recs[id]?.next = next
             recs[id]?.postponed = nil
         } else {
@@ -93,7 +94,7 @@ extension Budget {
         put(t)
         // Se havia agendado de gasto para o mesmo pote neste mês, avança para não lançar em dobro depois.
         for r in recList where r.tx.kind == .expense && r.tx.cat == loan.cat && Dates.month(r.next) == m {
-            if let next = Engine.nextDate(r.freq, day: r.day, after: r.next) {
+            if let next = r.following(r.next) {
                 recs[r.id]?.next = next
                 recs[r.id]?.postponed = nil
             } else {
@@ -133,7 +134,8 @@ extension Budget {
 
     /// Cria ou altera um empréstimo e o pote dele. `left` vale a partir de agora.
     /// Quando é empréstimo novo e já existe pote com o mesmo nome sem outro empréstimo ligado, reaproveita esse pote.
-    public mutating func saveLoan(id: String?, name: String, parcel: Int, left: Int, rate: Double, day: Int, today: String) throws {
+    @discardableResult
+    public mutating func saveLoan(id: String?, name: String, parcel: Int, left: Int, rate: Double, day: Int, today: String) throws -> String {
         if name.isEmpty || parcel <= 0 || !(1...1200).contains(left) { throw Invalid("Preencha nome, valor da parcela e quantas faltam.") }
         if rate < 0 || rate > 30 { throw Invalid("Confira os juros: use a taxa ao mês.") }
         let old = id.flatMap { loans[$0] }, key = id ?? Self.newId(), group = "Dívidas", month = Dates.month(today)
@@ -141,7 +143,7 @@ extension Budget {
         let existingPot = old == nil ? pot(named: name).flatMap { linked.contains($0.id) ? nil : $0 } : nil
         let cat = old?.cat ?? existingPot?.id ?? Self.newId()
         // `left` vale a partir de agora: pagamentos já lançados não descontam de novo.
-        var loan = Loan(id: key, name: name, cat: cat, parcel: parcel, left: old?.left ?? left, rate: rate, day: day, since: old?.since ?? today)
+        var loan = Loan(id: key, name: name, cat: cat, parcel: parcel, left: old?.left ?? left, rate: rate, day: day, since: old?.since ?? today, acc: old?.acc, next: old?.next)
         loan.left = Engine.loanTotal(self, loan, left: left)
         loans[key] = loan
         var c = cats[cat] ?? Pot(id: cat, name: name, group: group, words: Importer.plain(name), ord: 60)
@@ -151,6 +153,21 @@ extension Budget {
         c.target = Goal(t: .month, v: parcel, since: c.target?.since ?? month)
         cats[cat] = c
         if !groups.contains(c.group) { groups.append(c.group) }
+        return key
+    }
+
+    /// Liga ou desliga o débito automático. Vale da próxima parcela em diante: o que já venceu não é lançado sozinho.
+    public mutating func setLoanDebit(_ id: String, acc: String?, today: String) throws {
+        guard let l = loans[id] else { throw Invalid("Empréstimo não encontrado.") }
+        guard let acc else { loans[id]?.acc = nil; loans[id]?.next = nil; return }
+        guard let a = accounts[acc], !a.isCard, !a.archived else { throw Invalid("Escolha a conta do débito.") }
+        loans[id]?.acc = acc
+        if l.acc == nil || l.next == nil {
+            let m = Dates.month(today)
+            let ahead = Engine.loanDue(l, m) >= today && !Engine.loanPaidThisMonth(self, l, month: m)
+            loans[id]?.next = ahead ? m : Dates.add(m, 1)
+        }
+        Engine.postDue(&self, today: today)
     }
 
     public mutating func removeLoan(_ id: String) {

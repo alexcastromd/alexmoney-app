@@ -501,6 +501,6 @@ extension Budget {
         let ask = r.ask ?? existing?.ask ?? false
         let postponed = ask && existing?.next == next ? existing?.postponed : nil
         t.date = ""
-        recs[key] = Recurring(id: key, tx: t, freq: r.freq, day: day, next: next, ask: ask, postponed: postponed)
+        recs[key] = Recurring(id: key, tx: t, freq: r.freq, day: day, next: next, ask: ask, postponed: postponed, nth: existing?.nth)
     }
 }
