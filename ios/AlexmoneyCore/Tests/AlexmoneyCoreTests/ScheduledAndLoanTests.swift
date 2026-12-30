@@ -218,3 +218,49 @@ func payLoanMultiplePartialPaymentsAndRefund() throws {
     #expect(Engine.accountBalance(b, "cc") == 100_000)
     #expect(Engine.loanStatus(b, loan).left == 1)
 }
+
+@Test("empréstimo quita no saldo residual pequeno sem gerar novos débitos, mas preserva estorno e multa pequena")
+func loanClosesOnSmallFinalResidualPayoff() throws {
+    var b = mk([start(2_000_000)])
+    let id = try b.saveLoan(id: nil, name: "Equipamento", parcel: 100_000, left: 12, rate: 1.0, day: 15, today: "2026-01-01")
+    try b.setLoanDebit(id, acc: "cc", today: "2026-01-01")
+    let loan = try #require(b.loans[id])
+
+    // Amortização extra em 2026-01: R$ 11.000,00 deixa saldo residual de R$ 367,63 (< 50% da parcela).
+    try b.payLoan(id, acc: "cc", value: 1_100_000, date: "2026-01-10", today: "2026-01-10")
+    let afterExtra = Engine.loanStatus(b, loan)
+    #expect(afterExtra.left == 1)
+    #expect(afterExtra.balance == 36_763)
+    #expect(Engine.loanPaidThisMonth(b, loan, month: "2026-01"))
+
+    // Pagar o saldo residual exato (R$ 367,63) em 2026-02 deve quitar o empréstimo e marcar o mês como pago.
+    try b.payLoan(id, acc: "cc", value: 36_763, date: "2026-02-10", today: "2026-02-10")
+    let updated = try #require(b.loans[id])
+    let closed = Engine.loanStatus(b, updated)
+    #expect(closed.left == 0)
+    #expect(closed.balance == 0)
+    #expect(Engine.loanPaidThisMonth(b, updated, month: "2026-02"))
+
+    // Não deve gerar novos débitos automáticos nem lembretes após quitar.
+    let txCountBefore = b.tx.count
+    let posted = Engine.postDue(&b, today: "2026-04-20")
+    #expect(posted == 0)
+    #expect(b.tx.count == txCountBefore)
+    #expect(!Engine.reminders(b, today: "2026-02-01", days: 60).contains { $0.name == "Equipamento" })
+
+    // Estorno do pagamento final reabre o empréstimo e nunca quita com valor líquido negativo.
+    b.put(Tx(id: "estorno-final", kind: .refund, acc: "cc", cat: loan.cat, v: 50_000, date: "2026-02-12", desc: "Estorno Equipamento"))
+    let reopened = Engine.loanStatus(b, updated)
+    #expect(reopened.left > 0)
+    #expect(reopened.balance > 0)
+    #expect(!Engine.loanPaidThisMonth(b, updated, month: "2026-02"))
+
+    // Multa pequena (< 50% da parcela) em empréstimo em aberto com saldo maior continua ignorada.
+    var open = mk([start(500_000)])
+    let openId = try open.saveLoan(id: nil, name: "Reforma", parcel: 100_000, left: 6, rate: 1.0, day: 15, today: "2026-01-01")
+    let openLoan = try #require(open.loans[openId])
+    try open.payLoan(openId, acc: "cc", value: 15_000, date: "2026-01-10", today: "2026-01-10")
+    #expect(Engine.loanStatus(open, openLoan).left == 6)
+    #expect(!Engine.loanPaidThisMonth(open, openLoan, month: "2026-01"))
+}
+

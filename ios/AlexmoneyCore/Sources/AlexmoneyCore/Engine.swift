@@ -744,8 +744,18 @@ public enum Engine {
             let due = loan.since.isEmpty ? whole : Dates.diff(Dates.month(loan.since), m) + 1 - done, k = min(whole, due)
             n -= Double(k); done += k
             if whole > k && n > 0 {
-                let rest = owe(n) - (paid - Double(k) * parcel)
-                n = rest <= 0 ? 0 : r > 0 ? -log(1 - rest * r / parcel) / log(1 + r) : rest / parcel
+                let extra = paid - Double(k) * parcel
+                let rest = owe(n) - extra
+                if rest <= 0 || Int(extra.rounded()) >= Int(owe(n).rounded()) {
+                    n = 0
+                } else {
+                    n = r > 0 ? -log(1 - rest * r / parcel) / log(1 + r) : rest / parcel
+                }
+            } else if paid > 0 && n > 0 {
+                let extra = paid - Double(k) * parcel
+                if extra > 0 && Int(extra.rounded()) >= Int(owe(n).rounded()) {
+                    n = 0
+                }
             }
         }
         n = max(0, min(Double(loan.left), n))
@@ -1062,6 +1072,9 @@ public enum Engine {
         let paid = b.tx.values.reduce(0) { sum, t in
             guard t.isPurchase, Dates.month(t.date) == month, loan.since.isEmpty || t.date >= loan.since else { return sum }
             return sum + t.parts.filter { $0.cat == loan.cat }.reduce(0) { $0 + (t.kind == .refund ? -$1.v : $1.v) }
+        }
+        if paid > 0 && loanStatus(b, loan).left == 0 {
+            return true
         }
         return paid * 2 >= max(1, loan.parcel)
     }
