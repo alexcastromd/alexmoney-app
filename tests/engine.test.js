@@ -377,3 +377,62 @@ test('renda agendada uma vez não conta como renda de todo mês', () => {
   const s = mk([start(100000)], {}, {}, { recs: { a: { kind: 'income', acc: 'cc', v: 90000, freq: 'once', next: '2026-01-20' } } });
   assert.equal(E.usualIncome(s, E.compute(s, '2026-02'), '2026-01'), 0);
 });
+
+test('estorno em cartão já pago não negativa a reserva nem cria dinheiro fantasma', () => {
+  const s = mk([
+    start(100000),
+    buy('nu', 'mer', 30000, '2026-01-02'),
+    pay('nu', 30000, '2026-01-10'),
+    { ...buy('nu', 'mer', 30000, '2026-02-05'), kind: 'refund' },
+  ], { '2026-01': { mer: 30000 } });
+  const calc = E.compute(s, '2026-03');
+  const feb = calc.months['2026-02'];
+  const mar = calc.months['2026-03'];
+  assert.equal(feb.cats.mer.avail, 0);
+  assert.equal(feb.cats['card:nu'].avail, 0);
+  assert.equal(feb.cats['card:nu'].overCash, 0);
+  assert.equal(mar.rta, 70000);
+  assert.equal(E.invoices(s, 'nu', '2026-02-15').credit, 30000);
+  for (const m of Object.values(calc.months)) {
+    const envelopes = Object.values(m.cats).reduce((a, c) => a + c.avail, 0);
+    assert.equal(m.rta + envelopes + m.overCard, m.cash);
+  }
+});
+
+test('estorno maior que a reserva libera só o disponível e mantém o restante como crédito na fatura', () => {
+  const s = mk([
+    start(100000),
+    buy('nu', 'mer', 10000, '2026-01-02'),
+    { ...buy('nu', 'mer', 30000, '2026-02-05'), kind: 'refund' },
+  ], { '2026-01': { mer: 10000 } });
+  const calc = E.compute(s, '2026-03');
+  const feb = calc.months['2026-02'];
+  assert.equal(feb.cats.mer.avail, 10000);
+  assert.equal(feb.cats['card:nu'].avail, 0);
+  assert.equal(feb.cats['card:nu'].overCash, 0);
+  assert.equal(calc.months['2026-03'].rta, 90000);
+  assert.equal(E.invoices(s, 'nu', '2026-02-15').credit, 20000);
+  for (const m of Object.values(calc.months)) {
+    const envelopes = Object.values(m.cats).reduce((a, c) => a + c.avail, 0);
+    assert.equal(m.rta + envelopes + m.overCard, m.cash);
+  }
+});
+
+test('estornos em vários potes no mesmo cartão respeitam a reserva de forma determinística', () => {
+  const s = mk([
+    start(100000),
+    buy('nu', 'mer', 15000, '2026-01-02'),
+    { ...buy('nu', 'mer', 10000, '2026-02-05'), kind: 'refund' },
+    { ...buy('nu', 'laz', 10000, '2026-02-06'), kind: 'refund' },
+  ], { '2026-01': { mer: 15000 } });
+  const calc = E.compute(s, '2026-03');
+  const feb = calc.months['2026-02'];
+  assert.equal(feb.cats.laz.avail, 10000);
+  assert.equal(feb.cats.mer.avail, 5000);
+  assert.equal(feb.cats['card:nu'].avail, 0);
+  assert.equal(feb.cats['card:nu'].overCash, 0);
+  for (const m of Object.values(calc.months)) {
+    const envelopes = Object.values(m.cats).reduce((a, c) => a + c.avail, 0);
+    assert.equal(m.rta + envelopes + m.overCard, m.cash);
+  }
+});
