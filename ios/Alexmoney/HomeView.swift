@@ -86,7 +86,7 @@ struct HomeView: View {
             Button { model.section = .accounts } label: {
                 Row(
                     title: "Nas contas hoje",
-                    detail: w.bills > 0 ? "Sobra após faturas: \(reais(w.net))" : nil,
+                    detail: w.bills > 0 ? "Sobra após faturas: \(reais(w.net))" : "",
                     value: num(model.cashToday),
                     detailColor: w.net < 0 ? .miss : .soft
                 ) { Seal(symbol: "building.columns.fill", color: .potBlue) }.cardRow()
