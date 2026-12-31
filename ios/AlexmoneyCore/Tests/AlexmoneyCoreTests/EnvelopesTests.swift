@@ -378,16 +378,16 @@ func envelopeNetIncomePaceAndGuideWording() throws {
     #expect(g.problem(envelopes: true)?.contains("envelope") == true)
 }
 
-@Test("envelopes: cartão entra no mês de vencimento da fatura e Pix no mês da compra")
-func envelopeInvoiceMonthRegime() {
-    // Itaú fecha dia 25 e vence dia 5 do mês seguinte.
+@Test("envelopes: conta e cartão entram no mês da data da compra (e parcelas nos meses seguintes)")
+func envelopePurchaseDateRegime() {
+    // Mesmo com fechamento dia 25 e vencimento no mês seguinte, conta o mês da compra.
     var b = mk([start(300_000)], [:])
     b.put(Tx(id: "c1", kind: .expense, acc: "it", cat: "mer", v: 40_000, date: "2026-05-24", desc: "Mercado"))
-    b.put(Tx(id: "c2", kind: .expense, acc: "it", cat: "laz", v: 25_000, date: "2026-05-25", desc: "Jantar"))
+    b.put(Tx(id: "c2", kind: .expense, acc: "it", cat: "laz", v: 30_000, date: "2026-05-25", desc: "Jantar", n: 3))
     b.put(Tx(id: "p1", kind: .expense, acc: "cc", cat: "mer", v: 15_000, date: "2026-05-25", desc: "Padaria"))
-    #expect(Engine.envelopeSpent(b, "2026-05") == ["mer": 15_000])
-    #expect(Engine.envelopeSpent(b, "2026-06") == ["mer": 40_000])
-    #expect(Engine.envelopeSpent(b, "2026-07") == ["laz": 25_000])
+    #expect(Engine.envelopeSpent(b, "2026-05") == ["mer": 55_000, "laz": 10_000])
+    #expect(Engine.envelopeSpent(b, "2026-06") == ["laz": 10_000])
+    #expect(Engine.envelopeSpent(b, "2026-07") == ["laz": 10_000])
 }
 
 @Test("envelopes: já comprometido soma fatura vencida, acordo, parcelas antigas e empréstimo")

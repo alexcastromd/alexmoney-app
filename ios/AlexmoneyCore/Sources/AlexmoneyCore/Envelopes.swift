@@ -169,28 +169,7 @@ extension Engine {
         envelopePlanSource(b, month)?.plan ?? [:]
     }
 
-    /// Regime Híbrido de Caixa de Fatura (Padrão Brasil):
-    /// - Dinheiro, Pix ou débito: mês da transação (`l.month`).
-    /// - Cartão de crédito: mês de vencimento da fatura (`l.inv`), alinhando o teto ao salário que pagará a fatura.
-    /// - Estorno de compra parcelada: cada parcela futura anulada vai para a fatura correspondente.
-    public static func envelopeMonth(of l: Line, accounts: [String: Account]) -> String {
-        if !l.isCard { return l.month }
-        let baseInv: String
-        if let inv = l.inv {
-            baseInv = inv
-        } else if let card = accounts[l.tx.acc] {
-            baseInv = invoiceOf(card, l.date)
-        } else {
-            baseInv = l.month
-        }
-        if l.tx.kind == .refund && l.n > 1 {
-            let offset = max(0, l.k - max(1, l.tx.first))
-            return Dates.add(baseInv, offset)
-        }
-        return baseInv
-    }
-
-    /// Todo gasto do mês conta: na conta pela data do gasto; no cartão pelo mês de vencimento da fatura.
+    /// Todo gasto do mês conta pela data da compra (`l.month`), seja na conta ou no cartão.
     /// Pagar a fatura não conta. Ficam de fora o imposto da PJ e as parcelas de fatura parcelada.
     public static func envelopeSpent(_ b: Budget, _ month: String) -> [String: Int] {
         return envelopeSpentByMonth(b, months: [month])[month] ?? [:]
@@ -202,9 +181,8 @@ extension Engine {
         var byMonth: [String: [String: Int]] = [:]
         for t in b.tx.values where t.isPurchase {
             for l in expand(t, b.accounts) {
-                let m = envelopeMonth(of: l, accounts: b.accounts)
-                if months.contains(m) && countsInEnvelopes(b, l.cat) && !(l.n > 1 && Importer.isRefinanced(t.desc)) {
-                    byMonth[m, default: [:]][l.cat, default: 0] += l.own
+                if months.contains(l.month) && countsInEnvelopes(b, l.cat) && !(l.n > 1 && Importer.isRefinanced(t.desc)) {
+                    byMonth[l.month, default: [:]][l.cat, default: 0] += l.own
                 }
             }
         }
@@ -225,15 +203,14 @@ extension Engine {
         let now = Dates.month(today)
         if month < now { return [:] }
         var coming: [String: Int] = [:]
-        let horizon = Dates.add(month, 1)
         for r in b.recs.values where r.tx.kind == .expense {
             var date: String? = r.next, i = 0
-            while let d = date, Dates.month(d) <= horizon, i < 400 {
+            while let d = date, Dates.month(d) <= month, i < 400 {
                 var t = r.tx
                 t.date = d
                 if d > today || r.ask {
                     for l in expand(t, b.accounts) {
-                        if envelopeMonth(of: l, accounts: b.accounts) == month && l.cat != noCategory {
+                        if l.month == month && l.cat != noCategory {
                             coming[l.cat, default: 0] += l.own
                         }
                     }
@@ -266,7 +243,7 @@ extension Engine {
         for t in b.tx.values where t.kind == .expense {
             let isRef = t.cat == "par" || (t.n > 1 && Importer.isRefinanced(t.desc))
             for l in expand(t, b.accounts) {
-                if envelopeMonth(of: l, accounts: b.accounts) != month { continue }
+                if l.month != month { continue }
                 if isRef {
                     out.refinancingParcels += l.own
                 } else if l.isCard && l.k > 1 && countsInEnvelopes(b, l.cat) {

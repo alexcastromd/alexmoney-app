@@ -143,7 +143,7 @@ struct EnvelopesView: View {
     }
 
     private func footerText(_ s: EnvelopeSummary) -> String {
-        var text = "Pix e débito entram no mês da compra; cartão entra no mês de vencimento da fatura. Pagar a fatura não conta de novo."
+        var text = "Todo gasto do mês entra pela data da compra, seja na conta ou no cartão. Pagar a fatura não conta de novo."
         if s.isInherited, let pm = s.planMonth {
             text += " Repetindo o plano de \(monthName(pm))."
         }

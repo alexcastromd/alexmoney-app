@@ -166,7 +166,7 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 Escolhido em Configurações, na tela inicial ou no app do Mac; a preferência fica no aparelho e também vai na cópia (`Phone.envelopesMode`). Os lançamentos são os mesmos do modo Potes, e o envelope é o mesmo pote (`Budget.cats`). Os limites ficam separados em `Budget.envelopes`.
 
 - A pessoa diz quanto quer gastar no mês e divide em envelopes. É um plano: não distribui, não separa dinheiro e não precisa do dinheiro na conta. Dividir é opcional.
-- **Gasto do mês (padrão Brasil):** dinheiro, Pix e débito entram no mês da transação (`l.month`); compras no cartão entram no mês de **vencimento da fatura** (`l.inv`, respeitando fechamento, meses curtos e dia útil). Pagar a fatura, transferir, renda, saldo inicial e ajuste não contam.
+- **Gasto do mês:** todo gasto conta no mês da data da compra (`l.month`), seja na conta ou no cartão; em compras parceladas, cada parcela cai no seu respectivo mês. Pagar a fatura, transferir, renda, saldo inicial e ajuste não contam.
 - Ficam de fora do gasto por categoria o imposto da PJ e as parcelas de fatura parcelada.
 - **Já comprometido:** soma objetiva do que já vem descontado no mês (saldo anterior em aberto na fatura, parcelas de fatura parcelada, parcelas antigas e fixos/empréstimos).
 - **Ainda posso gastar** = valor do mês − gasto. O que está agendado e as parcelas de empréstimo ainda não pagas aparecem como "ainda vão cair". No mês atual, a faixa mostra o **ritmo diário** (`max(0, ainda posso gastar) ÷ dias restantes`, incluindo hoje).

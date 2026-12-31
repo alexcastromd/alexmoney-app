@@ -46,7 +46,7 @@ private struct EnvelopeEditor: View {
         let canEdit = m >= model.now && key != noCategory
         let lines = model.budget.txList.reversed().filter(\.isPurchase).flatMap { t in
             Engine.expand(t, model.budget.accounts).filter {
-                Engine.envelopeMonth(of: $0, accounts: model.budget.accounts) == m && $0.cat == key && !($0.n > 1 && Importer.isRefinanced(t.desc))
+                $0.month == m && $0.cat == key && !($0.n > 1 && Importer.isRefinanced(t.desc))
             }
         }
         let dirty = canEdit && limit != savedLimit
@@ -222,7 +222,7 @@ private struct EnvelopeEditor: View {
             var tx = s.rec.tx
             tx.date = s.date
             let matched = Engine.expand(tx, model.budget.accounts)
-                .filter { Engine.envelopeMonth(of: $0, accounts: model.budget.accounts) == month && $0.cat == key }
+                .filter { $0.month == month && $0.cat == key }
                 .reduce(0) { $0 + $1.own }
             guard matched > 0 else { continue }
             let name = s.rec.tx.desc.isEmpty ? model.potName(key) : s.rec.tx.desc

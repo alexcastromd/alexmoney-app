@@ -321,11 +321,11 @@ private struct TxEditor: View {
         if t.isPurchase && !t.isSplit && t.cat == nil && amount > 0 { return ("\(model.noPotName), escolha um", nil, true) }
         guard !t.isSplit, let cat = t.cat, let line = Engine.expand(result, model.budget.accounts).first else { return ("", nil, false) }
         if model.envelopesMode {
-            let envM = Engine.envelopeMonth(of: line, accounts: model.budget.accounts)
+            let envM = line.month
             if !Engine.countsInEnvelopes(model.budget, cat) {
                 return ("Fora dos envelopes", nil, false)
             }
-            let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && Engine.envelopeMonth(of: $0, accounts: model.budget.accounts) == envM }.reduce(0) { $0 + $1.own }
+            let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && $0.month == envM }.reduce(0) { $0 + $1.own }
             let s = model.envelopeSummary(envM)
             if s.values[cat] == nil {
                 if s.total > 0 {
