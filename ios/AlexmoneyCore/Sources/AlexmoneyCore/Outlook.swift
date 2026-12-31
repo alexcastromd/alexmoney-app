@@ -46,15 +46,26 @@ public struct Outlook: Equatable, Sendable {
 public struct InvoiceMakeup: Equatable, Sendable {
     /// Em aberto de faturas que já venceram.
     public var overdue = 0
-    /// Parcelas de compras de outros meses e de faturas parceladas.
+    /// Parcelas de faturas parceladas (acordos).
+    public var refinancing = 0
+    /// Parcelas antigas de compras parceladas de outros meses.
     public var installments = 0
-    /// Compras, encargos e ajustes desta fatura.
+    /// Compras, encargos e ajustes novos desta fatura.
     public var new = 0
     /// Estornos e créditos, negativo.
     public var credits = 0
     /// O que já foi pago desta fatura, negativo.
     public var paid = 0
-    public var total: Int { overdue + installments + new + credits + paid }
+    /// Tudo o que já veio comprometido de ciclos anteriores (vencido + acordos + parcelas antigas).
+    public var committed: Int { overdue + refinancing + installments }
+    /// Total bruto de entradas da fatura antes de créditos e pagamentos.
+    public var grossTotal: Int { overdue + refinancing + installments + new }
+    /// Percentual da fatura já comprometido antes de novas compras (0 a 100).
+    public var committedPercent: Int {
+        if grossTotal <= 0 { return 0 }
+        return min(100, max(0, Int((Double(committed) / Double(grossTotal) * 100).rounded())))
+    }
+    public var total: Int { overdue + refinancing + installments + new + credits + paid }
 }
 
 extension Engine {
@@ -72,8 +83,16 @@ extension Engine {
         // O estouro em dinheiro deste mês sai do livre no mês que vem.
         var cash = free(calc, month) - (calc.months[month]?.overCash ?? 0), coming = 0
         var own: [String: Int] = [:]
-        // No modo Envelopes não há dinheiro separado: todo o das contas paga, menos o que outra pessoa adiantou.
-        if pooled { cash = (calc.months[month]?.cash ?? 0) - (calc.months[month]?.held ?? 0) }
+        // No modo Envelopes não há dinheiro separado por pote: usa o saldo das contas do orçamento,
+        // menos o dinheiro de outras pessoas e o saldo acumulado das provisões seletivas.
+        if pooled {
+            let cashOnBudget = b.accountList
+                .filter { !$0.isCard && !$0.archived && !$0.offBudget }
+                .reduce(0) { $0 + accountBalance(b, $1.id) }
+            let held = calc.months[month]?.held ?? 0
+            let provisions = envelopeCarryRemaining(b, month)
+            cash = cashOnBudget - held - provisions
+        }
         func key(_ x: Bill) -> String? {
             switch x.source {
             case .invoice(let c): return cardKey(c)
@@ -166,13 +185,14 @@ extension Engine {
         return out.sorted { ($0.date, $0.overdue ?? "9", $0.id) < ($1.date, $1.overdue ?? "9", $1.id) }
     }
 
-    /// Separa o que é dívida de antes do que é compra nova na fatura atual.
+    /// Separa o que é dívida/compromisso de antes do que é compra nova na fatura atual.
     public static func makeup(_ c: CardStatus) -> InvoiceMakeup {
         var m = InvoiceMakeup(overdue: c.rolled)
         if c.next.open == 0 && c.next.paid == 0 && c.next.total <= 0 { return m }        // fatura vazia ou só com crédito
         for l in c.next.items {
             if l.out < 0 { m.credits += l.out }
-            else if l.k > 1 || l.tx.cat == "par" || (l.n > 1 && Importer.isRefinanced(l.tx.desc)) { m.installments += l.out }
+            else if l.tx.cat == "par" || (l.n > 1 && Importer.isRefinanced(l.tx.desc)) { m.refinancing += l.out }
+            else if l.k > 1 { m.installments += l.out }
             else { m.new += l.out }
         }
         m.paid = -c.next.paid

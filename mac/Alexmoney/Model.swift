@@ -7,9 +7,17 @@ import Foundation
     enum Section: String, CaseIterable { case plan = "Plano", accounts = "Contas", sync = "Sincronizar" }
 
     @Published var section = Section.plan
+    @Published var envelopesMode = UserDefaults.standard.bool(forKey: "modoEnvelopes") {
+        didSet {
+            UserDefaults.standard.set(envelopesMode, forKey: "modoEnvelopes")
+            if envelopesMode != oldValue { recalc() }
+        }
+    }
     @Published private(set) var budget = Budget()
     @Published private(set) var calc = Calc()
     @Published private(set) var cards: [CardStatus] = []
+    @Published private(set) var envSummary = EnvelopeSummary()
+    @Published private(set) var envBridge = EnvelopeBridge()
     @Published private(set) var today = Dates.from(Date())
     @Published var month = Dates.month(Dates.from(Date())) { didSet { if month != oldValue { recalc() } } }
     /// Aviso de erro que a tela mostra.
@@ -89,6 +97,17 @@ import Foundation
         _ = attempt { try change("Dinheiro distribuído") { $0.assign(m, key, value) } }
     }
 
+    func setEnvelopeLimit(_ key: String, _ value: Int) {
+        let m = month
+        _ = attempt { try change("Envelope alterado") { $0.updateEnvelope(m, key, value) } }
+    }
+
+    func toggleRollover(_ key: String) {
+        let m = now
+        let on = !(budget.envelopeRollovers[key]?.enabled == true)
+        _ = attempt { try change(on ? "Acumula no próximo mês" : "Zera todo mês") { $0.setEnvelopeRollover(key, enabled: on, since: m) } }
+    }
+
     func add(_ t: Tx) -> Bool {
         attempt { try change("Lançamento") { b in try b.validate(t, today: today); b.put(t) } }
     }
@@ -118,6 +137,12 @@ import Foundation
     private func recalc() {
         calc = Engine.compute(budget, until: max(month, Dates.add(now, 12)))
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
+        envSummary = Engine.envelopes(budget, month, today: today)
+        if envelopesMode {
+            envBridge = Engine.envelopeBridge(budget, calc, month, today: today, summary: envSummary, cards: activeCards)
+        } else {
+            envBridge = EnvelopeBridge()
+        }
     }
 
     // ---------- cópia ----------
@@ -139,6 +164,7 @@ import Foundation
             history = copy.history
             try saveHistory()
             phone = copy.phone; phone.previous = nil
+            if let mode = copy.phone.envelopesMode { envelopesMode = mode }
             try JSONEncoder().encode(phone).write(to: phoneFile, options: .atomic)
             appendHistory(action: "scheduled_post", source: .scheduled, label: "Lançamento agendado lançado", before: restored, after: b)
             month = now
@@ -168,7 +194,9 @@ import Foundation
 
     /// A cópia para restaurar no iPhone.
     func exportCopy() throws -> Data {
-        try Backup.encode(budget, today: today, phone: phone, history: history, exportedAt: Dates.isoTimestamp(),
+        var p = phone
+        p.envelopesMode = envelopesMode
+        return try Backup.encode(budget, today: today, phone: p, history: history, exportedAt: Dates.isoTimestamp(),
                           appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, source: "mac", pretty: true)
     }
 

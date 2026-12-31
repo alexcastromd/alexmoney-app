@@ -68,8 +68,43 @@ struct EnvelopesView: View {
 
     @ViewBuilder private var content: some View {
         let s = model.envelopeSummary(model.month)
+        let br = model.envelopeBridge(model.month)
         let isPast = model.month < model.now
         EnvelopeBand(summary: s, month: model.month, isPast: isPast)
+
+        if !isPast && (br.planOverMax > 0 || br.floor.total > 0 || br.maxSafeCap > 0) {
+            Card {
+                if s.total > 0 && br.planOverMax > 0 {
+                    HStack(spacing: 12) {
+                        Label("Plano passa \(reais(br.planOverMax)) do máximo do mês (\(reais(br.maxSafeCap)))", systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.miss)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Ajustar") { sheet = .planEnvelopes }
+                            .buttonStyle(.bordered)
+                    }
+                    .cardRow()
+                } else if br.maxSafeCap > 0 {
+                    Row(
+                        title: "Máximo do mês",
+                        detail: br.floatSurplus > 0 ? "Sobra para sair do float: \(num(br.floatSurplus))" : "Baseado no seu caixa e faturas",
+                        value: num(br.maxSafeCap),
+                        valueColor: .primary
+                    ) { Seal(symbol: "checkmark.shield.fill", color: .potBlue) }
+                    .cardRow()
+                }
+                if br.floor.total > 0 {
+                    Row(
+                        title: "Já comprometido",
+                        detail: "Parcelas, acordos e fixos do mês",
+                        value: num(br.floor.total),
+                        valueColor: .soft
+                    ) { Seal(symbol: "calendar.badge.clock", color: .potOrange) }
+                    .cardRow()
+                }
+            }
+            .padding(.top, 12)
+        }
 
         if s.total == 0 && !isPast {
             Button { sheet = .planEnvelopes } label: { Text("Definir o mês").frame(maxWidth: .infinity) }
@@ -132,7 +167,7 @@ struct EnvelopesView: View {
     }
 
     private func footerText(_ s: EnvelopeSummary) -> String {
-        var text = "Todo gasto sai do envelope, também o do cartão. Pagar a fatura não conta de novo. Cada mês começa com os mesmos valores."
+        var text = "Pix e débito entram no mês da compra; cartão entra no mês de vencimento da fatura. Pagar a fatura não conta de novo."
         if s.isInherited, let pm = s.planMonth {
             text += " Repetindo o plano de \(monthName(pm))."
         }
@@ -143,8 +178,8 @@ struct EnvelopesView: View {
 
     private func envelopeGroups(_ s: EnvelopeSummary) -> [EnvGroup] {
         let filtered = model.budget.catList.filter { p in
-            let limit = s.values[p.id] ?? 0
-            if limit <= 0 { return false }
+            let avail = s.availableLimit(p.id)
+            if avail <= 0 { return false }
             let left = s.remaining(p.id)
             switch model.envelopeFilter {
             case .all: return true
@@ -160,12 +195,12 @@ struct EnvelopesView: View {
 
     private func outsideKeys(_ s: EnvelopeSummary, includeZero: Bool = false) -> [String] {
         let withSpend = s.spent.keys
-            .filter { (s.values[$0] ?? 0) == 0 }
+            .filter { s.availableLimit($0) == 0 }
             .sorted { (s.spent[$0]!, $1) > (s.spent[$1]!, $0) }
         guard includeZero else { return withSpend }
         let seen = Set(withSpend)
         let withoutSpend = model.pots
-            .filter { $0.id != "par" && $0.id != model.budget.settings.taxCat && (s.values[$0.id] ?? 0) == 0 && !seen.contains($0.id) }
+            .filter { $0.id != "par" && $0.id != model.budget.settings.taxCat && s.availableLimit($0.id) == 0 && !seen.contains($0.id) }
             .map(\.id)
         return withSpend + withoutSpend
     }
@@ -194,27 +229,30 @@ struct EnvelopesView: View {
     }
 
     private func row(_ key: String, _ s: EnvelopeSummary, group: EnvGroup?) -> some View {
-        let value = s.values[key] ?? 0
+        let avail = s.availableLimit(key)
+        let carry = s.carry[key] ?? 0
         let spent = s.spent[key] ?? 0
         let left = s.remaining(key)
         let coming = s.coming[key] ?? 0
-        let over = value > 0 && left < 0
+        let over = avail > 0 && left < 0
         let pot = model.budget.cats[key]
-        var detail = value == 0 ? "Gasto no mês" : over ? "Passou \(num(-left)) de \(num(value))" : "Gastou \(num(spent)) de \(num(value))"
+        var detail = avail == 0 ? "Gasto no mês" : over ? "Passou \(num(-left)) de \(num(avail))" : "Gastou \(num(spent)) de \(num(avail))"
+        if carry > 0 { detail = "Acumulado \(num(carry)) · " + detail }
+        else if s.rolloverActive.contains(key) { detail += " · acumula" }
         if coming > 0 { detail += " · vai cair \(num(coming))" }
         return Button { sheet = .envelope(key) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Row(
                     title: model.potName(key),
                     detail: detail,
-                    value: num(value == 0 ? spent : left),
+                    value: num(avail == 0 ? spent : left),
                     valueColor: over ? .miss : .primary,
                     detailColor: over ? .miss : .soft
                 ) {
                     MiniEnvelope(color: over ? .miss : model.color(key))
                 }
-                if value > 0 {
-                    EnvelopeBar(spent: spent, coming: coming, limit: value, color: over ? .miss : model.color(key))
+                if avail > 0 {
+                    EnvelopeBar(spent: spent, coming: coming, limit: avail, color: over ? .miss : model.color(key))
                         .padding(.leading, 42)
                 }
             }
@@ -295,7 +333,8 @@ struct EnvelopeBand: View {
             VStack(spacing: 2) {
                 Text(title).font(.subheadline)
                 Money(value: s.total == 0 ? s.spentTotal : abs(s.left))
-                if s.total > 0 { Text("Gastei \(num(s.spentTotal)) de \(num(s.total))").font(.footnote).monospacedDigit() }
+                if s.total > 0 { Text("Gastei \(num(s.spentFromMonth)) de \(num(s.total))").font(.footnote).monospacedDigit() }
+                if s.carryTotal > 0 { Text("Provisões acumuladas: \(num(s.carryTotal))").font(.footnote).opacity(0.9).monospacedDigit() }
                 if s.comingTotal > 0 { Text("Ainda vão cair \(num(s.comingTotal))").font(.footnote).monospacedDigit() }
                 if let pace = s.pace, s.total > 0 {
                     if pace.dailyAllowance > 0 {

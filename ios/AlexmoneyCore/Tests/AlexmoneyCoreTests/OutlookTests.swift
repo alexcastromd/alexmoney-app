@@ -96,7 +96,9 @@ func invoiceMakeup() throws {
     let c = try #require(Engine.cardStatus(b, Engine.compute(b, until: "2026-12"), "nu", today: today))
     let m = Engine.makeup(c)
     #expect(m.overdue == 16_000)            // 80 + 1ª de 3 parcelas de 100, menos 20 pagos
-    #expect(m.installments == 11_000)       // 2ª de 3 e a parcela da fatura parcelada
+    #expect(m.refinancing == 1_000)         // parcela da fatura parcelada
+    #expect(m.installments == 10_000)       // 2ª de 3 parcelas da compra antiga
+    #expect(m.committed == 27_000)          // overdue + refinancing + installments
     #expect(m.new == 5_000)
     #expect(m.credits == -1_000)
     #expect(m.total == c.toPay)

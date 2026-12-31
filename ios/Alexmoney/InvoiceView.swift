@@ -146,14 +146,50 @@ struct InvoiceView: View {
             if !model.envelopesMode { Text("Separar não tira dinheiro da conta. Pagar tira.").font(.footnote).foregroundStyle(Color.soft).padding(.horizontal, inner).padding(.top, 8) }
         }
         let m = Engine.makeup(c)
-        if m.overdue > 0 || m.installments > 0 {
-            GroupTitle(title: "De onde vem").padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
+        if m.overdue > 0 || m.refinancing > 0 || m.installments > 0 {
+            let pctNote = m.committedPercent > 0 ? "\(m.committedPercent)% já comprometido" : nil
+            GroupTitle(title: "De onde vem", total: pctNote).padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
             Card {
-                if m.overdue > 0 { LabeledContent("Fatura anterior em aberto", value: reais(m.overdue)).cardRow() }
-                if m.installments > 0 { LabeledContent("Parcelas de antes", value: reais(m.installments)).cardRow() }
-                if m.new > 0 { LabeledContent("Compras e encargos novos", value: reais(m.new)).cardRow() }
+                let overdueAndRef = m.overdue + m.refinancing
+                if overdueAndRef > 0 {
+                    LabeledContent(m.refinancing > 0 && m.overdue > 0 ? "Faturas parceladas e em aberto" : m.refinancing > 0 ? "Faturas parceladas" : "Fatura anterior em aberto",
+                                   value: reais(overdueAndRef)).cardRow()
+                }
+                if m.installments > 0 { LabeledContent("Parcelas antigas", value: reais(m.installments)).cardRow() }
+                if m.new > 0 { LabeledContent("Compras novas do mês", value: reais(m.new)).cardRow() }
                 if m.credits < 0 { LabeledContent("Estornos e créditos", value: reais(m.credits)).cardRow() }
                 if m.paid < 0 { LabeledContent("Já pago", value: reais(m.paid)).cardRow() }
+            }
+        }
+        if model.envelopesMode && c.toPay > 0 {
+            let br = model.envelopeBridge(model.now)
+            let th = br.thermometer
+            GroupTitle(title: "Cobertura de caixa").padding(.horizontal, side).padding(.top, 24).padding(.bottom, 10)
+            Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(th.missing == 0 ? "Caixa cobre as faturas" : "Falta para cobrir no caixa")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(th.missing == 0 ? Color.good : Color.primary)
+                        Spacer()
+                        Text(th.missing == 0 ? reais(th.billsTotal) : reais(th.missing))
+                            .font(.subheadline.weight(.bold)).monospacedDigit()
+                            .foregroundStyle(th.missing == 0 ? Color.good : Color.miss)
+                    }
+                    EnvelopeBar(spent: th.covered, limit: max(1, th.billsTotal), color: th.missing == 0 ? .good : .potBlue, height: 8)
+                    Text("Caixa disponível hoje cobre \(reais(th.covered)) de \(reais(th.billsTotal)) em faturas.")
+                        .font(.footnote).foregroundStyle(Color.soft).monospacedDigit()
+                    if th.missing > 0 {
+                        if let months = th.monthsToExit, months > 0 {
+                            Text("No ritmo atual (sobra de \(reais(th.monthlySurplus))/mês), cerca de \(months) \(months == 1 ? "mês" : "meses") para sair do float — considerando manter a sobra sem novas parcelas ou juros.")
+                                .font(.caption).foregroundStyle(Color.soft)
+                        } else {
+                            Text("Ajuste o plano abaixo da renda para criar sobra mensal e sair do float.")
+                                .font(.caption).foregroundStyle(Color.soft)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
         }
     }
@@ -187,8 +223,14 @@ struct CheckInvoiceSheet: View {
     var body: some View {
         if let i = model.card(card)?.next {
             FormSheet(title: "Conferir fatura", enabled: total > 0 || zero, dirty: total != 0 || zero) {
-                if total == i.total { model.toast = .init(text: "A fatura bate com o banco"); return }
-                model.change("Ajuste criado") { $0.put(Tx(kind: .adjust, acc: card, v: total - i.total, date: model.today, desc: "Ajuste de conferência", inv: i.inv)) }
+                if total == i.total {
+                    model.change("Fatura conferida") { $0.accounts[card]?.checked = model.today }
+                    return
+                }
+                model.change("Ajuste criado") {
+                    $0.put(Tx(kind: .adjust, acc: card, v: total - i.total, date: model.today, desc: "Ajuste de conferência", inv: i.inv))
+                    $0.accounts[card]?.checked = model.today
+                }
             } content: {
                 let colors = CardColor.of(model.accountName(card))
                 Section { AmountPanel(title: "Total que aparece no banco", value: $total, note: "No app: \(reais(i.total))", color: colors.1, water: colors.0) } footer: {
@@ -209,29 +251,56 @@ struct RefinanceSheet: View {
     @Environment(AppModel.self) private var model
     var card: String
     @State private var value = 0
+    @State private var downPayment = 0
+    @State private var downAcc = ""
     @State private var count: Int?
     @State private var parcel = 0
     var body: some View {
         if let c = model.card(card) {
-            FormSheet(title: "Parcelei a fatura", dirty: count != nil || parcel != 0) {
-                try model.change("Fatura parcelada") { try $0.refinance(card: card, value: value, parcels: count ?? 0, parcel: parcel, status: c, today: model.today) }
+            let financed = max(0, value - downPayment)
+            FormSheet(title: "Parcelei a fatura", dirty: count != nil || parcel != 0 || downPayment != 0) {
+                try model.change("Fatura parcelada") {
+                    try $0.refinance(
+                        card: card,
+                        value: value,
+                        parcels: count ?? 0,
+                        parcel: parcel,
+                        status: c,
+                        today: model.today,
+                        downPayment: downPayment,
+                        downPaymentAcc: downPayment > 0 ? downAcc : nil
+                    )
+                }
             } content: {
                 let colors = CardColor.of(c.card.name)
-                Section { AmountPanel(title: "Valor parcelado pelo banco", value: $value, note: "Fatura: \(reais(c.toPay))", color: colors.1, water: colors.0) }
+                Section { AmountPanel(title: "Valor total do acordo", value: $value, note: "Fatura: \(reais(c.toPay))", color: colors.1, water: colors.0) }
+                if !model.cashAccounts.isEmpty {
+                    Section {
+                        AmountField(title: "Entrada à vista (opcional)", symbol: "banknote", value: $downPayment)
+                        if downPayment > 0 {
+                            AccountPicker(title: "Saiu de", symbol: "building.columns", accounts: model.cashAccounts, selection: $downAcc)
+                        }
+                    } footer: {
+                        Text("Se o banco pediu uma entrada agora, ela entra no ciclo atual e apenas as parcelas futuras vão para os próximos meses.")
+                    }
+                }
                 Section {
                     IntField(title: "Número de parcelas", symbol: "square.stack", value: $count)
                     AmountField(title: "Valor de cada parcela", symbol: "banknote", value: $parcel)
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
-                        let extra = min(48, max(0, count ?? 0)) * parcel - value
+                        let extra = min(48, max(0, count ?? 0)) * parcel - financed
                         if extra > 0 { Hint("Você vai pagar \(reais(extra)) a mais de juros e encargos.", alert: true) }
                         Hint("Esse valor sai da fatura atual e as parcelas novas entram nas próximas.")
-                        let moved = model.budget.refinanceMove(value: min(max(0, value), c.toPay), status: c)
+                        let moved = model.budget.refinanceMove(value: min(max(0, financed), c.toPay), status: c)
                         if !model.envelopesMode && moved > 0 { Hint("\(reais(moved)) que já estavam separados passam para o pote do parcelamento e vão pagando as parcelas.") }
                     }
                 }
             }
-            .onAppear { value = c.toPay }
+            .onAppear {
+                value = c.toPay
+                if downAcc.isEmpty { downAcc = model.cashAccounts.first?.id ?? "" }
+            }
         }
     }
 }

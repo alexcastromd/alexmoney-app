@@ -66,9 +66,18 @@ struct RootView: View {
 
     private var side: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Alexmoney").font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.brand).padding(.horizontal, 10).padding(.top, 36).padding(.bottom, 12)
+            Text("Alexmoney").font(.system(size: 16, weight: .heavy)).foregroundStyle(Color.brand).padding(.horizontal, 10).padding(.top, 36).padding(.bottom, 8)
+            Picker("Modo", selection: $model.envelopesMode) {
+                Text("Potes").tag(false)
+                Text("Envelopes").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
             ForEach(Model.Section.allCases, id: \.self) { s in
-                nav(s.rawValue, on: model.section == s) { model.section = s }
+                let label = s == .plan && model.envelopesMode ? "Envelopes" : s.rawValue
+                nav(label, on: model.section == s) { model.section = s }
             }
             nav("Importar cópia") { open() }
             nav("Exportar cópia") { export() }.disabled(model.budget.isEmpty)

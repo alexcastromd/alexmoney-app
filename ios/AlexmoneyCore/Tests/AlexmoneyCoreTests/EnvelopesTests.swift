@@ -6,7 +6,8 @@ import Foundation
 private let today = "2026-03-28"
 private func version(_ b: Budget) throws -> Int? { try Backup(Backup.encode(b, today: today)).meta?.version }
 private func sample() -> Budget {
-    mk([start(100_000), buy("nu", "mer", 48_000, "2026-03-20"), buy("cc", "laz", 10_000, "2026-03-21")], [:])
+    // Cartão "nu" fecha dia 3 e vence dia 10: compra em 02/03 cai na fatura de 2026-03.
+    mk([start(100_000), buy("nu", "mer", 48_000, "2026-03-02"), buy("cc", "laz", 10_000, "2026-03-21")], [:])
 }
 
 @Test("envelopes: conta e cartão descontam; pagar a fatura não conta de novo")
@@ -34,8 +35,8 @@ func envelopeRepeats() {
 @Test("envelopes: estorno no cartão devolve e fatura parcelada não conta duas vezes")
 func envelopeRefundAndRefinance() {
     var b = sample()
-    b.put(Tx(id: "est", kind: .refund, acc: "nu", cat: "mer", v: 8_000, date: "2026-03-22"))
-    b.put(Tx(id: "par", acc: "nu", cat: "par", v: 30_000, date: "2026-03-23", n: 3))
+    b.put(Tx(id: "est", kind: .refund, acc: "nu", cat: "mer", v: 8_000, date: "2026-03-02"))
+    b.put(Tx(id: "par", acc: "nu", cat: "par", v: 30_000, date: "2026-03-02", n: 3))
     #expect(Engine.envelopeSpent(b, "2026-03") == ["mer": 40_000, "laz": 10_000])
 }
 
@@ -126,7 +127,7 @@ func envelopeTurnoverTest() {
 func envelopePresetsAndHistory() throws {
     var b = sample()
     b.setEnvelopes("2026-03", total: 100_000, values: ["mer": 50_000])
-    try b.schedule(Tx(id: "luz", kind: .expense, acc: "nu", cat: "laz", v: 25_000, date: "2026-04-10", desc: "Luz"), .month, id: "luz", ask: false, today: today)
+    try b.schedule(Tx(id: "luz", kind: .expense, acc: "nu", cat: "laz", v: 25_000, date: "2026-04-02", desc: "Luz"), .month, id: "luz", ask: false, today: today)
     let last = Engine.envelopePreset(b, "2026-04", .lastSpent, today: today)
     #expect(last.values == ["mer": 48_000, "laz": 10_000])
     #expect(last.total == 58_000)
@@ -168,7 +169,7 @@ func envelopeGuideAndPhonePreference() throws {
 @Test("envelopes: parcelas em 12x contam só a parcela do mês e centavos ficam na primeira")
 func envelopeInstallments() {
     var b = mk([start(100_000)], [:])
-    b.put(Tx(id: "geladeira", kind: .expense, acc: "nu", cat: "mer", v: 100_00, date: "2026-03-05", desc: "Geladeira", n: 12))
+    b.put(Tx(id: "geladeira", kind: .expense, acc: "nu", cat: "mer", v: 100_00, date: "2026-03-02", desc: "Geladeira", n: 12))
     b.setEnvelopes("2026-03", total: 50_000, values: ["mer": 20_000])
     let mar = Engine.envelopes(b, "2026-03", today: today)
     let apr = Engine.envelopes(b, "2026-04", today: today)
@@ -190,11 +191,11 @@ func envelopeSharedAndPayback() {
 @Test("envelopes: compra dividida em vários envelopes e estorno")
 func envelopeSplitAndRefund() {
     var b = mk([start(100_000)], [:])
-    b.put(Tx(id: "sp", kind: .expense, acc: "nu", v: 30_000, date: "2026-03-15", desc: "Hiper", split: [
+    b.put(Tx(id: "sp", kind: .expense, acc: "nu", v: 30_000, date: "2026-03-02", desc: "Hiper", split: [
         SplitPart(cat: "mer", v: 22_000),
         SplitPart(cat: "laz", v: 8_000),
     ]))
-    b.put(Tx(id: "rf", kind: .refund, acc: "nu", cat: "laz", v: 3_000, date: "2026-03-16", desc: "Estorno"))
+    b.put(Tx(id: "rf", kind: .refund, acc: "nu", cat: "laz", v: 3_000, date: "2026-03-02", desc: "Estorno"))
     let s = Engine.envelopes(b, "2026-03", today: today)
     #expect(s.spent == ["mer": 22_000, "laz": 5_000])
 }

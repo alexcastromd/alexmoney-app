@@ -76,8 +76,10 @@ struct AccountsView: View {
                 let v = Engine.accountBalance(model.budget, a.id), wait = v - Engine.clearedBalance(model.budget, a.id)
                 let over = v < 0 && a.name != BankPicker.wallet
                 let checked = a.checked.map { "Conferida em \(dayShort($0))" } ?? "Ainda não conferida"
+                let baseNote = over ? "No cheque especial" : wait != 0 ? "\(num(wait)) a conferir" : checked
+                let note = a.offBudget ? "Fora do orçamento · \(baseNote)" : baseNote
                 NavigationLink(value: a.id) {
-                    AccountRow(name: a.label, value: v, note: over ? "No cheque especial" : wait != 0 ? "\(num(wait)) a conferir" : checked, alert: over)
+                    AccountRow(name: a.label, value: v, note: note, alert: over)
                         .cardRow(minHeight: 68)
                 }
                 .buttonStyle(.plain)
@@ -334,6 +336,7 @@ private struct AccountFields: View {
     @State private var due: Int?
     @State private var minPct: Double?
     @State private var rate: Double?
+    @State private var offBudget: Bool
     @State private var balance = 0
     @State private var from = Dates.from(.now)
     @State private var negative = false
@@ -350,6 +353,7 @@ private struct AccountFields: View {
         self.due = old?.isCard == true ? old?.due : nil
         self.minPct = old?.minPct
         self.rate = old?.rate
+        self.offBudget = old?.offBudget ?? false
     }
 
     private var isCard: Bool { type == .card }
@@ -381,7 +385,7 @@ private struct AccountFields: View {
     }
 
     var body: some View {
-        FormSheet(title: old?.label ?? "Adicionar", confirm: !picked ? nil : old != nil ? "Salvar" : isCard ? "Adicionar cartão" : "Adicionar conta", dirty: name != (old?.label ?? "") || (old?.isCard == true && (close != old?.close || due != old?.due)) || minPct != old?.minPct || rate != old?.rate || balance + closed + open != 0, back: goBack, action: save) {
+        FormSheet(title: old?.label ?? "Adicionar", confirm: !picked ? nil : old != nil ? "Salvar" : isCard ? "Adicionar cartão" : "Adicionar conta", dirty: name != (old?.label ?? "") || (old?.isCard == true && (close != old?.close || due != old?.due)) || minPct != old?.minPct || rate != old?.rate || offBudget != (old?.offBudget ?? false) || balance + closed + open != 0, back: goBack, action: save) {
             if !picked { Section { BankGrid(pick: choose).heroRow() } header: { Text("Qual banco?") } } else { fields }
         }
         .onChange(of: type) { if old == nil && !name.isEmpty && used(full) { naming = true } }
@@ -423,6 +427,13 @@ private struct AccountFields: View {
                 PercentField(title: "Juros do rotativo ao mês, em %", symbol: "chart.line.uptrend.xyaxis", value: $rate)
             } header: { Text("Do seu contrato") } footer: { Text("Estão na fatura. Em branco, o app usa 15% nos dois.") }
         }
+        if !isCard && model.envelopesMode {
+            Section {
+                Toggle("Fora do orçamento (reserva ou investimento)", isOn: $offBudget)
+            } footer: {
+                Text("Quando ligada, o saldo desta conta fica protegido fora do caixa livre usado para pagar faturas nos Envelopes.")
+            }
+        }
         if old == nil {
             Section {
                 if isCard {
@@ -448,6 +459,7 @@ private struct AccountFields: View {
         if name != old?.name && used(name) { throw Invalid("Você já tem \(self.name). Dê outro nome.") }
         var a = old ?? Account(id: Budget.newId(), name: name, type: type, ord: (model.budget.accountList.last?.ord ?? -1) + 1)
         a.name = name
+        a.offBudget = isCard ? false : offBudget
         if isCard {
             guard let close, let due, (1...31).contains(close), (1...31).contains(due) else { throw Invalid("Informe os dias de fechamento e vencimento, de 1 a 31.") }
             if close == due { throw Invalid("Fechamento e vencimento não podem ser no mesmo dia.") }

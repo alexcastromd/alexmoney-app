@@ -62,6 +62,8 @@ public enum SyncMerge {
         case .envelope:
             let parts = c.id.split(separator: "/", maxSplits: 1).map(String.init)
             if parts.count == 2 { b.setEnvelope(parts[0], parts[1], s.envelopes[parts[0]]?[parts[1]] ?? 0) }
+        case .envelopeRollover:
+            b.envelopeRollovers[c.id] = s.envelopeRollovers[c.id]
         }
     }
 
@@ -74,6 +76,7 @@ public enum SyncMerge {
             && budget.groups.isEmpty
             && budget.settings == Settings()
             && budget.envelopes.isEmpty
+            && budget.envelopeRollovers.isEmpty
             && !budget.assigned.values.contains { month in
                 month.values.contains { $0 != 0 }
             }
@@ -197,6 +200,9 @@ public enum SyncMerge {
                     title = (name.isEmpty ? "Envelope" : "Envelope \(name)") + " (\(parts[0].suffix(2))/\(parts[0].prefix(4)))"
                     value = b.envelopes[parts[0]]?[parts[1]] ?? 0
                 }
+            case .envelopeRollover:
+                let name = now.cats[c.id]?.name ?? ""
+                title = name.isEmpty ? "Provisão" : "Provisão \(name)"
             }
             let change: String
             switch c.op {

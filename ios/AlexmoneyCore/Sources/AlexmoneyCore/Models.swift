@@ -76,10 +76,12 @@ public struct Account: Equatable, Identifiable, Sendable {
     /// Do contrato do cartão: pagamento mínimo e juros do rotativo ao mês, em %. Sem valor, vale o padrão de 15%.
     public var minPct: Double?
     public var rate: Double?
+    /// Conta de reserva ou investimento fora do caixa operacional dos envelopes.
+    public var offBudget = false
     public var minimumPercent: Double { minPct ?? 15 }
     public var revolvingRate: Double { rate ?? 15 }
-    public init(id: String = "", name: String, type: AccountType, close: Int = 1, due: Int = 1, ord: Double = 0, archived: Bool = false, checked: String? = nil, minPct: Double? = nil, rate: Double? = nil) {
-        self.id = id; self.name = name; self.type = type; self.close = close; self.due = due; self.ord = ord; self.archived = archived; self.checked = checked; self.minPct = minPct; self.rate = rate
+    public init(id: String = "", name: String, type: AccountType, close: Int = 1, due: Int = 1, ord: Double = 0, archived: Bool = false, checked: String? = nil, minPct: Double? = nil, rate: Double? = nil, offBudget: Bool = false) {
+        self.id = id; self.name = name; self.type = type; self.close = close; self.due = due; self.ord = ord; self.archived = archived; self.checked = checked; self.minPct = minPct; self.rate = rate; self.offBudget = type == .cash ? offBudget : false
     }
     public var isCard: Bool { type == .card }
 }
@@ -161,12 +163,28 @@ public struct Recurring: Equatable, Identifiable, Sendable {
     }
 }
 
+/// Configuração de provisão seletiva (acúmulo mês a mês) de um envelope.
+/// `enabled = false` fica salvo explicitamente para a sincronização nunca ressuscitar uma opção desativada.
+public struct EnvelopeRollover: Equatable, Sendable {
+    public var enabled: Bool
+    /// Mês de início do acúmulo ("AAAA-MM"). Nunca retroage antes deste mês.
+    public var since: String
+    public init(enabled: Bool = true, since: String) {
+        self.enabled = enabled
+        self.since = since
+    }
+}
+
 public struct Settings: Equatable, Sendable {
     public var taxCat: String?
     public var taxPct = 0.0
     /// Para onde vai o próximo dinheiro. Só no iPhone.
     public var plan: IncomePlan?
-    public init(taxCat: String? = nil, taxPct: Double = 0, plan: IncomePlan? = nil) { self.taxCat = taxCat; self.taxPct = taxPct; self.plan = plan }
+    /// Piso mínimo de renda mensal líquida (opcional, útil para renda variável nos Envelopes).
+    public var incomeFloor: Int?
+    public init(taxCat: String? = nil, taxPct: Double = 0, plan: IncomePlan? = nil, incomeFloor: Int? = nil) {
+        self.taxCat = taxCat; self.taxPct = taxPct; self.plan = plan; self.incomeFloor = incomeFloor
+    }
 }
 
 public struct Budget: Equatable, Sendable {
@@ -178,8 +196,10 @@ public struct Budget: Equatable, Sendable {
     public var recs: [String: Recurring] = [:]
     /// Mês → pote → valor distribuído. A fatura de um cartão usa a chave `cardKey`.
     public var assigned: [String: [String: Int]] = [:]
-    /// Só no iPhone, modo Envelopes: mês → `envelopeTotalKey` ou pote → valor. Não mexe no dinheiro.
+    /// Só no Modo Envelopes: mês → `envelopeTotalKey` ou pote → valor. Não mexe no dinheiro.
     public var envelopes: [String: [String: Int]] = [:]
+    /// Só no Modo Envelopes: pote → provisão seletiva (acúmulo positivo a partir de `since`).
+    public var envelopeRollovers: [String: EnvelopeRollover] = [:]
     public var tx: [String: Tx] = [:]
     public init() {}
 

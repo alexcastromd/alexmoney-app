@@ -110,6 +110,13 @@ struct SettingsView: View {
             } message: {
                 Text("Nada é apagado. O que você gastou sem distribuir aparece como pote no negativo ou fatura sem dinheiro separado.")
             }
+            Button { sheet = .diagnostic } label: {
+                line("Qual modo escolher?", "questionmark.circle.fill", .potTeal) {
+                    Text("Diagnóstico").foregroundStyle(Color.soft)
+                    Chevron()
+                }
+            }
+            .buttonStyle(.plain)
             Button { sheet = .taxes } label: {
                 line("Imposto da PJ", "building.columns.fill", .potMint) {
                     Text("\(percentText(model.budget.settings.taxPct))%").foregroundStyle(Color.soft)

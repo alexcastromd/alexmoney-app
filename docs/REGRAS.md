@@ -161,18 +161,22 @@ A web ainda usa a ordem antiga: potes no vermelho; o que tem data (agendados, em
 - **Ocultar dívidas (botão de olho no topo de Contas):** esconde na tela, com `••••` (e `valor oculto` no VoiceOver), Empréstimos, Faturas parceladas (incluindo o peso mensal) e Parcelas futuras dos cartões, removendo as barras de progresso. **Saldo depois das faturas**, contas e faturas atuais continuam visíveis. Vale em todas as telas (inclusive Início e Análise), fica salvo no aparelho e não muda cálculos, avisos, exportação nem distribuição.
 
 
-## Modo Envelopes (só no iPhone)
+## Modo Envelopes (iPhone e Mac)
 
-Escolhido em Configurações ou na tela inicial; a preferência fica no aparelho e também vai na cópia (`Phone.envelopesMode`). Os lançamentos são os mesmos do modo Potes, e o envelope é o mesmo pote (`Budget.cats`). Os limites ficam separados em `Budget.envelopes`.
+Escolhido em Configurações, na tela inicial ou no app do Mac; a preferência fica no aparelho e vai na cópia (`Phone.envelopesMode`). Os lançamentos são os mesmos do modo Potes, e o envelope é o mesmo pote (`Budget.cats`). Os limites ficam em `Budget.envelopes` e as provisões seletivas em `Budget.envelopeRollovers`.
 
 - A pessoa diz quanto quer gastar no mês e divide em envelopes. É um plano: não distribui, não separa dinheiro e não precisa do dinheiro na conta. Dividir é opcional.
-- **Gasto do mês:** todo gasto, na conta ou no cartão (a parcela, no mês dela), menos estornos e a parte de outra pessoa. Pagar a fatura, transferir, renda, saldo inicial e ajuste não contam.
-- Ficam de fora o imposto da PJ e as parcelas de fatura parcelada, que já contaram quando a compra foi feita.
-- **Ainda posso gastar** = valor do mês − gasto. O que está agendado e as parcelas de empréstimo ainda não pagas aparecem como "ainda vão cair". No mês atual, a faixa mostra o **ritmo diário** (`max(0, ainda posso gastar) ÷ dias restantes`, incluindo hoje).
-- **Cada mês começa de novo:** um mês sem valores próprios repete os do último mês que tem (a tela avisa quando está herdando). Sobra e estouro não passam adiante. Mês passado não se edita.
-- **Edição individual e presets:** editar um único envelope na interface usa `Budget.updateEnvelope`, que materializa primeiro o plano herdado para não apagar `_total` nem os outros envelopes. Ao definir o mês, há presets rápidos (sugestão do app, gasto do mês passado, média de 3 meses, já comprometido e zerar) e a opção de voltar a repetir o plano anterior.
-- **Virada do mês:** nos primeiros 10 dias do mês, o Início mostra quanto foi planejado, quanto foi gasto, a economia (ou estouro) e quantos envelopes ficaram dentro ou acima do limite.
-- **Guia inicial:** termina na etapa de gastos do mês (6 etapas), sem distribuição, e já salva os limites iniciais em `Budget.envelopes`.
-- **A seguir:** usa todo o dinheiro das contas (menos o adiantado por outras pessoas), sem reservas por pote nem plano de renda (`pooled: true`).
-- A cópia com envelopes usa a versão 3 do arquivo, que um app antigo (e o do Mac, por enquanto) recusa. Sem envelopes, continua na versão 2.
+- **Regime Híbrido de Caixa de Fatura (Padrão Brasil):** gastos em dinheiro, Pix ou débito entram no mês da transação (`l.month`); gastos no cartão entram no mês de **vencimento da fatura** (`l.inv`, respeitando fechamento, meses curtos e dia útil sem alterar o mês lógico). Estornos de compras parceladas anulam cada parcela futura na fatura correspondente. Pagar a fatura, transferir, renda, saldo inicial e ajuste não contam como gasto.
+- Ficam de fora do gasto por categoria o imposto da PJ e as parcelas de fatura parcelada (que entram no bloco **Já comprometido**).
+- **Já comprometido e Máximo do mês (Ponte Híbrida ao Caixa):** o app cruza o saldo das contas incluídas no orçamento (excluindo contas marcadas como `offBudget`, dinheiro de terceiros e saldo acumulado de provisões) + rendas agendadas − faturas em aberto − fixos em conta para mostrar **Sobra após faturas**, **Já comprometido** (saldo anterior em aberto, parcelas de fatura parcelada, parcelas antigas e fixos/empréstimos) e o **Máximo do mês** seguro.
+  - **Compensação de Pix planejado:** gastar no Pix dentro do limite do envelope não encolhe o máximo do mês; estouros ou gastos fora do plano reduzem a margem na hora.
+  - **Regra assimétrica da sobra:** déficit aperta o máximo do mês; sobra positiva acima da renda (ou do piso de renda `settings.incomeFloor`) não infla o teto recorrente e fica protegida como **Sobra para sair do float**.
+  - **Sem bloqueio do cartão:** se houver saldo anterior em aberto na fatura, ele já entra descontado no ciclo seguinte (contenção natural, sem travar lançamentos nem forçar o Modo Potes).
+- **Provisões seletivas:** por padrão, todo envelope zera no dia 1º (*Zera todo mês*). Para despesas anuais/irregulares (IPVA, saúde, manutenção), a pessoa pode ligar *Acumula no próximo mês*: acumula apenas sobras positivas a partir do mês de ativação (`since`), sem retroatividade nem herança do Modo Potes. O saldo acumulado é descontado do caixa livre das faturas e avisa se faltar lastro em conta.
+- **Antecipação e parcelamento:** compras parceladas no cartão podem ser antecipadas com desconto (encerrando parcelas futuras e trazendo o valor líquido para a fatura aberta atual, sem inflar renda); o parcelamento de fatura aceita entrada à vista (fica no ciclo atual) e abate primeiro faturas vencidas.
+- **Fatura e Registrar:** "De onde vem" separa faturas parceladas/em aberto, parcelas antigas e compras novas (com % já comprometido) e mostra a **Cobertura de caixa** (saída do float). Ao registrar um gasto, o formulário exibe em altura fixa o saldo do envelope, o impacto nas contas / *Sobra após faturas* e o peso mensal de parcelas futuras.
+- **Diagnóstico de 4 números:** disponível na tela inicial e em Configurações (*Qual modo escolher?*), sugere Potes ou Envelopes sem alterar nada sozinho.
+- **Ainda posso gastar** = valor do mês − gasto do mês (descontado o que veio de provisão acumulada). No mês atual, mostra o **ritmo diário** (`max(0, ainda posso gastar com agendados) ÷ dias restantes`).
+- **A seguir:** usa o dinheiro das contas do orçamento, menos o adiantado por outras pessoas e o saldo acumulado de provisões (`pooled: true`).
+- **Cópia:** usa versão 2 sem envelopes, versão 3 com envelopes simples e versão 4 quando houver provisões seletivas, contas fora do orçamento ou piso de renda (continua lendo cópias v1, v2 e v3).
 - Voltar para Potes não apaga nada (inclusive `target` e `essential` dos potes são preservados): o que foi gasto sem distribuir aparece como pote no negativo ou fatura sem dinheiro separado.
