@@ -68,10 +68,11 @@ struct HomeView: View {
     }
 
     // ---------- modo Envelopes ----------
-    /// 1 número principal (Ainda posso gastar no mês) + barra compacta de contexto bancário + saúde do plano.
+    /// Quanto ainda dá para gastar, o dinheiro nas contas, as faturas e o que já vem comprometido.
     @ViewBuilder private var envelopeTop: some View {
         let s = model.envelopeSummary(model.now)
-        let br = model.envelopeBridge(model.now)
+        let comm = model.envelopeCommitted(model.now)
+        let w = model.wealth
         Button { model.month = model.now; model.section = .month } label: {
             EnvelopeBand(summary: s, month: model.now)
         }
@@ -81,90 +82,27 @@ struct HomeView: View {
             Button { sheet = .planEnvelopes } label: { Text("Definir quanto quero gastar").frame(maxWidth: .infinity) }
                 .buttonStyle(.glassProminent).controlSize(.large).padding(.horizontal, side).padding(.top, 20)
         }
-        // Barra compacta de contexto bancário: Nas contas hoje · Sobra após faturas.
         Card {
             Button { model.section = .accounts } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Nas contas hoje").font(.caption).foregroundStyle(Color.soft)
-                        Text(reais(br.cashOnBudget)).font(.headline).monospacedDigit()
-                            .foregroundStyle(br.cashOnBudget < 0 ? Color.miss : Color.primary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Divider().frame(height: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Sobra após faturas").font(.caption).foregroundStyle(Color.soft)
-                        Text(reais(br.sobraAposFaturas)).font(.headline).monospacedDigit()
-                            .foregroundStyle(br.sobraAposFaturas < 0 ? Color.miss : Color.good)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .cardRow()
-            }
-            .buttonStyle(.plain)
-            if s.total > 0 && s.left > br.cashOnBudget, let nextDate = br.nextIncomeDate {
-                Text("O plano do mês conta com a próxima entrada prevista para \(dayShort(nextDate)).")
-                    .font(.caption).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.bottom, 10)
+                Row(
+                    title: "Nas contas hoje",
+                    detail: w.bills > 0 ? "Sobra após faturas: \(reais(w.net))" : nil,
+                    value: num(model.cashToday),
+                    detailColor: w.net < 0 ? .miss : .soft
+                ) { Seal(symbol: "building.columns.fill", color: .potBlue) }.cardRow()
             }
             ForEach(model.activeCards.filter { $0.toPay > 0 }) { c in
                 Button { path.append(.invoice(c.id)) } label: {
                     Row(title: "Fatura \(c.card.name)", detail: invoiceNote(c), value: num(c.toPay)) { Seal(symbol: "creditcard.fill", color: CardColor.of(c.card.name).0) }.cardRow()
                 }
-                .buttonStyle(.plain)
+            }
+            if comm.total > 0 {
+                Row(title: "Já comprometido", detail: "Parcelas, acordos e fixos do mês", value: num(comm.total), valueColor: .soft) {
+                    Seal(symbol: "calendar.badge.clock", color: .potOrange)
+                }.cardRow()
             }
         }
-        .padding(.top, 14)
-
-        // Saúde do plano: Plano vs. Máximo do mês, Já comprometido e Sobra para sair do float.
-        if s.total > 0 || br.floor.total > 0 || br.floatSurplus > 0 {
-            Card {
-                if s.total > 0 && (br.maxSafeCap > 0 || br.containmentMode) {
-                    Button { sheet = .planEnvelopes } label: {
-                        Row(
-                            title: "Plano vs. Máximo do mês",
-                            detail: br.planOverMax > 0
-                                ? "Seu plano passa \(reais(br.planOverMax)) do máximo seguro"
-                                : "Cabe no máximo seguro (\(reais(br.maxSafeCap)))",
-                            value: num(s.total),
-                            valueColor: br.planOverMax > 0 ? .miss : .primary,
-                            detailColor: br.planOverMax > 0 ? .miss : .soft
-                        ) { Seal(symbol: br.planOverMax > 0 ? "exclamationmark.triangle.fill" : "checkmark.shield.fill", color: br.planOverMax > 0 ? .miss : .potBlue) }
-                        .cardRow()
-                    }
-                    .buttonStyle(.plain)
-                }
-                if br.floor.total > 0 {
-                    Row(
-                        title: "Já comprometido",
-                        detail: "Parcelas, acordos e fixos do mês",
-                        value: num(br.floor.total),
-                        valueColor: .soft
-                    ) { Seal(symbol: "calendar.badge.clock", color: .potOrange) }
-                    .cardRow()
-                }
-                if br.floatSurplus > 0 {
-                    Row(
-                        title: "Sobra para sair do float",
-                        detail: "Folga protegida em conta, sem inflar o teto",
-                        value: num(br.floatSurplus),
-                        valueColor: .good
-                    ) { Seal(symbol: "leaf.fill", color: .potGreen) }
-                    .cardRow()
-                }
-                if br.readyForPots {
-                    Button { model.showingSettings = true } label: {
-                        Row(
-                            title: "Caixa cobre a fatura com folga",
-                            detail: "Se quiser, conheça o Modo Potes mantendo seu histórico"
-                        ) { Seal(symbol: "drop.fill", color: .potTeal) }
-                        .cardRow()
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.top, 12)
-        }
+        .buttonStyle(.plain).padding(.top, 16)
     }
 
     // ---------- virada do mês (Envelopes) ----------
@@ -367,28 +305,6 @@ struct HomeView: View {
         }
         if model.envelopesMode {
             let envSummary = model.envelopeSummary(model.now)
-            let br = model.envelopeBridge(model.now)
-            if br.planOverMax > 0 {
-                out.append(.init(id: "env-over-max", title: "Plano acima do máximo do mês",
-                                 detail: "Passa \(reais(br.planOverMax)) da capacidade real (\(reais(br.maxSafeCap)))",
-                                 button: "Ajustar", symbol: "exclamationmark.triangle.fill", color: .miss, alertDetail: true) {
-                    sheet = .planEnvelopes
-                })
-            }
-            if let lateBill = model.outlook.bills.first(where: \.isLate), let readyOn = lateBill.completeOn {
-                out.append(.init(id: "env-late-bill", title: "\(lateBill.name) vence antes da entrada",
-                                 detail: "Vence \(dayShort(lateBill.date)), dinheiro completa em \(dayShort(readyOn))",
-                                 button: "Ver", symbol: "calendar.badge.exclamationmark", color: .potOrange, alertDetail: true) {
-                    model.section = .accounts
-                })
-            }
-            if br.provisionsShortfall > 0 {
-                out.append(.init(id: "env-prov-shortfall", title: "Provisões parcialmente sem lastro",
-                                 detail: "Faltam \(reais(br.provisionsShortfall)) em conta para cobrir o acumulado",
-                                 button: "Contas", symbol: "banknote", color: .potOrange, alertDetail: true) {
-                    model.section = .accounts
-                })
-            }
             let over = envSummary.overEnvelopes
             if !over.isEmpty {
                 let first = over[0]
@@ -408,19 +324,10 @@ struct HomeView: View {
             }
             if envSummary.total > 0 && envSummary.left < 0 {
                 out.append(.init(id: "env-total-over", title: "Passou do valor de \(monthName(model.now))",
-                                 detail: "Gastei \(reais(envSummary.spentFromMonth)) de \(reais(envSummary.total))",
+                                 detail: "Gastei \(reais(envSummary.spentTotal)) de \(reais(envSummary.total))",
                                  button: "Ver", symbol: "envelope.badge.fill", color: .miss, alertDetail: true) {
                     model.month = model.now
                     model.section = .month
-                })
-            }
-            if !br.staleAccountIds.isEmpty {
-                let n = br.staleAccountIds.count
-                out.append(.init(id: "env-stale-check",
-                                 title: n == 1 ? "1 conta ou fatura sem conferir" : "\(n) contas ou faturas sem conferir",
-                                 detail: "Conferir com o extrato mantém o plano fiel",
-                                 button: "Conferir", symbol: "checkmark.circle", color: .potBlue) {
-                    model.section = .accounts
                 })
             }
         }

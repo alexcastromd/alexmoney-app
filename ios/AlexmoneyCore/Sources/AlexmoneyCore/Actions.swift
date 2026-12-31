@@ -122,125 +122,21 @@ extension Budget {
         max(0, min(value, status.set - max(0, status.owed - value)))
     }
 
-    /// O banco parcelou a fatura: tira o valor parcelado da fatura (abatendo primeiro o que venceu) e cria as parcelas nas próximas.
-    /// Se houve entrada à vista (`downPayment`), ela entra como pagamento normal da fatura no ciclo atual (sem duplicar nas parcelas futuras).
+    /// O banco parcelou a fatura: tira o valor da atual e cria as parcelas nas próximas.
     /// O dinheiro que já estava separado passa para o pote do parcelamento e vai pagando as parcelas.
-    public mutating func refinance(card id: String, value: Int, parcels n: Int, parcel p: Int, status: CardStatus, today: String, downPayment: Int = 0, downPaymentAcc: String? = nil) throws {
+    public mutating func refinance(card id: String, value: Int, parcels n: Int, parcel p: Int, status: CardStatus, today: String) throws {
         if value <= 0 || value > status.toPay { throw Invalid("O valor parcelado precisa ficar entre zero e o total da fatura.") }
-        if downPayment < 0 || downPayment >= value { throw Invalid("A entrada precisa ser menor que o valor total do acordo.") }
-        if downPayment > 0 {
-            guard let acc = downPaymentAcc, let account = accounts[acc], !account.isCard, !account.archived else {
-                throw Invalid("Escolha a conta de onde saiu a entrada.")
-            }
-        }
         if !(1...48).contains(n) || p <= 0 { throw Invalid("Informe o número e o valor das parcelas.") }
         var pot = cats["par"] ?? Pot(id: "par", name: "Parcelamento de fatura", group: "Dívidas", words: "parcelamento", ord: Double(cats.count))
         pot.hidden = false
         cats["par"] = pot
         if !groups.contains(pot.group) { groups.append(pot.group) }
-
-        if downPayment > 0, let acc = downPaymentAcc {
-            put(Tx(kind: .transfer, acc: acc, to: id, v: downPayment, date: today, desc: "Entrada do parcelamento"))
-        }
-
-        let financed = value - downPayment
-        let month = Dates.month(today), moved = refinanceMove(value: financed, status: status)
+        let month = Dates.month(today), moved = refinanceMove(value: value, status: status)
         if moved > 0 {
             for (key, v) in [(cardKey(id), -moved), ("par", moved)] { assign(month, key, (assigned[month]?[key] ?? 0) + v) }
         }
-        // Abate primeiro faturas vencidas (mais antigas primeiro) para não deixar atraso fantasma.
-        var leftToCredit = financed
-        var movedLeft = moved
-        let overdueList = status.list.filter { $0.late && $0.open > 0 }
-        for inv in overdueList {
-            if leftToCredit <= 0 { break }
-            let cut = min(leftToCredit, inv.open)
-            let mv = min(movedLeft, cut)
-            put(Tx(kind: .adjust, acc: id, v: -cut, date: today, desc: "Fatura parcelada", inv: inv.inv, moved: mv))
-            leftToCredit -= cut
-            movedLeft -= mv
-        }
-        if leftToCredit > 0 {
-            put(Tx(kind: .adjust, acc: id, v: -leftToCredit, date: today, desc: "Fatura parcelada", inv: status.next.inv, moved: movedLeft))
-        }
+        put(Tx(kind: .adjust, acc: id, v: -value, date: today, desc: "Fatura parcelada", inv: status.next.inv, moved: moved))
         put(Tx(acc: id, cat: "par", v: n * p, date: today, desc: "Parcelamento de fatura", n: n, inv: Dates.add(status.next.inv, 1)))
-    }
-
-    /// Antecipa parcelas futuras de uma compra no cartão para a fatura aberta atual, aplicando eventual desconto
-    /// sem criar renda artificial e liberando as faturas futuras.
-    public mutating func anticipateInstallments(txId: String, fromParcel: Int, discount: Int = 0, targetInvoice: String? = nil, today: String) throws {
-        guard let original = tx[txId] else { throw Invalid("Compra não encontrada.") }
-        guard original.kind == .expense, let card = accounts[original.acc], card.isCard, original.n > 1 else {
-            throw Invalid("Só é possível antecipar compras parceladas no cartão.")
-        }
-        guard (original.first...original.n).contains(fromParcel) else {
-            throw Invalid("Escolha uma parcela válida para antecipar.")
-        }
-        guard discount >= 0 else { throw Invalid("O desconto não pode ser negativo.") }
-
-        let allLines = Engine.expand(original, accounts)
-        let keptLines = allLines.filter { $0.k < fromParcel }
-        let anticipatedLines = allLines.filter { $0.k >= fromParcel }
-        guard !anticipatedLines.isEmpty else { throw Invalid("Não há parcelas a antecipar.") }
-
-        let grossAnticipated = anticipatedLines.reduce(0) { $0 + $1.out }
-        guard discount <= grossAnticipated else { throw Invalid("O desconto não pode passar do valor das parcelas antecipadas.") }
-        let netAnticipated = grossAnticipated - discount
-        let targetInv = targetInvoice ?? Engine.invoiceOf(card, today)
-
-        // Encurta ou remove a compra original para manter apenas as parcelas anteriores à antecipação.
-        if keptLines.isEmpty {
-            tx[txId] = nil
-        } else {
-            var updated = original
-            let keptCount = fromParcel - original.first
-            updated.n = keptCount
-            updated.first = 1
-            if original.isSplit {
-                var byPart: [Int: Int] = [:]
-                for l in keptLines { byPart[l.part, default: 0] += l.out }
-                updated.split = original.parts.enumerated().compactMap { idx, part -> SplitPart? in
-                    let sum = byPart[idx] ?? 0
-                    if sum <= 0 { return nil }
-                    return SplitPart(cat: part.cat, v: sum)
-                }
-                updated.v = keptLines.reduce(0) { $0 + $1.out }
-            } else {
-                updated.v = keptLines.reduce(0) { $0 + $1.out }
-            }
-            // Preserva a fatura da primeira parcela mantida.
-            updated.inv = original.inv ?? Engine.invoiceOf(card, original.date)
-            tx[txId] = updated
-        }
-
-        // Lança o valor líquido antecipado na fatura aberta atual (sem criar renda).
-        if netAnticipated > 0 {
-            let descBase = original.desc.isEmpty ? "parcelas" : original.desc
-            let label = discount > 0 ? "Antecipação \(descBase) (com desconto)" : "Antecipação \(descBase)"
-            if original.isSplit {
-                var byPart: [Int: Int] = [:]
-                for l in anticipatedLines { byPart[l.part, default: 0] += l.out }
-                var newParts: [SplitPart] = []
-                var assignedSum = 0
-                let partIndices = original.parts.indices.filter { (byPart[$0] ?? 0) > 0 }
-                for (pos, idx) in partIndices.enumerated() {
-                    let raw = byPart[idx] ?? 0
-                    let share: Int
-                    if pos == partIndices.count - 1 {
-                        share = netAnticipated - assignedSum
-                    } else {
-                        share = Int((Double(raw) * Double(netAnticipated) / Double(grossAnticipated)).rounded())
-                    }
-                    assignedSum += share
-                    if share > 0 {
-                        newParts.append(SplitPart(cat: original.parts[idx].cat, v: share))
-                    }
-                }
-                put(Tx(kind: .expense, acc: original.acc, cat: nil, v: netAnticipated, date: today, desc: label, n: 1, first: 1, inv: targetInv, split: newParts))
-            } else {
-                put(Tx(kind: .expense, acc: original.acc, cat: original.cat, v: netAnticipated, date: today, desc: label, n: 1, first: 1, inv: targetInv))
-            }
-        }
     }
 
     /// Cria ou altera um empréstimo e o pote dele. `left` vale a partir de agora.
@@ -314,12 +210,8 @@ extension Budget {
         if used {
             cats[id]?.hidden = true
             if !ignoreBalance { cats[id]?.target = nil }
-            if let existing = envelopeRollovers[id], existing.enabled {
-                envelopeRollovers[id] = EnvelopeRollover(enabled: false, since: fromMonth ?? existing.since)
-            }
         } else {
             cats[id] = nil
-            envelopeRollovers[id] = nil
         }
         return used
     }

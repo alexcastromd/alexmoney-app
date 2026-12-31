@@ -17,7 +17,7 @@ import Foundation
     @Published private(set) var calc = Calc()
     @Published private(set) var cards: [CardStatus] = []
     @Published private(set) var envSummary = EnvelopeSummary()
-    @Published private(set) var envBridge = EnvelopeBridge()
+    @Published private(set) var envCommitted = EnvelopeCommittedSummary()
     @Published private(set) var today = Dates.from(Date())
     @Published var month = Dates.month(Dates.from(Date())) { didSet { if month != oldValue { recalc() } } }
     /// Aviso de erro que a tela mostra.
@@ -102,12 +102,6 @@ import Foundation
         _ = attempt { try change("Envelope alterado") { $0.updateEnvelope(m, key, value) } }
     }
 
-    func toggleRollover(_ key: String) {
-        let m = now
-        let on = !(budget.envelopeRollovers[key]?.enabled == true)
-        _ = attempt { try change(on ? "Acumula no próximo mês" : "Zera todo mês") { $0.setEnvelopeRollover(key, enabled: on, since: m) } }
-    }
-
     func add(_ t: Tx) -> Bool {
         attempt { try change("Lançamento") { b in try b.validate(t, today: today); b.put(t) } }
     }
@@ -138,11 +132,7 @@ import Foundation
         calc = Engine.compute(budget, until: max(month, Dates.add(now, 12)))
         cards = budget.accountList.filter(\.isCard).compactMap { Engine.cardStatus(budget, calc, $0.id, today: today) }
         envSummary = Engine.envelopes(budget, month, today: today)
-        if envelopesMode {
-            envBridge = Engine.envelopeBridge(budget, calc, month, today: today, summary: envSummary, cards: activeCards)
-        } else {
-            envBridge = EnvelopeBridge()
-        }
+        envCommitted = envelopesMode ? Engine.envelopeCommittedTotal(budget, calc, month, today: today, cards: activeCards) : EnvelopeCommittedSummary()
     }
 
     // ---------- cópia ----------

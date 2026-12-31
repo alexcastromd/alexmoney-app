@@ -33,7 +33,7 @@ struct PlanView: View {
 
     private var envelopeBand: some View {
         let s = model.envSummary
-        let br = model.envBridge
+        let w = model.wealth
         let mainStat = Stat(
             title: s.total == 0 ? "Gastei no mês" : s.left < 0 ? "Passou do plano" : "Ainda posso gastar",
             value: s.total == 0 ? s.spentTotal : s.left
@@ -41,10 +41,9 @@ struct PlanView: View {
         return Band(
             main: mainStat,
             others: [
-                Stat(title: "Nas contas hoje", value: br.cashOnBudget),
-                Stat(title: "Sobra após faturas", value: br.sobraAposFaturas),
-                Stat(title: "Máximo do mês", value: br.maxSafeCap),
-                Stat(title: "Já comprometido", value: br.floor.total),
+                Stat(title: "Nas contas hoje", value: w.cash),
+                Stat(title: "Sobra após faturas", value: w.net),
+                Stat(title: "Já comprometido", value: model.envCommitted.total),
             ]
         ) {
             HStack(spacing: 6) {
@@ -88,30 +87,18 @@ struct PlanView: View {
 
     private func envelopeRow(_ pot: Pot, _ s: EnvelopeSummary) -> some View {
         let limit = s.values[pot.id] ?? 0
-        let carry = s.carry[pot.id] ?? 0
-        let avail = s.availableLimit(pot.id)
         let spent = s.spent[pot.id] ?? 0
         let left = s.remaining(pot.id)
-        let over = avail > 0 && left < 0
-        let rollover = s.rolloverActive.contains(pot.id)
+        let over = limit > 0 && left < 0
         let spec = PotIcons.find(PotIcons.key(id: pot.id, pot: pot))
         let color = over ? Color.miss : spec.color.color
-        let ratio = avail > 0 ? min(1, max(0, Double(spent) / Double(avail))) : 0
+        let ratio = limit > 0 ? min(1, max(0, Double(spent) / Double(limit))) : 0
         return HStack {
             HStack(spacing: 10) {
                 Seal(symbol: spec.symbol, color: color)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(pot.name).fontWeight(.medium).lineLimit(1)
-                        if distributing {
-                            Button(rollover ? "Acumula" : "Zera") { model.toggleRollover(pot.id) }
-                                .buttonStyle(.bordered).controlSize(.mini)
-                        } else if rollover {
-                            Text(carry > 0 ? "Acumula (+\(num(carry)))" : "Acumula")
-                                .font(.system(size: 10)).foregroundStyle(Color.soft)
-                        }
-                    }
-                    if avail > 0 {
+                    Text(pot.name).fontWeight(.medium).lineLimit(1)
+                    if limit > 0 {
                         ZStack(alignment: .leading) {
                             Capsule().fill(color.opacity(0.15)).frame(width: 120, height: 3)
                             Capsule().fill(color).frame(width: 120 * ratio, height: 3)
@@ -130,7 +117,7 @@ struct PlanView: View {
             }
             .frame(width: column, alignment: .trailing)
             Text(num(spent)).frame(width: column, alignment: .trailing)
-            Text(avail > 0 ? num(left) : "—").fontWeight(.semibold).foregroundStyle(over ? Color.miss : Color.primary).frame(width: column, alignment: .trailing)
+            Text(limit > 0 ? num(left) : "—").fontWeight(.semibold).foregroundStyle(over ? Color.miss : Color.primary).frame(width: column, alignment: .trailing)
         }
         .monospacedDigit().padding(.horizontal, 14).padding(.vertical, 6)
         .overlay(alignment: .top) { Color.line.frame(height: 1) }

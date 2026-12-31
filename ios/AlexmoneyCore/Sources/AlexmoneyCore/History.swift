@@ -176,7 +176,6 @@ public enum HistoryEntity: String, Codable, Equatable, Sendable {
     case rec
     case assigned
     case envelope
-    case envelopeRollover
     case settings
     case groups
 }
@@ -342,7 +341,6 @@ public enum History {
         try diffDict(entity: .loan, before: before.loans, after: after.loans, into: &changes)
         try diffDict(entity: .rec, before: before.recs, after: after.recs, into: &changes)
         try diffDict(entity: .tx, before: before.tx, after: after.tx, into: &changes)
-        try diffDict(entity: .envelopeRollover, before: before.envelopeRollovers, after: after.envelopeRollovers, into: &changes)
 
         let bAssign = flattenAssigned(before.assigned)
         let aAssign = flattenAssigned(after.assigned)
@@ -407,7 +405,6 @@ public enum History {
             case .rec: name = "Agendamento"
             case .assigned: name = "Distribuição"
             case .envelope: name = "Envelope"
-            case .envelopeRollover: name = "Provisão"
             case .settings: name = "Ajustes"
             case .groups: name = "Grupos"
             }

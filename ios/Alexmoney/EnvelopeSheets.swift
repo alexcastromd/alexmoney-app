@@ -38,14 +38,11 @@ private struct EnvelopeEditor: View {
         let m = model.month
         let s = model.envelopeSummary(m)
         let pot = model.budget.cats[key]
-        let carry = s.carry[key] ?? 0
-        let rolloverOn = model.budget.envelopeRollovers[key]?.enabled == true
-        let availLimit = carry + limit
         let spent = s.spent[key] ?? 0
         let coming = s.coming[key] ?? 0
-        let left = availLimit - spent
-        let projected = availLimit - spent - coming
-        let over = availLimit > 0 && left < 0
+        let left = limit - spent
+        let projected = limit - spent - coming
+        let over = limit > 0 && left < 0
         let canEdit = m >= model.now && key != noCategory
         let lines = model.budget.txList.reversed().filter(\.isPurchase).flatMap { t in
             Engine.expand(t, model.budget.accounts).filter {
@@ -71,32 +68,29 @@ private struct EnvelopeEditor: View {
                     HStack(alignment: .center, spacing: 18) {
                         MiniEnvelope(color: over ? .miss : model.color(key), width: 64)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(availLimit == 0 ? "Gasto no mês" : over ? "Passou" : m < model.now ? "Sobrou" : "Resta")
+                            Text(limit == 0 ? "Gasto no mês" : over ? "Passou" : m < model.now ? "Sobrou" : "Resta")
                                 .font(.subheadline)
                                 .foregroundStyle(over ? Color.miss : Color.soft)
-                            Text(reais(availLimit == 0 ? spent : abs(left)))
+                            Text(reais(limit == 0 ? spent : abs(left)))
                                 .font(.title.weight(.bold))
                                 .lineLimit(1).minimumScaleFactor(0.5)
                                 .foregroundStyle(over ? Color.miss : Color.primary)
-                                .contentTransition(.numericText(value: Double(availLimit == 0 ? spent : left)))
-                            if availLimit > 0 {
-                                Text("Gastou \(num(spent)) de \(num(availLimit))").font(.subheadline).foregroundStyle(Color.soft)
-                            }
-                            if carry > 0 {
-                                Text("Inclui \(reais(carry)) acumulados de meses anteriores").font(.footnote).foregroundStyle(Color.good)
+                                .contentTransition(.numericText(value: Double(limit == 0 ? spent : left)))
+                            if limit > 0 {
+                                Text("Gastou \(num(spent)) de \(num(limit))").font(.subheadline).foregroundStyle(Color.soft)
                             }
                             if coming > 0 {
                                 let projText = projected < 0 ? " · passa \(num(-projected))" : " · sobram \(num(projected))"
-                                Text("Ainda vai cair \(num(coming))" + (availLimit > 0 ? projText : ""))
+                                Text("Ainda vai cair \(num(coming))" + (limit > 0 ? projText : ""))
                                     .font(.footnote)
-                                    .foregroundStyle(availLimit > 0 && projected < 0 ? Color.miss : Color.soft)
+                                    .foregroundStyle(limit > 0 && projected < 0 ? Color.miss : Color.soft)
                             }
                         }
                         .monospacedDigit()
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    if availLimit > 0 {
-                        EnvelopeBar(spent: spent, coming: coming, limit: availLimit, color: over ? .miss : model.color(key), height: 8)
+                    if limit > 0 {
+                        EnvelopeBar(spent: spent, coming: coming, limit: limit, color: over ? .miss : model.color(key), height: 8)
                     }
                 }
             }
@@ -129,22 +123,6 @@ private struct EnvelopeEditor: View {
                              ? "Mês repetindo o plano de \(monthName(s.planMonth ?? m)). Salvar aqui cria um plano próprio de \(monthName(m)) em diante."
                              : "Mudar o limite vale para \(monthName(m)) e para os próximos meses sem plano próprio.")
                     }
-                }
-
-                Section {
-                    Picker("Virada do mês", selection: Binding { rolloverOn } set: { on in
-                        model.change(on ? "Acumula no próximo mês" : "Zera todo mês") {
-                            $0.setEnvelopeRollover(key, enabled: on, since: model.now)
-                        }
-                    }) {
-                        Text("Zera todo mês").tag(false)
-                        Text("Acumula no próximo mês").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                } footer: {
-                    Text(rolloverOn
-                         ? "Sobras positivas acumulam a partir de \(monthName(model.budget.envelopeRollovers[key]?.since ?? model.now)). Ideal para IPVA, saúde ou manutenção."
-                         : "No dia 1º o envelope recomeça do limite cheio. Ideal para mercado, transporte e dia a dia.")
                 }
             }
 
@@ -271,8 +249,7 @@ struct EnvelopePlanSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var total = 0
     @State private var values: [String: Int] = [:]
-    @State private var incomeFloor = 0
-    @State private var loaded: (total: Int, values: [String: Int], floor: Int)?
+    @State private var loaded: (total: Int, values: [String: Int])?
     @State private var suggested = false
     @State private var sheet: Sheet?
     @State private var month = ""
@@ -297,23 +274,17 @@ struct EnvelopePlanSheet: View {
             .filter { !$0.pots.isEmpty }
         let divided = values.values.reduce(0, +)
         let left = total - divided
-        let activeMonth = month.isEmpty ? max(model.month, model.now) : month
-        let br = model.envelopeBridge(activeMonth)
         // Evita salvar um dicionário vazio sobre um plano herdado (o que faria o mês anterior voltar silenciosamente).
         let canSave = (total > 0 || divided > 0) || (!hasOlderPlan && (loaded?.total ?? 0) > 0)
 
         FormSheet(
             title: month.isEmpty ? "Definir o mês" : monthName(month).capitalizedFirst,
             enabled: canSave,
-            dirty: loaded.map { $0.total != total || $0.values != values || $0.floor != incomeFloor } ?? false
+            dirty: loaded.map { $0.total != total || $0.values != values } ?? false
         ) {
             let t = total > 0 ? total : divided
             let v = values
-            let fl = incomeFloor
-            model.change("Envelopes salvos") {
-                $0.setEnvelopes(month, total: t, values: v)
-                $0.settings.incomeFloor = fl > 0 ? fl : nil
-            }
+            model.change("Envelopes salvos") { $0.setEnvelopes(month, total: t, values: v) }
         } content: {
             Section {
                 AmountPanel(
@@ -323,11 +294,6 @@ struct EnvelopePlanSheet: View {
                 )
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    if br.maxSafeCap > 0 && total > br.maxSafeCap {
-                        Hint("Passa \(reais(total - br.maxSafeCap)) do máximo seguro do mês (\(reais(br.maxSafeCap))).", alert: true)
-                    } else if br.maxSafeCap > 0 {
-                        Hint("Máximo seguro do mês: \(reais(br.maxSafeCap))" + (br.floor.total > 0 ? " · Já comprometido: \(reais(br.floor.total))" : ""))
-                    }
                     if hasOlderPlan && total == 0 && divided == 0 {
                         Hint("Para voltar ao plano anterior, toque em Repetir o plano anterior.")
                     }
@@ -338,9 +304,6 @@ struct EnvelopePlanSheet: View {
             }
 
             Section {
-                if br.maxSafeCap > 0 && total > br.maxSafeCap {
-                    Button("Usar máximo do mês (\(reais(br.maxSafeCap)))") { hideKeyboard(); total = br.maxSafeCap }
-                }
                 Menu {
                     ForEach(Self.presets, id: \.0) { preset, title in
                         Button(title) { apply(preset) }
@@ -357,12 +320,6 @@ struct EnvelopePlanSheet: View {
                         dismiss()
                     }
                 }
-            }
-
-            Section {
-                AmountField(title: "Piso de renda mensal (opcional)", symbol: "arrow.down.to.line", value: $incomeFloor)
-            } footer: {
-                Text("Se sua renda varia mês a mês, informe o mínimo garantido para ancorar o teto sem contar com meses fora da curva.")
             }
 
             ForEach(grouped, id: \.name) { g in
@@ -401,8 +358,7 @@ struct EnvelopePlanSheet: View {
             }
             values = plan
             total = t ?? plan.values.reduce(0, +)
-            incomeFloor = model.budget.settings.incomeFloor ?? 0
-            loaded = (total, values, incomeFloor)
+            loaded = (total, values)
             lastSpentByPot = Engine.envelopeSpent(model.budget, Dates.add(month, -1))
             committedByPot = Engine.envelopeCommitted(model.budget, month, today: model.today)
             let hasOwn = model.budget.envelopes[month] != nil
@@ -444,134 +400,5 @@ struct EnvelopePlanSheet: View {
         if let last = lastSpentByPot[id], last > 0 { parts.append("Mês passado: \(num(last))") }
         if let comm = committedByPot[id], comm > 0 { parts.append("Comprometido: \(num(comm))") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-}
-
-/// Diagnóstico inicial não-destrutivo com 4 números: apenas sugere o modo ideal sem alterar configurações sozinho.
-struct DiagnosticSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var cashToday = 0
-    @State private var monthlyIncome = 0
-    @State private var fixedCashBills = 0
-    @State private var invoicesAndParcels = 0
-    @State private var loaded = false
-
-    var body: some View {
-        let result = Engine.diagnoseMode(ModeDiagnosticInput(
-            cashToday: cashToday,
-            monthlyIncome: monthlyIncome,
-            fixedCashBills: fixedCashBills,
-            invoicesAndParcels: invoicesAndParcels
-        ))
-        let hasInput = cashToday != 0 || monthlyIncome > 0 || fixedCashBills > 0 || invoicesAndParcels > 0
-
-        NavigationStack {
-            Form {
-                Section {
-                    AmountField(title: "Nas contas hoje", symbol: "building.columns", value: $cashToday)
-                    AmountField(title: "Renda mensal líquida", symbol: "arrow.down.left", value: $monthlyIncome)
-                    AmountField(title: "Fixos pagos em conta", symbol: "calendar", value: $fixedCashBills)
-                    AmountField(title: "Fatura + parcelas do mês", symbol: "creditcard", value: $invoicesAndParcels)
-                } header: {
-                    Text("Seus 4 números do mês")
-                } footer: {
-                    Text("Nada é salvo nem alterado automaticamente. Serve apenas para indicar qual modo se encaixa melhor hoje.")
-                }
-
-                if hasInput {
-                    Section("Sugestão para o seu momento") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label(result.title, systemImage: result.suggested == .potsOrEnvelopes ? "checkmark.circle.fill" : "envelope.fill")
-                                .font(.headline)
-                                .foregroundStyle(result.suggested == .envelopesContainment ? Color.miss : Color.brand)
-                            Text(result.detail).font(.subheadline).foregroundStyle(Color.soft)
-                            LabeledContent("Sobra após faturas e fixos") {
-                                Text(reais(result.postInvoiceSurplus))
-                                    .fontWeight(.semibold).monospacedDigit()
-                                    .foregroundStyle(result.postInvoiceSurplus < 0 ? Color.miss : Color.good)
-                            }
-                            .font(.subheadline)
-                            .padding(.top, 4)
-                        }
-                        .padding(.vertical, 4)
-
-                        if result.suggested == .potsOrEnvelopes {
-                            Button("Usar Modo Potes") { model.mode = .pots; dismiss() }
-                            Button("Usar Modo Envelopes") { model.mode = .envelopes; dismiss() }
-                        } else {
-                            Button("Usar Modo Envelopes") { model.mode = .envelopes; dismiss() }
-                            Button("Continuar no Modo Potes") { model.mode = .pots; dismiss() }
-                                .foregroundStyle(Color.soft)
-                        }
-                    }
-                }
-            }
-            .pageBackground()
-            .navigationTitle("Qual modo escolher?")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } }
-            }
-            .onAppear {
-                guard !loaded else { return }
-                loaded = true
-                if !model.budget.isEmpty {
-                    let pre = Engine.prefillDiagnostic(model.budget, model.calc, today: model.today)
-                    cashToday = max(0, pre.cashToday)
-                    monthlyIncome = pre.monthlyIncome
-                    fixedCashBills = pre.fixedCashBills
-                    invoicesAndParcels = pre.invoicesAndParcels
-                }
-            }
-        }
-    }
-}
-
-/// Antecipação de parcelas futuras no cartão com desconto opcional (sem inflar renda).
-struct AnticipateSheet: View {
-    @Environment(AppModel.self) private var model
-    var txId: String
-    @State private var fromParcel = 2
-    @State private var discount = 0
-    @State private var loaded = false
-
-    var body: some View {
-        if let tx = model.budget.tx[txId], let card = model.budget.accounts[tx.acc], card.isCard, tx.n > 1 {
-            let lines = Engine.expand(tx, model.budget.accounts)
-            let gross = lines.filter { $0.k >= fromParcel }.reduce(0) { $0 + $1.out }
-            let net = max(0, gross - discount)
-            let targetInv = Engine.invoiceOf(card, model.today)
-
-            FormSheet(title: "Antecipar parcelas", confirm: "Antecipar", enabled: gross > 0 && discount <= gross, dirty: true) {
-                try model.change("Parcelas antecipadas") {
-                    try $0.anticipateInstallments(txId: txId, fromParcel: fromParcel, discount: discount, targetInvoice: targetInv, today: model.today)
-                }
-            } content: {
-                Section {
-                    TotalPanel(
-                        title: "Entra na fatura de \(monthName(targetInv))",
-                        value: net,
-                        note: discount > 0 ? "Original \(reais(gross)) · desconto \(reais(discount))" : "Parcelas \(fromParcel) a \(tx.n) de \(tx.desc.isEmpty ? "compra" : tx.desc)"
-                    )
-                }
-                Section {
-                    Picker("Antecipar a partir da parcela", selection: $fromParcel) {
-                        ForEach(tx.first...tx.n, id: \.self) { k in
-                            Text("Parcela \(k) de \(tx.n)").tag(k)
-                        }
-                    }
-                    AmountField(title: "Desconto do banco (opcional)", symbol: "tag", value: $discount)
-                } footer: {
-                    Text("As parcelas futuras são encerradas e o valor líquido entra na fatura aberta atual, sem aumentar artificialmente sua renda.")
-                }
-            }
-            .onAppear {
-                guard !loaded else { return }
-                loaded = true
-                let nextFuture = lines.first { ( $0.inv ?? targetInv ) > targetInv }?.k
-                fromParcel = nextFuture ?? min(tx.n, tx.first + 1)
-            }
-        }
     }
 }

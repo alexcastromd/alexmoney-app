@@ -205,7 +205,6 @@ private struct WelcomeView: View {
     @State private var picking = false
     @State private var importing = false
     @State private var failed = false
-    @State private var diagnosing = false
     var body: some View {
         @Bindable var model = model
         ScrollView {
@@ -236,9 +235,6 @@ private struct WelcomeView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .padding(.horizontal, 12)
-                Button("Me ajude a escolher o modo") { diagnosing = true }
-                    .font(.subheadline.weight(.medium))
-                    .frame(minHeight: 36)
                 Button { model.openGuide() } label: { Text(model.hasDraft ? "Continuar de onde parei" : "Montar meu orçamento").frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).controlSize(.large)
                 Button { importing = true } label: { Text("Importar arquivos").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
                 Button { picking = true } label: { Text("Importar uma cópia").frame(maxWidth: .infinity) }.buttonStyle(.glass).controlSize(.large)
@@ -253,7 +249,6 @@ private struct WelcomeView: View {
         .bandStrip()
         .restoring(isPresented: $picking, failed: $failed)
         .sheet(isPresented: $importing) { ImportSheet() }
-        .sheet(isPresented: $diagnosing) { DiagnosticSheet() }
         .id(model.mode)
     }
 }
@@ -380,11 +375,11 @@ extension TabRole {
 
 // ---------- janelas do app ----------
 enum Sheet: Identifiable, Hashable {
-    case say, distribute, fix, planIncome, importFile, taxes, organizePots, planEnvelopes, diagnostic
+    case say, distribute, fix, planIncome, importFile, taxes, organizePots, planEnvelopes
     case envelope(String)
     case importInto(String), transfer(String), topUp(String)
     case cover(String)
-    case tx(String), recurring(String), reschedule(String), refund(String), anticipate(String)
+    case tx(String), recurring(String), reschedule(String), refund(String)
     case pay(String), interest(String), receive(String)
     case pot(String), editPot(String?)
     case account(String), newAccount(AccountType)
@@ -403,7 +398,6 @@ struct SheetContent: View {
         case .fix: DistributeSheet(fixing: true)
         case .planIncome: IncomePlanSheet()
         case .planEnvelopes: EnvelopePlanSheet()
-        case .diagnostic: DiagnosticSheet()
         case .envelope(let k): EnvelopeSheet(key: k)
         case .cover(let k): CoverSheet(key: k)
         case .importFile: ImportSheet()
@@ -416,7 +410,6 @@ struct SheetContent: View {
         case .recurring(let id): TxForm(mode: .recurring(id))
         case .reschedule(let id): RescheduleSheet(id: id)
         case .refund(let id): TxForm(mode: .refund(id))
-        case .anticipate(let id): AnticipateSheet(txId: id)
         case .pay(let c): TxForm(mode: .pay(c))
         case .receive(let id): TxForm(mode: .receive(id))
         case .interest(let c): TxForm(mode: .interest(c))

@@ -91,7 +91,7 @@ extension Tx: Codable {
 }
 
 extension Account: Codable {
-    enum CodingKeys: String, CodingKey { case name, type, close, due, ord, archived, checked, minPct, rate, offBudget }
+    enum CodingKeys: String, CodingKey { case name, type, close, due, ord, archived, checked, minPct, rate }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let close = try c.get(.close, 1)
@@ -106,18 +106,16 @@ extension Account: Codable {
         if let minPct { try check(minPct >= 1 && minPct <= 100, "Percentual mínimo inválido em um cartão.") }
         let rate = try c.opt(.rate) as Double?
         if let rate { try check(rate >= 0 && rate <= 30, "Taxa de juros inválida em um cartão.") }
-        let type = try c.decode(AccountType.self, forKey: .type)
         self.init(
             name: try c.get(.name, ""),
-            type: type,
+            type: try c.decode(AccountType.self, forKey: .type),
             close: close,
             due: due,
             ord: try c.get(.ord, 0),
             archived: try c.get(.archived, false),
             checked: checked,
             minPct: minPct,
-            rate: rate,
-            offBudget: type == .cash ? try c.get(.offBudget, false) : false
+            rate: rate
         )
     }
     public func encode(to encoder: Encoder) throws {
@@ -127,7 +125,6 @@ extension Account: Codable {
         if ord != 0 { try c.encode(ord, forKey: .ord) }
         if archived { try c.encode(archived, forKey: .archived) }
         try c.encodeIfPresent(checked, forKey: .checked)
-        if !isCard && offBudget { try c.encode(offBudget, forKey: .offBudget) }
         if isCard {
             try c.encode(close, forKey: .close)
             try c.encode(due, forKey: .due)
@@ -288,41 +285,19 @@ extension IncomePlan: Codable {
     }
 }
 
-extension EnvelopeRollover: Codable {
-    enum CodingKeys: String, CodingKey { case enabled, since }
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let enabled = try c.get(.enabled, true)
-        let since = try c.decode(String.self, forKey: .since)
-        try check(Dates.isReasonableMonth(since), "Mês de início inválido em uma provisão.")
-        self.init(enabled: enabled, since: since)
-    }
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(enabled, forKey: .enabled)
-        try c.encode(since, forKey: .since)
-    }
-}
-
 extension Settings: Codable {
-    enum CodingKeys: String, CodingKey { case taxCat, taxPct, plan, incomeFloor }
+    enum CodingKeys: String, CodingKey { case taxCat, taxPct, plan }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let pct = try c.get(.taxPct, 0.0)
         try check(pct >= 0 && pct <= 100, "Percentual de imposto inválido.")
-        let floor = try c.opt(.incomeFloor) as Int?
-        if let floor {
-            _ = try amount(floor)
-            try check(floor >= 0, "Piso de renda inválido.")
-        }
-        self.init(taxCat: try c.opt(.taxCat), taxPct: pct, plan: try c.opt(.plan), incomeFloor: floor)
+        self.init(taxCat: try c.opt(.taxCat), taxPct: pct, plan: try c.opt(.plan))
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(taxCat, forKey: .taxCat)
         if taxPct != 0 { try c.encode(taxPct, forKey: .taxPct) }
         try c.encodeIfPresent(plan, forKey: .plan)
-        if let incomeFloor, incomeFloor > 0 { try c.encode(incomeFloor, forKey: .incomeFloor) }
     }
 }
 
@@ -334,7 +309,6 @@ private struct BaseDoc: Codable {
     var cats: [String: Pot?]?
     var loans: [String: Loan?]?
     var recs: [String: Recurring?]?
-    var envelopeRollovers: [String: EnvelopeRollover?]?
 }
 
 private struct MonthDoc: Codable {
@@ -473,8 +447,8 @@ public struct Phone: Codable, Equatable, Sendable {
 
 /// Uma cópia lida, ainda não aplicada.
 public struct Backup {
-    /// A versão 3 é a cópia com envelopes; a versão 4 inclui provisões seletivas, contas fora do orçamento e piso de renda.
-    public static let currentVersion = 4
+    /// A versão 3 é a cópia com envelopes: um app antigo recusa, em vez de apagá-los sem avisar.
+    public static let currentVersion = 3
     public static let maxBytes = 50 * 1024 * 1024
 
     /// Dia em que a cópia foi feita; vazio se o arquivo não diz.
@@ -663,9 +637,6 @@ public struct Backup {
                 foundWarnings.insert("Um envelope aponta para uma categoria removida.")
             }
         }
-        for k in built.envelopeRollovers.keys where !validPotRef(k) {
-            foundWarnings.insert("Uma provisão aponta para uma categoria removida.")
-        }
         for r in built.recs.values where built.accounts[r.tx.acc] == nil {
             foundWarnings.insert("Um agendamento aponta para uma conta removida.")
         }
@@ -747,7 +718,6 @@ public struct Backup {
         for (k, v) in base.cats ?? [:] { b.cats[k] = v.map { var x = $0; x.id = k; return x } }
         for (k, v) in base.loans ?? [:] { b.loans[k] = v.map { var x = $0; x.id = k; return x } }
         for (k, v) in base.recs ?? [:] { b.recs[k] = v.map { var x = $0; x.id = k; return x } }
-        for (k, v) in base.envelopeRollovers ?? [:] { b.envelopeRollovers[k] = v }
         // Um lançamento que mudou de mês aparece apagado em um documento e vivo em outro: os vivos entram por último.
         for d in months.values { for (k, t) in d.tx ?? [:] where t == nil { b.tx[k] = nil } }
         for (m, d) in months {
@@ -767,20 +737,7 @@ public struct Backup {
         source: String = "ios",
         pretty: Bool = false
     ) throws -> Data {
-        let usesV4 = !b.envelopeRollovers.isEmpty
-            || b.accounts.values.contains(where: \.offBudget)
-            || (b.settings.incomeFloor ?? 0) > 0
-            || history.contains { $0.changes.contains { $0.entity == .envelopeRollover } }
-        let usesV3 = !b.envelopes.isEmpty
-            || history.contains { $0.changes.contains { $0.entity == .envelope } }
-        let version: Int
-        if usesV4 {
-            version = currentVersion
-        } else if usesV3 {
-            version = 3
-        } else {
-            version = 2
-        }
+        let version = b.envelopes.isEmpty && !history.contains { $0.changes.contains { $0.entity == .envelope } } ? 2 : currentVersion
         let base = BaseDoc(
             v: version,
             settings: b.settings,
@@ -788,8 +745,7 @@ public struct Backup {
             accounts: b.accounts.mapValues { $0 },
             cats: b.cats.mapValues { $0 },
             loans: b.loans.mapValues { $0 },
-            recs: b.recs.mapValues { $0 },
-            envelopeRollovers: b.envelopeRollovers.isEmpty ? nil : b.envelopeRollovers.mapValues { $0 }
+            recs: b.recs.mapValues { $0 }
         )
         var months: [String: MonthDoc] = [:]
         for (m, a) in b.assigned {

@@ -120,7 +120,6 @@ private struct TxEditor: View {
     @State private var cardBefore: String?            // cartão a devolver quando volta de Renda para Gasto
     @State private var choosing: Choice?
     @State private var nested: Sheet?
-    @State private var impactSnapshot: TxImpactSnapshot?
     @FocusState private var typing: Bool
     @FocusState private var naming: Bool
     @FocusState private var noting: Bool
@@ -214,9 +213,6 @@ private struct TxEditor: View {
                     }
                     if !isNew {
                         Fields {
-                            if rec == nil && initial.kind == .expense && initial.n > 1 && card != nil {
-                                Button("Antecipar parcelas", systemImage: "forward.end.fill") { nested = .anticipate(initial.id) }.disabled(dirty).cardRow()
-                            }
                             if rec == nil && initial.kind == .expense {
                                 Button("Estornar esta compra", systemImage: "arrow.uturn.backward") { nested = .refund(initial.id) }.disabled(dirty).cardRow()
                             }
@@ -251,18 +247,13 @@ private struct TxEditor: View {
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(dirty)
         .sensoryFeedback(.error, trigger: error) { $1 != nil }
-        .onAppear {
-            if smart { typing = true }
-            refreshImpactSnapshot()
-        }
+        .onAppear { if smart { typing = true } }
         .onChange(of: result) { error = nil }
         .onChange(of: amount) { if pj { suggestTax() }; if sharing && halved { t.share = amount / 2 } }
         .onChange(of: result.n) { _, n in if n > 1 { freq = once ? rec?.freq : nil } }
         .onChange(of: pj) { _, on in if on { suggestTax() } }
-        .onChange(of: t.acc) { if !fixed { t.inv = nil }; refreshImpactSnapshot() }
-        .onChange(of: t.date) { if !fixed { t.inv = nil }; refreshImpactSnapshot() }
-        .onChange(of: t.inv) { refreshImpactSnapshot() }
-        .onChange(of: t.cat) { refreshImpactSnapshot() }
+        .onChange(of: t.acc) { if !fixed { t.inv = nil } }
+        .onChange(of: t.date) { if !fixed { t.inv = nil } }
         .onChange(of: freq) { _, f in if f != .month { nth = nil } }
         .onChange(of: t.to) { old, _ in fillPayment(before: old) }
         .onChange(of: text) { understand() }
@@ -274,64 +265,20 @@ private struct TxEditor: View {
 
     private var hero: some View {
         let i = impact
-        let dual = dualPreview
         return Band(level: i.level, color: move.colors.0, water: move.colors.1) {
-            VStack(spacing: 4) {
+            VStack(spacing: 2) {
                 CentsField(title: t.isPurchase && t.n > 1 ? "Valor total da compra" : "Valor", value: $amount, focus: $typing, size: 46)
                 if fixed { Text(model.accountName(t.acc)).font(.subheadline.weight(.semibold)) } else if rec != nil { kindLabel }
-                if !fixed && rec == nil {                     // altura fixa reservada: a tela não pula enquanto se digita
+                if !fixed && rec == nil {                     // a linha fica reservada: a tela não pula enquanto se digita
                     HStack(spacing: 6) {
                         if i.over { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
                         Text(i.note.isEmpty ? " " : i.note).lineLimit(1).minimumScaleFactor(0.8).monospacedDigit().contentTransition(.numericText())
                     }
                     .font(.subheadline.weight(.medium)).accessibilityHidden(i.note.isEmpty)
-                    if model.envelopesMode && t.isPurchase && !later {
-                        HStack(spacing: 6) {
-                            if let dual, dual.alert {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(Color(hex: 0xFFB4A2))
-                                    .accessibilityHidden(true)
-                            }
-                            Text(dual?.text ?? " ")
-                                .lineLimit(1).minimumScaleFactor(0.75).monospacedDigit()
-                                .foregroundStyle(dual?.alert == true ? Color(hex: 0xFFB4A2) : .white.opacity(0.88))
-                                .contentTransition(.numericText())
-                        }
-                        .font(.caption.weight(.medium))
-                        .frame(height: 18)
-                        .accessibilityHidden(dual == nil)
-                    }
                 }
             }
             .frame(maxWidth: .infinity)
         }
-    }
-
-    private func refreshImpactSnapshot() {
-        guard model.envelopesMode && !fixed && rec == nil else { impactSnapshot = nil; return }
-        impactSnapshot = Engine.txImpactSnapshot(
-            model.budget,
-            model.calc,
-            for: result,
-            original: isNew ? nil : initial,
-            today: model.today,
-            cards: model.activeCards
-        )
-    }
-
-    /// Segunda linha instantânea (O(1)) no Modo Envelopes: Nas contas hoje + Sobra após faturas + peso futuro de parcelas.
-    private var dualPreview: (text: String, alert: Bool)? {
-        guard model.envelopesMode, t.isPurchase, !later, amount > 0, let snap = impactSnapshot else { return nil }
-        let prev = Engine.previewTxImpact(snapshot: snap, draft: result, accounts: model.budget.accounts)
-        var parts: [String] = []
-        if let cash = prev.cashTodayAfter {
-            parts.append("Contas: \(num(cash))")
-        }
-        parts.append("Após faturas: \(num(prev.sobraAposFaturasAfter))")
-        if prev.futureMonthsCount > 0 && prev.futureMonthlyCommitted > 0 {
-            parts.append("+\(num(prev.futureMonthlyCommitted))/mês (\(prev.futureMonthsCount)x)")
-        }
-        return (parts.joined(separator: " · "), prev.sobraNegative || (prev.cashTodayAfter ?? 0) < 0)
     }
     /// O tipo fica no alto, no lugar do título, para o valor subir.
     private var kindMenu: some View {
@@ -378,10 +325,9 @@ private struct TxEditor: View {
             if !Engine.countsInEnvelopes(model.budget, cat) {
                 return ("Fora dos envelopes", nil, false)
             }
-            let s = impactSnapshot?.month == envM ? impactSnapshot!.summary : model.envelopeSummary(envM)
-            let old = impactSnapshot?.month == envM ? impactSnapshot!.oldCategorySpent
-                : (isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && Engine.envelopeMonth(of: $0, accounts: model.budget.accounts) == envM }.reduce(0) { $0 + $1.own })
-            if s.availableLimit(cat) == 0 {
+            let old = isNew ? 0 : Engine.expand(initial, model.budget.accounts).filter { $0.cat == cat && Engine.envelopeMonth(of: $0, accounts: model.budget.accounts) == envM }.reduce(0) { $0 + $1.own }
+            let s = model.envelopeSummary(envM)
+            if s.values[cat] == nil {
                 if s.total > 0 {
                     let afterTotal = s.left + old - line.own
                     if afterTotal < 0 {
@@ -510,10 +456,10 @@ private struct TxEditor: View {
 
     private var potLine: some View {
         let m = potMonth
-        let envSummary = model.envelopesMode ? model.envelopeSummary(m) : nil
+        let envValues = model.envelopesMode ? model.envelopeSummary(m).values : [:]
         return Menu {
             ForEach(quickPots) { p in
-                let hasLimit = !model.envelopesMode || (envSummary?.availableLimit(p.id) ?? 0) > 0
+                let hasLimit = !model.envelopesMode || (envValues[p.id] ?? 0) > 0
                 Toggle(isOn: Binding { t.cat == p.id } set: { _ in t.cat = p.id; pickedPot = true }) {
                     Text(p.name)
                     Text(hasLimit ? reais(model.available(m, p.id)) : "Sem limite")

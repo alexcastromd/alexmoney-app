@@ -377,3 +377,32 @@ func envelopeNetIncomePaceAndGuideWording() throws {
     g.extra = [.init(name: "", answer: .init(v: 10_000))]
     #expect(g.problem(envelopes: true)?.contains("envelope") == true)
 }
+
+@Test("envelopes: cartão entra no mês de vencimento da fatura e Pix no mês da compra")
+func envelopeInvoiceMonthRegime() {
+    // Itaú fecha dia 25 e vence dia 5 do mês seguinte.
+    var b = mk([start(300_000)], [:])
+    b.put(Tx(id: "c1", kind: .expense, acc: "it", cat: "mer", v: 40_000, date: "2026-05-24", desc: "Mercado"))
+    b.put(Tx(id: "c2", kind: .expense, acc: "it", cat: "laz", v: 25_000, date: "2026-05-25", desc: "Jantar"))
+    b.put(Tx(id: "p1", kind: .expense, acc: "cc", cat: "mer", v: 15_000, date: "2026-05-25", desc: "Padaria"))
+    #expect(Engine.envelopeSpent(b, "2026-05") == ["mer": 15_000])
+    #expect(Engine.envelopeSpent(b, "2026-06") == ["mer": 40_000])
+    #expect(Engine.envelopeSpent(b, "2026-07") == ["laz": 25_000])
+}
+
+@Test("envelopes: já comprometido soma fatura vencida, acordo, parcelas antigas e empréstimo")
+func envelopeCommittedTotalSummary() throws {
+    var b = mk([start(300_000)], [:])
+    // Compra parcelada 3x de 100 em jan (fatura jan, fev, mar) → em mar é parcela antiga (k=3)
+    b.put(Tx(id: "p1", kind: .expense, acc: "nu", cat: "mer", v: 30_000, date: "2026-01-02", n: 3))
+    // Parcelamento de fatura 3x de 200 caindo em mar
+    b.put(Tx(id: "par1", kind: .expense, acc: "nu", cat: "par", v: 60_000, date: "2026-03-02", desc: "Parcelamento de fatura", n: 3))
+    // Empréstimo com parcela de 500
+    _ = try b.saveLoan(id: nil, name: "Carro", parcel: 50_000, left: 6, rate: 0, day: 15, today: "2026-03-01")
+    let calc = Engine.compute(b, until: "2026-06")
+    let comm = Engine.envelopeCommittedTotal(b, calc, "2026-03", today: "2026-03-05")
+    #expect(comm.oldInstallments == 10_000)
+    #expect(comm.refinancingParcels == 20_000)
+    #expect(comm.loansAndFixed == 50_000)
+    #expect(comm.total >= 80_000)
+}

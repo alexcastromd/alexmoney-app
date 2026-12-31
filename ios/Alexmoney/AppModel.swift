@@ -66,9 +66,8 @@ final class AppModel: SyncHost {
     /// Resumos em cache do mês atual e do mês selecionado na aba Envelopes.
     private(set) var currentEnvelopes = EnvelopeSummary()
     private(set) var monthEnvelopes = EnvelopeSummary()
-    /// Ponte híbrida ao caixa em cache (Modo Envelopes).
-    private(set) var currentBridge = EnvelopeBridge()
-    private(set) var monthBridge = EnvelopeBridge()
+    private(set) var currentCommitted = EnvelopeCommittedSummary()
+    private(set) var monthCommitted = EnvelopeCommittedSummary()
     /// "pote" ou "envelope", conforme o modo.
     var potWord: String { mode.itemSingular }
     var noPotName: String { mode.noItem }
@@ -77,10 +76,10 @@ final class AppModel: SyncHost {
         if m == now && !currentEnvelopes.month.isEmpty { return currentEnvelopes }
         return Engine.envelopes(budget, m, today: today)
     }
-    func envelopeBridge(_ m: String) -> EnvelopeBridge {
-        if m == month && !monthBridge.month.isEmpty { return monthBridge }
-        if m == now && !currentBridge.month.isEmpty { return currentBridge }
-        return Engine.envelopeBridge(budget, calc, m, today: today, cards: activeCards)
+    func envelopeCommitted(_ m: String) -> EnvelopeCommittedSummary {
+        if m == month { return monthCommitted }
+        if m == now { return currentCommitted }
+        return Engine.envelopeCommittedTotal(budget, calc, m, today: today, cards: activeCards)
     }
     /// Quanto resta no pote (ou no envelope) para escolher ao registrar.
     func available(_ m: String, _ id: String) -> Int { envelopesMode ? envelopeSummary(m).remaining(id) : calc.envelope(m, id).avail }
@@ -262,11 +261,11 @@ final class AppModel: SyncHost {
         monthEnvelopes = month == now ? currentEnvelopes : Engine.envelopes(budget, month, today: today)
         if envelopesMode {
             let active = cards.filter { !$0.card.archived }
-            currentBridge = Engine.envelopeBridge(budget, calc, now, today: today, summary: currentEnvelopes, cards: active)
-            monthBridge = month == now ? currentBridge : Engine.envelopeBridge(budget, calc, month, today: today, summary: monthEnvelopes, cards: active)
+            currentCommitted = Engine.envelopeCommittedTotal(budget, calc, now, today: today, cards: active)
+            monthCommitted = month == now ? currentCommitted : Engine.envelopeCommittedTotal(budget, calc, month, today: today, cards: active)
         } else {
-            currentBridge = EnvelopeBridge()
-            monthBridge = EnvelopeBridge()
+            currentCommitted = EnvelopeCommittedSummary()
+            monthCommitted = EnvelopeCommittedSummary()
         }
         rescheduleNotices()
     }

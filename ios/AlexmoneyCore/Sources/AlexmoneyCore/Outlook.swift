@@ -83,16 +83,8 @@ extension Engine {
         // O estouro em dinheiro deste mês sai do livre no mês que vem.
         var cash = free(calc, month) - (calc.months[month]?.overCash ?? 0), coming = 0
         var own: [String: Int] = [:]
-        // No modo Envelopes não há dinheiro separado por pote: usa o saldo das contas do orçamento,
-        // menos o dinheiro de outras pessoas e o saldo acumulado das provisões seletivas.
-        if pooled {
-            let cashOnBudget = b.accountList
-                .filter { !$0.isCard && !$0.archived && !$0.offBudget }
-                .reduce(0) { $0 + accountBalance(b, $1.id) }
-            let held = calc.months[month]?.held ?? 0
-            let provisions = envelopeCarryRemaining(b, month)
-            cash = cashOnBudget - held - provisions
-        }
+        // No modo Envelopes não há dinheiro separado: todo o das contas paga, menos o que outra pessoa adiantou.
+        if pooled { cash = (calc.months[month]?.cash ?? 0) - (calc.months[month]?.held ?? 0) }
         func key(_ x: Bill) -> String? {
             switch x.source {
             case .invoice(let c): return cardKey(c)
